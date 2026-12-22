@@ -13,6 +13,7 @@ cd "$work/repo/agent-service"
 uv venv --quiet .venv
 uv pip install --quiet --python .venv/bin/python -r requirements.lock
 (cd browser-harness && npm ci --silent --no-audit --no-fund)
+(cd ../ui && npm ci --silent --no-audit --no-fund)  # the island page's jsdom test bundles it
 .venv/bin/python -c "import app.api.main, app.launcher, app.autopilot.service" && echo "imports: ok"
 .venv/bin/python -m pytest -q -p no:cacheprovider
 echo "fresh clone: ok ($work, delete it when done)"
