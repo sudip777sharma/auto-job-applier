@@ -533,8 +533,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "next_ref": nxt.ref if nxt else None,
             "step_signature": signature,
             "next_label": _text_of(nxt) if nxt else None,
-            "empty": empty,
-            "on_page": on_page,
+            # Earlier steps' lists stay: the review must show what was left empty on every step.
+            "empty": [e for e in state.get("empty", []) if e.get("step") != step] + [{**e, "step": step} for e in empty],
+            "on_page": [e for e in state.get("on_page", []) if e.get("step") != step]
+                       + [{**e, "step": step} for e in on_page],
             "page_url": final.url,
             "page_heading": next(iter(final.headings()), None),
             "review_digest": review_digest(final, submit.ref if submit else None,

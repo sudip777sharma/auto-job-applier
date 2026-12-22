@@ -708,3 +708,21 @@ async def test_r5_values_from_both_steps_survive_when_refs_repeat(profile, uploa
     _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "approve_submit"
     assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}
+
+
+
+async def test_r3_optional_fields_left_empty_on_step_1_are_in_the_final_review(profile, upload_root):
+    page = two_steps([El("textbox", "Full Name", "e2", required=True), El("textbox", "Portfolio notes", "e3")],
+                     [El("textbox", "Email", "e2", required=True)])
+    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit"
+    assert [e["label"] for e in ask["empty"]] == ["Portfolio notes"]
+
+
+async def test_r3_values_already_on_earlier_steps_are_in_the_final_review(profile, upload_root):
+    page = two_steps([El("textbox", "Full Name", "e2", required=True), El("textbox", "Referral code", "e3", value="ACME42")],
+                     [El("textbox", "Email", "e2", required=True), El("textbox", "Twitter handle", "e3")])
+    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert {e["label"] for e in ask["on_page"]} >= {"Referral code"}
+    assert {e["label"] for e in ask["empty"]} == {"Twitter handle"}
+    assert len({e["step"] for e in ask["on_page"] + ask["empty"]}) == 2  # each entry says which step it was on
