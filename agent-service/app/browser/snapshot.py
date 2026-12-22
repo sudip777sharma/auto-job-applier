@@ -211,7 +211,8 @@ def _required(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]]) ->
 
 
 _PLACEHOLDERS = {"", "select", "select...", "select …", "choose", "choose...", "please select", "select one", "--",
-                 "search", "type to search", "start typing"}
+                 "search", "type to search", "start typing", "select an option", "choose an option", "please choose",
+                 "select...", "none selected", "no option selected"}
 
 
 def _display(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]], siblings_after: list[AriaNode]) -> str | None:
@@ -224,7 +225,7 @@ def _display(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]], sib
     label = _norm(node.name)
     for text in _plain_texts([*before, *siblings_after]):
         t = text.strip()
-        if _norm(t) in _PLACEHOLDERS or _norm(t) == label or _marks_required(t, node.name):
+        if _norm(t).rstrip(".…") in _PLACEHOLDERS or _norm(t) == label or _marks_required(t, node.name):
             continue
         return t
     return None

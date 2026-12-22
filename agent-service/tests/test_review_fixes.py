@@ -759,3 +759,28 @@ async def test_r7b_starred_nested_dropdown_without_an_answer_is_asked(profile, u
     _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "needs_input"
     assert [q["label"] for q in ask["questions"]] == ["Do you require visa sponsorship?"]
+
+
+
+async def test_r7_a_dropdown_the_user_set_in_the_browser_counts_as_answered(profile, upload_root):
+    outer, _, shown = react_select("Do you require visa sponsorship?", ["Yes", "No"], 10)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    mcp, saver = FakeMcp(page), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    assert ask["kind"] == "needs_input"
+    shown.value = "No"  # the user picks it in the browser
+    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {}, "note": "done in browser"}))
+    assert ask["kind"] == "approve_submit"
+    shown_values = {e["label"]: e["value"] for e in ask["on_page"]}
+    assert shown_values["Do you require visa sponsorship?"] == "No"  # the review shows what the user picked
+
+
+@pytest.mark.parametrize("placeholder", ["Select an option", "Choose...", "Please select"])
+async def test_r7_a_placeholder_is_not_an_answer(profile, upload_root, placeholder):
+    outer, _, shown = react_select("Do you require visa sponsorship?", ["Yes", "No"], 10)
+    shown.value = placeholder
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "needs_input"

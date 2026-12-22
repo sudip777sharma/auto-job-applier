@@ -236,6 +236,8 @@ def _is_empty(f) -> bool:
         return False  # an unticked box is a valid answer; required ones are asked about
     if f.role == "radio":
         return False  # radio groups are checked as groups by the planner
+    if f.display:  # a custom dropdown showing a chosen value beside its empty input
+        return False
     return not (f.value or "").strip() or (f.options and normalize_label(f.value or "") in {"select", "select one",
                                                                                           "choose", "please select"})
 
@@ -440,7 +442,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if d.outcome is Outcome.NEEDS_GENERATION and ref not in gen_problems:
                 continue  # answered by an approved answer this round
             if d.outcome in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_GENERATION} and \
-                    (d.field.checked is True or (d.field.value or "").strip()):
+                    (d.field.checked is True or (d.field.value or "").strip() or d.field.display):
                 continue  # already answered on the page (by the user in the browser); shown at review
             waiting = d.outcome in {Outcome.NEEDS_USER, Outcome.USER_ONLY, Outcome.NEEDS_APPROVAL,
                                     Outcome.NEEDS_GENERATION}
@@ -509,7 +511,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         if controls and not uploaded and not any(q["outcome"] == "upload" for q in questions):
             empty.append({"label": controls[0].label, "role": "button", "required": False, "section": None,
                           "reason": "no file attached"})
-        on_page = [{"label": f.label, "role": f.role, "value": f.value, "section": f.section}
+        on_page = [{"label": f.label, "role": f.role, "value": f.value or f.display, "section": f.section}
                    for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now
                    and f.role not in {"checkbox", "radio", "switch"} and not _is_empty(f)]
         update: ApplicationState = {
