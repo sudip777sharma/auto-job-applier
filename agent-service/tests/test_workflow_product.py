@@ -24,7 +24,9 @@ from tests.fakes import El, FakeMcp, FakePage
 
 URL = "https://careers.acme.example/apply/42"
 DECL = "I declare that the information provided is true and correct"
-QUESTION = "Describe your experience with event-driven systems."
+# Not a motivation or experience question, so this exercises the general path: retrieval,
+# a free draft from the model and the grounding check (resume_answers.py handles the other two).
+QUESTION = "What does reliable event processing mean to you?"
 
 
 def page() -> FakePage:
@@ -132,7 +134,7 @@ async def test_full_journey(pg, setup, profile):
     assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
     assert p.find("e32").value == claim
     assert {u["label"] for u in review["uncertain"]} == {"Contact handle"}
-    gen = next(g for k, g in review["generated"].items() if "event-driven" in k)  # keyed by field identity
+    gen = next(g for k, g in review["generated"].items() if "reliable event processing" in k)  # keyed by field identity
     assert gen["evidence"][0]["citation"].startswith("Backend resume v1")
 
     result = await graph.ainvoke(Command(resume={"approve": True, "nonce": review["nonce"]}), cfg(task))

@@ -21,7 +21,7 @@ from app.browser.gateway import BrowserGateway
 from app.core.errors import AgentError, DomainNotApproved
 from app.discovery.adapters import Blocker, GenericAdapter, JobListing, adapter_for
 from app.llm.client import LlmClient
-from app.llm.tasks import JobAnalysis, analyze_job
+from app.llm.tasks import JobAnalysis, analyze_job, strip_company
 from app.matching.engine import match_job
 from app.profile.store import list_items, preferences, verified_skills
 from app.storage.repository import upsert_job
@@ -63,11 +63,12 @@ def candidate_context(conn: psycopg.Connection) -> dict[str, Any]:
 
 
 def analyze_and_match(conn: psycopg.Connection, llm: LlmClient, job_id: int, description: str, title: str,
-                      listing: JobListing | None, ctx: dict[str, Any]) -> dict[str, Any]:
+                      listing: JobListing | None, ctx: dict[str, Any], *, page_title: str = "") -> dict[str, Any]:
     """Blocking (model + database). Async callers run it in a thread: a CPU model call takes seconds,
     and a blocked event loop stops answering Playwright MCP's pings, which drops the browser session
     after about 5 s."""
-    analysis = analyze_job(llm, description, page_title=title)
+    analysis = analyze_job(llm, description, page_title=" | ".join(dict.fromkeys(t for t in (page_title, title) if t)))
+    analysis.title = strip_company(analysis.title, analysis.company)
     if listing:
         analysis.title = analysis.title or listing.title
         analysis.company = analysis.company or listing.company
@@ -122,7 +123,7 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
                     try:
                         report.analyzed.append(await asyncio.to_thread(
                             analyze_and_match, conn, llm, job_id, posting.description, posting.title, listing,
-                            candidate_context(conn)))
+                            candidate_context(conn), page_title=posting.page_title))
                     except AgentError as exc:
                         report.errors.append(f"{listing.title}: {exc}")
                 return report
@@ -145,7 +146,8 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
                 continue
             try:
                 report.analyzed.append(await asyncio.to_thread(
-                    analyze_and_match, conn, llm, job_id, posting.description, posting.title, listing, ctx))
+                    analyze_and_match, conn, llm, job_id, posting.description, posting.title, listing, ctx,
+                    page_title=posting.page_title))
             except AgentError as exc:
                 report.errors.append(f"{listing.title}: {exc}")
     except DomainNotApproved as exc:

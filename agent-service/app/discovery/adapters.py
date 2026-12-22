@@ -53,6 +53,7 @@ class JobPosting:
     apply_ref: str | None = None
     apply_label: str | None = None
     apply_url: str | None = None
+    page_title: str = ""  # the document's <title>; it often names the company when the page doesn't
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +164,7 @@ class GenericAdapter:
             description="\n".join(body)[:12000], apply_ref=apply.ref if apply else None,
             apply_label=apply.name if apply else None,
             apply_url=urljoin(snap.url or "", apply.url) if apply and apply.url else None,
+            page_title=snap.title or "",
         )
 
 

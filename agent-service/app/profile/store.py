@@ -133,6 +133,12 @@ def approve_answer(conn: psycopg.Connection, question: str, answer: str, evidenc
     conn.commit()
 
 
+def has_approved_answer(conn: psycopg.Connection, question: str) -> bool:
+    """Is there one, without counting it as used."""
+    return conn.execute("SELECT 1 FROM approved_answers WHERE question_norm = %s",
+                        (normalize_question(question),)).fetchone() is not None
+
+
 def find_approved_answer(conn: psycopg.Connection, question: str) -> dict | None:
     row = conn.execute("SELECT id, answer, evidence FROM approved_answers WHERE question_norm = %s",
                        (normalize_question(question),)).fetchone()

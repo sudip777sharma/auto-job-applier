@@ -14,7 +14,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -50,6 +50,27 @@ class LlmClient(Protocol):
                  max_tokens: int = 512) -> T: ...
 
 
+def require_all(schema: Any) -> Any:
+    """The same JSON schema with every property required, at every level.
+
+    Measured on the laptop with Qwen3 4B: with optional fields the model leaves most of
+    them out (a job came back with no required skills and company "unknown"); with every
+    field required it fills them, using "" or null when the text has nothing. Pydantic
+    still validates the reply against the real model, defaults included.
+    """
+    if isinstance(schema, list):
+        return [require_all(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: require_all(v) for k, v in schema.items()}
+    if isinstance(out.get("properties"), dict):
+        out["required"] = list(out["properties"])
+        for prop in out["properties"].values():
+            if isinstance(prop, dict):
+                prop.pop("default", None)
+    return out
+
+
 class OllamaLlm:
     def __init__(self, base_url: str, model: str = "qwen3:4b", *, num_ctx: int = 4096, timeout: float = 180.0,
                  keep_alive: str = "15m") -> None:
@@ -76,7 +97,7 @@ class OllamaLlm:
     def complete(self, task: str, system: str, user: str, schema: type[T], *, think: bool = False,
                  max_tokens: int = 512) -> T:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        json_schema = schema.model_json_schema()
+        json_schema = require_all(schema.model_json_schema())
         last_error = ""
         for attempt in range(2):  # one repair attempt, then give up
             started = time.perf_counter()

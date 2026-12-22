@@ -56,6 +56,7 @@ from psycopg.types.json import Jsonb
 from app.browser.gateway import Approval, BrowserGateway, attached_files, review_digest
 from app.browser.observer import actions_between, parse_console
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
+from app.llm.resume_answers import experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify, normalize_label
@@ -65,7 +66,7 @@ from app.forms.planner import FillAction, Hint, Outcome, build_plan
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
 from app.profile.models import CandidateProfile, FactKey
-from app.profile.store import find_approved_answer
+from app.profile.store import find_approved_answer, has_approved_answer
 from app.rag.embed import Embedder
 from app.rag.store import retrieve
 from app.skills.registry import confirm_and_validate, run_procedure, save_draft
@@ -345,6 +346,21 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     {"answer": approved["answer"], "evidence": approved["evidence"], "source": "approved"}, "")
         if svc.llm is None or svc.conn is None:
             return None, {}, "needs a written answer"
+        if kind := question_kind(question):
+            # Built from the resume's own lines: the model only picks which ones (resume_answers.py).
+            job = svc.conn.execute("SELECT description FROM jobs WHERE id = %s", (state.get("job_id"),)).fetchone() \
+                if state.get("job_id") else None
+            if kind == "motivation":
+                result = await asyncio.to_thread(motivation_answer, svc.llm, svc.conn, question,
+                                                 title=state.get("title", ""), company=state.get("company", ""),
+                                                 job=(job or {}).get("description") or "")
+            else:
+                result = await asyncio.to_thread(experience_answer, svc.llm, svc.conn, question)
+            if result.status != "ok":
+                return None, {"problems": result.problems}, "; ".join(result.problems)[:300]
+            return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
+                    {"answer": result.answer, "evidence": result.evidence, "claims": result.claims,
+                     "source": "generated"}, "")
         # Model, embedder and database calls block; keep them off the event loop so the MCP
         # session keeps answering pings while Qwen thinks.
         evidence, _ = await asyncio.to_thread(retrieve, svc.conn, question, embedder=svc.embedder, k=5)
@@ -443,6 +459,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 continue
             if ref in generated or budget == 0:
                 gen_problems[ref] = "; ".join(generated.get(ref, {}).get("problems", [])) or "needs a written answer"
+                continue
+            if not d.field.required and not question_kind(d.field.label) and svc.conn is not None and \
+                    not await asyncio.to_thread(has_approved_answer, svc.conn, d.field.label):
+                # "How did you hear about us?": optional, and no resume says it. Asking the model costs
+                # seconds (17 of 48 on the laptop) for an answer that can't pass the check. Left empty
+                # and listed at review.
+                generated[ref] = {"problems": ["optional, and not something your documents answer"]}
+                gen_problems[ref] = generated[ref]["problems"][0]
                 continue
             budget -= 1
             try:

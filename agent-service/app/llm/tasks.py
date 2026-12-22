@@ -65,6 +65,22 @@ def analyze_job(llm: LlmClient, description: str, *, page_title: str = "") -> Jo
     return result
 
 
+_TITLE_SPLIT = re.compile(r"\s+(?:[\u2013\u2014|@-]|at)\s+", re.I)
+
+
+def strip_company(title: str, company: str) -> str:
+    """"Backend Engineer – Northwind Labs" -> "Backend Engineer" when the company is Northwind Labs.
+
+    Only a trailing part that names the company is cut, so "Engineer - Payments" stays whole.
+    """
+    parts = _TITLE_SPLIT.split(title.strip())
+    if len(parts) > 1 and company and company.lower() != "unknown":
+        tail = " ".join(parts[1:]).strip().lower()
+        if tail and (tail in company.lower() or company.lower() in tail):
+            return parts[0].strip()
+    return title.strip()
+
+
 # ----------------------------------------------------------------------------- unknown fields
 
 FieldMeaning = Literal[tuple(k.value for k in FactKey) + ("open_question", "user_only", "unknown")]  # type: ignore[misc]

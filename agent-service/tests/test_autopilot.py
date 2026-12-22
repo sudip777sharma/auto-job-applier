@@ -23,8 +23,8 @@ from tests.docs_fixtures import RESUME_LINES, write_pdf
 from tests.fakes import El, FakeMcp, FakePage
 
 PRACTICE = "http://127.0.0.1:8766/apply.html"
-WHY = "Describe your experience with event-driven systems."
-CLAIM = "I built a Payments Ledger service in Spring Boot with PostgreSQL and Kafka events."
+WHY = "Describe a REST API you built."  # answered from the resume's own lines (resume_answers.py)
+CLAIM = "I built REST APIs in Spring Boot for an order management system."
 NOTICE = "Notice period (in days)"
 SALARY = "Expected CTC"
 
@@ -105,10 +105,7 @@ def setup_profile(c, env):
     pdf = write_pdf(tmp_path / "cv.pdf", RESUME_LINES)
     assert c.post("/api/documents", files={"file": ("cv.pdf", pdf.read_bytes(), "application/pdf")},
                   data={"kind": "resume", "title": "Backend resume"}).status_code == 200
-    # The scripted model cites the resume chunk that supports its draft, so the draft passes grounding.
-    chunk = pg.execute("SELECT id FROM chunks WHERE text LIKE '%%Kafka events%%'").fetchone()["id"]
-    model.responses["generate_answer"] = [json.dumps({"answer": CLAIM, "claims": [{"text": CLAIM,
-                                                                                  "evidence_ids": [chunk]}]})] * 4
+    model.responses["pick_resume_lines"] = [json.dumps({"lines": [1]})] * 6  # the model only picks the line
 
 
 def answer_ask(c, state, values: dict[str, str], keep: set[str] = frozenset()):
