@@ -1,0 +1,40 @@
+"""Thin adapter from a FastMCP client to the gateway's ``McpToolClient``.
+
+The harness calls MCP directly rather than through LangChain tool wrappers:
+it needs raw text responses and schemas, and no model sits in this path.
+"""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+
+from fastmcp import Client
+
+from app.browser.gateway import ToolSpec
+from app.core.errors import ToolCallFailed
+
+
+class FastMcpToolClient:
+    def __init__(self, client: Client) -> None:
+        self._client = client
+
+    async def list_tools(self) -> list[ToolSpec]:
+        tools = await self._client.list_tools()
+        return [ToolSpec(name=t.name, input_schema=dict(t.input_schema or {})) for t in tools]
+
+    async def call(self, name: str, arguments: dict[str, Any]) -> str:
+        result = await self._client.call_tool(name, arguments, raise_on_error=False)
+        text = "\n".join(getattr(block, "text", "") for block in result.content if getattr(block, "type", "") == "text")
+        if result.is_error:
+            raise ToolCallFailed(f"{name} failed", detail={"response": text[:500]})
+        return text
+
+
+@asynccontextmanager
+async def connect(url: str, timeout_seconds: float = 30.0) -> AsyncIterator[FastMcpToolClient]:
+    if not url.startswith(("http://", "https://")):
+        # fastmcp treats non-URL strings as local scripts to execute.
+        raise ValueError("MCP target must be an http(s) URL")
+    async with Client(url, timeout=timeout_seconds) as client:
+        yield FastMcpToolClient(client)

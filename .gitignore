@@ -1,4 +1,4 @@
-﻿# Java
+# Java
 backend/target/
 
 # Python
@@ -38,6 +38,8 @@ browser/outputs/
 
 # Whole browser working dir (profiles hold cookies, saved logins, history)
 browser/
+# ...but not the agent's browser code package, which the rule above also matched.
+!agent-service/app/browser/
 
 # Personal screenshots
 agent-service/sample-screen.png

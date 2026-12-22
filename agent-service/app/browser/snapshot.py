@@ -1,0 +1,347 @@
+"""Parse Playwright MCP accessibility snapshots into typed nodes and form fields.
+
+Playwright renders an ARIA snapshot as YAML-like lines, for example::
+
+    - textbox "Full Name" [required] [ref=e5]: Demo Candidate
+    - checkbox "Java" [checked] [ref=e9]
+    - combobox "Preferred Location" [ref=e7]:
+      - option "Select" [selected]
+      - option "Pune"
+    - textbox "Notice" [ref=e11]:
+      - /placeholder: e.g. 30 days
+
+The format is defined by ``renderAriaSnapshotAsYaml`` in playwright-core
+(``packages/isomorphic/ariaSnapshotRenderer.ts``). We parse it line by line
+instead of with a YAML library because the keys embed JSON strings and
+bracketed attributes that YAML would treat as opaque text anyway.
+
+The snapshot is page content: every name and value in it is untrusted data.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Iterator
+
+from app.core.errors import SnapshotParseError
+
+# Roles that represent fillable or togglable controls.
+FIELD_ROLES = frozenset(
+    {"textbox", "searchbox", "spinbutton", "combobox", "listbox", "checkbox", "radio", "slider", "switch"}
+)
+
+_REF_PATTERN = re.compile(r"^(f\d+)?e\d+$")
+_ROLE_PATTERN = re.compile(r"[a-zA-Z]+")
+_SNAPSHOT_SECTION = re.compile(
+    r"^### (?:Page )?Snapshot(?: r\d+)?\s*\n(?P<body>.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL
+)
+_YAML_FENCE = re.compile(r"^```ya?ml\s*\n(?P<yaml>.*?)\n?```", re.MULTILINE | re.DOTALL)
+_FILE_LINK = re.compile(r"\[Snapshot\]\((?P<path>[^)]+)\)")
+
+
+@dataclass(slots=True)
+class AriaNode:
+    role: str
+    name: str = ""
+    ref: str | None = None
+    value: str | None = None
+    placeholder: str | None = None
+    url: str | None = None
+    checked: bool | str | None = None
+    disabled: bool = False
+    required: bool = False
+    selected: bool = False
+    invalid: bool | str = False
+    expanded: bool = False
+    level: int | None = None
+    children: list["AriaNode"] = field(default_factory=list)
+    texts: list[str] = field(default_factory=list)
+
+    def walk(self) -> Iterator["AriaNode"]:
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+
+@dataclass(frozen=True, slots=True)
+class FormField:
+    """A fillable control observed in a snapshot."""
+
+    ref: str
+    role: str
+    label: str
+    value: str | None
+    placeholder: str | None
+    checked: bool | str | None
+    disabled: bool
+    required: bool
+    invalid: bool
+    options: tuple[str, ...] = ()
+    group: str | None = None  # name of the enclosing radiogroup/group, if any
+
+    @property
+    def is_toggle(self) -> bool:
+        return self.role in {"checkbox", "radio", "switch"}
+
+    @property
+    def is_choice(self) -> bool:
+        return self.role in {"combobox", "listbox"} and bool(self.options)
+
+
+@dataclass(slots=True)
+class PageSnapshot:
+    url: str | None
+    title: str | None
+    roots: list[AriaNode]
+    raw: str
+
+    def nodes(self) -> Iterator[AriaNode]:
+        for root in self.roots:
+            yield from root.walk()
+
+    def by_ref(self, ref: str) -> AriaNode | None:
+        return next((n for n in self.nodes() if n.ref == ref), None)
+
+    def text_content(self) -> str:
+        """All visible names and text, joined; used for job-description analysis."""
+        parts: list[str] = []
+        for node in self.nodes():
+            if node.name:
+                parts.append(node.name)
+            parts.extend(node.texts)
+            if node.value and node.role not in FIELD_ROLES:
+                parts.append(node.value)
+        return "\n".join(parts)
+
+    def form_fields(self) -> list[FormField]:
+        fields: list[FormField] = []
+        for root in self.roots:
+            _collect_fields(root, None, fields)
+        return fields
+
+
+def _collect_fields(node: AriaNode, group: str | None, out: list[FormField]) -> None:
+    if node.role in {"radiogroup", "group"} and node.name:
+        group = node.name
+    if node.role in FIELD_ROLES and node.ref:
+        options = tuple(c.name for c in node.children if c.role == "option" and c.name)
+        value = node.value
+        if node.role in {"combobox", "listbox"} and options:
+            chosen = [c.name for c in node.children if c.role == "option" and c.selected]
+            value = chosen[0] if chosen else value
+        out.append(
+            FormField(
+                ref=node.ref,
+                role=node.role,
+                label=node.name,
+                value=value,
+                placeholder=node.placeholder,
+                # The renderer only prints [checked] when true, so absent means unchecked.
+                checked=node.checked if node.checked is not None else (False if node.role in {"checkbox", "radio", "switch"} else None),
+                disabled=node.disabled,
+                required=node.required,
+                invalid=bool(node.invalid),
+                options=options,
+                group=group,
+            )
+        )
+    for child in node.children:
+        _collect_fields(child, group, out)
+
+
+def extract_snapshot_yaml(tool_text: str) -> str:
+    """Pull the YAML body out of a Playwright MCP tool response.
+
+    Raises SnapshotParseError when the response has no inline snapshot, for
+    example when the server was started with snapshots written to files.
+    """
+    section = _SNAPSHOT_SECTION.search(tool_text)
+    body = section.group("body") if section else tool_text
+    if _FILE_LINK.search(body) and not _YAML_FENCE.search(body):
+        raise SnapshotParseError(
+            "MCP returned the snapshot as a file link, not inline. Start the server without file snapshots.",
+            detail={"section": body[:200]},
+        )
+    fence = _YAML_FENCE.search(body)
+    if fence:
+        return fence.group("yaml")
+    if section is None:
+        stripped = tool_text.strip()
+        if stripped.startswith("- "):
+            return stripped
+        raise SnapshotParseError("No snapshot section found in MCP response.", detail={"head": tool_text[:200]})
+    return body.strip()
+
+
+def _page_meta(tool_text: str) -> tuple[str | None, str | None]:
+    url = re.search(r"^- Page URL: (?P<v>.+)$", tool_text, re.MULTILINE)
+    title = re.search(r"^- Page Title: (?P<v>.*)$", tool_text, re.MULTILINE)
+    return (url.group("v").strip() if url else None, title.group("v").strip() if title else None)
+
+
+def parse_tool_response(tool_text: str) -> PageSnapshot:
+    yaml_text = extract_snapshot_yaml(tool_text)
+    url, title = _page_meta(tool_text)
+    return PageSnapshot(url=url, title=title, roots=parse_aria_yaml(yaml_text), raw=yaml_text)
+
+
+def parse_aria_yaml(text: str) -> list[AriaNode]:
+    """Parse ARIA snapshot YAML into a forest of nodes."""
+    roots: list[AriaNode] = []
+    # Stack of (indent, node). A node's children are lines indented deeper.
+    stack: list[tuple[int, AriaNode]] = []
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        if not raw_line.strip():
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        line = raw_line.strip()
+        if not line.startswith("- "):
+            raise SnapshotParseError(f"Line {line_no} is not a sequence item", detail={"line": raw_line})
+        item = line[2:]
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        parent = stack[-1][1] if stack else None
+
+        if item.startswith("text:"):
+            if parent is not None:
+                parent.texts.append(_yaml_scalar(item[len("text:"):].strip()))
+            continue
+        if item.startswith("/"):
+            if parent is None:
+                raise SnapshotParseError(f"Line {line_no}: property without a parent", detail={"line": raw_line})
+            prop, _, rest = item[1:].partition(":")
+            value = _yaml_scalar(rest.strip())
+            if prop == "placeholder":
+                parent.placeholder = value
+            elif prop == "url":
+                parent.url = value
+            continue
+
+        node = _parse_key_line(item, line_no)
+        if parent is None:
+            roots.append(node)
+        else:
+            parent.children.append(node)
+        stack.append((indent, node))
+
+    for root in roots:
+        for node in root.walk():
+            if node.value is None and node.texts and node.role in FIELD_ROLES:
+                node.value = " ".join(node.texts)
+    return roots
+
+
+def _parse_key_line(item: str, line_no: int) -> AriaNode:
+    key, value = _split_key_value(item, line_no)
+    match = _ROLE_PATTERN.match(key)
+    if not match:
+        raise SnapshotParseError(f"Line {line_no}: missing role", detail={"item": item})
+    node = AriaNode(role=match.group(0))
+    pos = match.end()
+    rest = key[pos:].lstrip()
+    if rest.startswith('"'):
+        try:
+            name, consumed = json.JSONDecoder().raw_decode(rest)
+        except json.JSONDecodeError as exc:
+            raise SnapshotParseError(f"Line {line_no}: bad accessible name", detail={"item": item}) from exc
+        node.name = str(name)
+        rest = rest[consumed:].lstrip()
+    elif rest.startswith("/"):
+        # Regex names only appear in snapshots written for assertions; keep raw.
+        end = rest.find("/", 1)
+        node.name = rest[1:end] if end > 0 else rest[1:]
+        rest = rest[end + 1 :].lstrip() if end > 0 else ""
+    for attr, attr_value in re.findall(r"\[([a-zA-Z-]+)(?:=([^\]\s]+))?\]", rest):
+        _apply_attribute(node, attr, attr_value or "true")
+    if value is not None:
+        node.value = value
+    return node
+
+
+def _split_key_value(item: str, line_no: int) -> tuple[str, str | None]:
+    """Split ``key: value`` where the key may be YAML single-quoted."""
+    if item.startswith("'"):
+        i, chars = 1, []
+        while i < len(item):
+            ch = item[i]
+            if ch == "'":
+                if i + 1 < len(item) and item[i + 1] == "'":
+                    chars.append("'")
+                    i += 2
+                    continue
+                break
+            chars.append(ch)
+            i += 1
+        else:
+            raise SnapshotParseError(f"Line {line_no}: unterminated quoted key", detail={"item": item})
+        key, tail = "".join(chars), item[i + 1 :]
+    else:
+        # The key ends at the first ':' outside a JSON string and outside brackets.
+        in_string = escaped = False
+        depth = 0
+        split_at = None
+        for i, ch in enumerate(item):
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth = max(0, depth - 1)
+            elif ch == ":" and depth == 0:
+                split_at = i
+                break
+        if split_at is None:
+            return item, None
+        key, tail = item[:split_at], item[split_at:]
+    tail = tail.strip()
+    if not tail:
+        return key, None
+    if not tail.startswith(":"):
+        raise SnapshotParseError(f"Line {line_no}: unexpected text after key", detail={"item": item})
+    value = tail[1:].strip()
+    return key, (_yaml_scalar(value) if value else None)
+
+
+def _yaml_scalar(text: str) -> str:
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        # Playwright escapes control characters as \xNN, which JSON does not accept.
+        jsonish = re.sub(r"\\x([0-9a-fA-F]{2})", r"\\u00\1", text)
+        try:
+            return str(json.loads(jsonish))
+        except json.JSONDecodeError:
+            return text[1:-1]
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    return text
+
+
+def _apply_attribute(node: AriaNode, attr: str, value: str) -> None:
+    if attr == "ref":
+        if not _REF_PATTERN.match(value):
+            raise SnapshotParseError("Invalid element ref", detail={"ref": value})
+        node.ref = value
+    elif attr == "checked":
+        node.checked = True if value == "true" else False if value == "false" else value
+    elif attr == "disabled":
+        node.disabled = value == "true"
+    elif attr == "required":
+        node.required = value == "true"
+    elif attr == "selected":
+        node.selected = value == "true"
+    elif attr == "expanded":
+        node.expanded = value == "true"
+    elif attr == "invalid":
+        node.invalid = True if value == "true" else value
+    elif attr == "level":
+        node.level = int(value) if value.isdigit() else None
+    # cursor, active, pressed, box, aria-hidden: not needed for form filling.

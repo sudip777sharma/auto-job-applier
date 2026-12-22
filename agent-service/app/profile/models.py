@@ -1,0 +1,118 @@
+"""Candidate facts with provenance.
+
+The core rule: the agent may only put a value into a form when that value is a
+fact the user verified (or a preference the user stated). Anything inferred or
+unknown stays out of the form and becomes a question for the user.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import StrEnum
+from typing import Iterable
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class FactKey(StrEnum):
+    FULL_NAME = "full_name"
+    FIRST_NAME = "first_name"
+    LAST_NAME = "last_name"
+    EMAIL = "email"
+    PHONE = "phone"
+    CURRENT_CITY = "current_city"
+    PREFERRED_LOCATIONS = "preferred_locations"
+    TOTAL_EXPERIENCE_YEARS = "total_experience_years"
+    NOTICE_PERIOD_DAYS = "notice_period_days"
+    CURRENT_COMPANY = "current_company"
+    CURRENT_TITLE = "current_title"
+    SKILLS = "skills"
+    HIGHEST_QUALIFICATION = "highest_qualification"
+    GRADUATION_YEAR = "graduation_year"
+    LINKEDIN_URL = "linkedin_url"
+    GITHUB_URL = "github_url"
+    PORTFOLIO_URL = "portfolio_url"
+    WILLING_TO_RELOCATE = "willing_to_relocate"
+    # Sensitive: verified values still need approval per application.
+    CURRENT_CTC = "current_ctc"
+    EXPECTED_CTC = "expected_ctc"
+    DATE_OF_BIRTH = "date_of_birth"
+    WORK_AUTHORIZATION = "work_authorization"
+
+
+SENSITIVE_KEYS = frozenset(
+    {FactKey.CURRENT_CTC, FactKey.EXPECTED_CTC, FactKey.DATE_OF_BIRTH, FactKey.WORK_AUTHORIZATION}
+)
+
+
+class FactStatus(StrEnum):
+    VERIFIED = "verified"  # the user confirmed this value
+    USER_PREFERENCE = "user_preference"  # the user stated it as a preference
+    INFERRED = "inferred"  # derived by code or a model; never auto-filled
+    UNKNOWN = "unknown"  # we know we don't know
+
+
+FILLABLE_STATUSES = frozenset({FactStatus.VERIFIED, FactStatus.USER_PREFERENCE})
+
+FactValue = str | int | float | bool | list[str]
+
+
+class CandidateFact(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    key: FactKey
+    value: FactValue
+    status: FactStatus
+    source: str = Field(min_length=1, description="Where the value came from, e.g. 'user:onboarding' or 'resume:v3'")
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @field_validator("value")
+    @classmethod
+    def _not_blank(cls, value: FactValue) -> FactValue:
+        if isinstance(value, str) and not value.strip():
+            raise ValueError("fact value must not be blank")
+        if isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
+            raise ValueError("list facts must contain non-blank strings")
+        return value
+
+    @property
+    def fillable(self) -> bool:
+        return self.status in FILLABLE_STATUSES
+
+    @property
+    def sensitive(self) -> bool:
+        return self.key in SENSITIVE_KEYS
+
+
+class CandidateProfile(BaseModel):
+    """The latest fact per key. Conflicting facts for one key are an error."""
+
+    facts: dict[FactKey, CandidateFact] = Field(default_factory=dict)
+
+    @classmethod
+    def from_facts(cls, facts: Iterable[CandidateFact]) -> "CandidateProfile":
+        by_key: dict[FactKey, CandidateFact] = {}
+        for fact in facts:
+            existing = by_key.get(fact.key)
+            if existing is None or fact.updated_at > existing.updated_at:
+                by_key[fact.key] = fact
+        return cls(facts=by_key)
+
+    def get(self, key: FactKey) -> CandidateFact | None:
+        return self.facts.get(key)
+
+    def fillable(self, key: FactKey) -> CandidateFact | None:
+        fact = self.facts.get(key)
+        return fact if fact is not None and fact.fillable else None
+
+    def derived_name_parts(self) -> tuple[str, str] | None:
+        """Split a verified full name only when it has exactly two words.
+
+        Three-word names are ambiguous (middle name vs. two-word surname), so
+        we refuse to guess and let the user answer once.
+        """
+        fact = self.fillable(FactKey.FULL_NAME)
+        if fact is None or not isinstance(fact.value, str):
+            return None
+        parts = fact.value.split()
+        return (parts[0], parts[1]) if len(parts) == 2 else None

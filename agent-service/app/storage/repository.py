@@ -1,0 +1,183 @@
+"""PostgreSQL persistence for facts, jobs, applications and the audit trail.
+
+Plain SQL through psycopg 3: the schema is small and the queries matter
+(partial unique indexes do the deduplication), so an ORM would hide more than
+it saves.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import datetime
+from importlib import resources
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.core.errors import AgentError
+from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
+
+MIGRATIONS = ("001_core.sql",)
+_LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
+
+
+class DuplicateApplication(AgentError):
+    code = "duplicate_application"
+
+
+def canonical_job_key(company: str, title: str, location: str) -> str:
+    """Same role on two job boards -> same key. Deliberately coarse."""
+
+    def norm(s: str) -> str:
+        s = s.lower()
+        s = re.sub(r"\b(pvt|private|ltd|limited|inc|llp|technologies|technology|solutions|india)\b", " ", s)
+        return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+    raw = "|".join(norm(x) for x in (company, title, location))
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def connect(dsn: str) -> psycopg.Connection:
+    return psycopg.connect(dsn, row_factory=dict_row, connect_timeout=5)
+
+
+def migrate(conn: psycopg.Connection) -> list[str]:
+    applied: list[str] = []
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_ID,))
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+        )
+        done = {r["name"] for r in conn.execute("SELECT name FROM schema_migrations").fetchall()}
+        for name in MIGRATIONS:
+            if name in done:
+                continue
+            sql = resources.files("app.storage.migrations").joinpath(name).read_text(encoding="utf-8")
+            conn.execute(sql)
+            conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
+            applied.append(name)
+    return applied
+
+
+# ----------------------------------------------------------------------------- facts
+
+
+def save_fact(conn: psycopg.Connection, fact: CandidateFact) -> None:
+    """Store a fact; the previous value for the key is kept as history."""
+    with conn.transaction():
+        conn.execute(
+            "UPDATE candidate_facts SET superseded_at = now() WHERE key = %s AND superseded_at IS NULL",
+            (fact.key.value,),
+        )
+        conn.execute(
+            "INSERT INTO candidate_facts (key, value, status, source, created_at) VALUES (%s, %s, %s, %s, %s)",
+            (fact.key.value, Jsonb(fact.value), fact.status.value, fact.source, fact.updated_at),
+        )
+
+
+def load_profile(conn: psycopg.Connection) -> CandidateProfile:
+    rows = conn.execute(
+        "SELECT key, value, status, source, created_at FROM candidate_facts WHERE superseded_at IS NULL"
+    ).fetchall()
+    facts = []
+    for r in rows:
+        try:
+            key = FactKey(r["key"])
+        except ValueError:
+            continue  # a key from a newer version of the app; ignore rather than crash
+        facts.append(CandidateFact(key=key, value=r["value"], status=FactStatus(r["status"]), source=r["source"],
+                                   updated_at=r["created_at"]))
+    return CandidateProfile.from_facts(facts)
+
+
+def fact_history(conn: psycopg.Connection, key: FactKey) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT value, status, source, created_at, superseded_at FROM candidate_facts WHERE key = %s ORDER BY id",
+        (key.value,),
+    ).fetchall()
+
+
+# ------------------------------------------------------------------------ jobs / apps
+
+
+def upsert_job(conn: psycopg.Connection, *, source: str, source_job_id: str, url: str, company: str, title: str,
+               location: str = "", description: str | None = None) -> int:
+    key = canonical_job_key(company, title, location)
+    row = conn.execute(
+        """
+        INSERT INTO jobs (source, source_job_id, url, company, title, location, canonical_key, description)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (source, source_job_id) DO UPDATE
+            SET url = EXCLUDED.url, description = COALESCE(EXCLUDED.description, jobs.description)
+        RETURNING id
+        """,
+        (source, source_job_id, url, company, title, location, key, description),
+    ).fetchone()
+    conn.commit()
+    return int(row["id"])
+
+
+def start_application(conn: psycopg.Connection, *, task_id: str, job_id: int) -> int:
+    """Create an application row, refusing duplicates.
+
+    Checks two things: the same job row (enforced by a unique index, so two
+    processes can't race past it) and the same role listed on another site
+    (same canonical key), which needs a query.
+    """
+    with conn.transaction():
+        twin = conn.execute(
+            """
+            SELECT a.task_id, j.source, a.status FROM applications a JOIN jobs j ON j.id = a.job_id
+            WHERE j.canonical_key = (SELECT canonical_key FROM jobs WHERE id = %s)
+              AND a.job_id <> %s AND a.status NOT IN ('cancelled', 'failed')
+            LIMIT 1
+            """,
+            (job_id, job_id),
+        ).fetchone()
+        if twin:
+            raise DuplicateApplication("Same role already has an application from another source", detail=dict(twin))
+        try:
+            row = conn.execute(
+                "INSERT INTO applications (task_id, job_id, status) VALUES (%s, %s, 'started') RETURNING id",
+                (task_id, job_id),
+            ).fetchone()
+        except psycopg.errors.UniqueViolation as exc:
+            raise DuplicateApplication("This job already has a live or submitted application",
+                                       detail={"job_id": job_id}) from exc
+    return int(row["id"])
+
+
+_STATUS_FROM_WORKFLOW = {
+    "waiting_user": "waiting_user", "answered": "waiting_user", "filled": "started", "opened": "started",
+    "awaiting_approval": "awaiting_approval", "approved": "awaiting_approval", "submitted": "submitted",
+    "submitted_unconfirmed": "submitted_unconfirmed", "cancelled": "cancelled", "stuck": "stuck",
+}
+
+
+def set_status(conn: psycopg.Connection, task_id: str, workflow_status: str) -> None:
+    status = _STATUS_FROM_WORKFLOW.get(workflow_status, "failed")
+    conn.execute(
+        """
+        UPDATE applications SET status = %s, updated_at = now(),
+               submitted_at = CASE WHEN %s IN ('submitted', 'submitted_unconfirmed') THEN now() ELSE submitted_at END
+        WHERE task_id = %s
+        """,
+        (status, status, task_id),
+    )
+    conn.commit()
+
+
+def append_event(conn: psycopg.Connection, task_id: str, kind: str, data: dict[str, Any] | None = None,
+                 at: datetime | None = None) -> None:
+    conn.execute(
+        "INSERT INTO audit_events (task_id, kind, data, at) VALUES (%s, %s, %s, COALESCE(%s, now()))",
+        (task_id, kind, Jsonb(data or {}), at),
+    )
+    conn.commit()
+
+
+def events(conn: psycopg.Connection, task_id: str) -> list[dict[str, Any]]:
+    return conn.execute("SELECT kind, data, at FROM audit_events WHERE task_id = %s ORDER BY id", (task_id,)).fetchall()
