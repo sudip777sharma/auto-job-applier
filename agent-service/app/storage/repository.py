@@ -23,7 +23,7 @@ from app.core.errors import AgentError
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 
 log = logging.getLogger(__name__)
-MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql")
+MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql", "004_next_approvals.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 

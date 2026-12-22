@@ -72,3 +72,49 @@ def test_harness_judges_what_a_continue_click_can_run(page, verdict):
     assert controls["Continue"]["handlers"] == verdict
     report = '[INFO] [AJA-FIELDS] ' + json.dumps({"path": "/apply", "fields": [], "controls": list(controls.values())}) + " @ :1"
     assert parse_console(report).controls[0].cannot_submit is (verdict in {"none", "safe"})
+
+
+# Round 4, s2: the send barrier. jsdom runs the harness and the page's scripts; it has no
+# layout (transitions never end) and doesn't submit a form whose button lost its type, so
+# those two cases are only in the real-browser gates (test_review_gates_round4.py).
+BARRIER_PAGES = ROOT / "test-pages" / "barrier"
+NEEDS_JSDOM = pytest.mark.skipif(not shutil.which("node") or not (HARNESS / "node_modules" / "jsdom").exists(),
+                                 reason="needs node and `npm install` in browser-harness")
+
+
+def barrier(page: str, arm: str) -> dict:
+    out = subprocess.run(["node", str(HARNESS / "test" / "barrier_check.cjs"), str(BARRIER_PAGES / f"{page}.html"),
+                          str(HARNESS / "aja-harness.js"), arm], capture_output=True, text=True, timeout=60, check=True)
+    return json.loads(out.stdout)
+
+
+@NEEDS_JSDOM
+@pytest.mark.parametrize("page, how", [
+    ("focus_runs_a_submit", "form.submit()"),          # round 4: a focus handler submits
+    ("observer_submits", "form.submit()"),             # round 4: a MutationObserver submits
+    ("toggle_submits", "form.submit()"),               # round 4: a <details> toggle submits
+    ("observer_request_submit", "form.requestSubmit()"),
+    ("observer_fetch", "fetch POST"),
+    ("observer_xhr", "XMLHttpRequest POST"),
+    ("observer_beacon", "sendBeacon"),
+])
+def test_barrier_stops_every_way_of_sending_once_armed(page, how):
+    assert barrier(page, "0")["sent"], "the page should send when nothing stops it"
+    armed = barrier(page, "1")
+    assert armed["sent"] == [] and armed["blocked"] == [how] and armed["barrier"] == [True]
+
+
+@NEEDS_JSDOM
+def test_barrier_lets_reads_through():
+    out = barrier("observer_reads_only", "1")
+    assert out["sent"] == ["fetch GET"] and out["blocked"] == []
+
+
+@NEEDS_JSDOM
+@pytest.mark.parametrize("attempt", ["fake-release", "fake-arm"])
+def test_page_scripts_can_neither_release_nor_arm_the_barrier(attempt):
+    out = barrier("observer_fetch", attempt)
+    if attempt == "fake-release":
+        assert out["sent"] == [] and out["blocked"] == ["fetch POST"]   # still armed
+    else:
+        assert out["barrier"] == [] and out["sent"] == ["fetch POST"]    # never armed

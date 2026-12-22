@@ -14,6 +14,10 @@ interface AutoState {
 
 const secs = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 const ENDED = new Set(["done", "failed", "scored"]);
+const NEXT_CHOICES: Record<string, string> = {
+  next: "It only moves to the next step: press it, and remember that for this site",
+  submit: "It sends the application: show me the review first",
+};
 
 export function Home({ onDetails }: { onDetails: () => void }) {
   const [s, setS] = useState<AutoState | null>(null);
@@ -125,7 +129,7 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
           return <div className="q" key={q.ref}><label>{label}</label><div className="warn">{q.reason}</div>
             <select value={values[q.ref]} onChange={(e) => setValues({ ...values, [q.ref]: e.target.value })}>
               <option value="">Choose</option>
-              {q.options.map((o) => <option key={o} value={o}>{o}</option>)}
+              {q.options.map((o) => <option key={o} value={o}>{NEXT_CHOICES[o] ?? o}</option>)}
             </select></div>;
         const set = (v: string) => setValues({ ...values, [q.ref]: v });
         return (

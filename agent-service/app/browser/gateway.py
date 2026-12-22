@@ -273,6 +273,46 @@ class BrowserGateway:
         self._check_frame(ref)
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
+    async def _barrier_events(self) -> tuple[int, bool | None]:
+        from app.browser.observer import parse_console
+
+        events = parse_console(await self.console()).barrier
+        return len(events), (events[-1]["armed"] if events else None)
+
+    async def arm_barrier(self) -> bool:
+        """Press F24, which only a real key press can send, so the harness stops this page from
+        sending anything until it is released. True only when the harness answered."""
+        if "browser_press_key" not in self._tools or "browser_console_messages" not in self._tools:
+            return False
+        before, _ = await self._barrier_events()
+        await self._call("browser_press_key", {"key": "F24"})
+        after, armed = await self._barrier_events()
+        return after > before and armed is True
+
+    async def release_barrier(self) -> None:
+        """Press F23: an approved submit may send. A page that was never armed ignores it."""
+        if "browser_press_key" in self._tools:
+            await self._call("browser_press_key", {"key": "F23"})
+
+    async def blocked_sends(self) -> list[dict[str, Any]]:
+        from app.browser.observer import parse_console
+
+        return parse_console(await self.console()).blocked
+
+    async def settle(self, seconds: float = 1.0) -> None:
+        """Give the page a moment after a click: some pages send from a transition or a timer."""
+        if "browser_wait_for" in self._tools:
+            await self._call("browser_wait_for", {"time": seconds})
+        else:
+            await asyncio.sleep(seconds)
+
+    async def press_next(self, ref: str, label: str) -> None:
+        """Press a Next control the user approved, with the send barrier armed first."""
+        if not await self.arm_barrier():
+            raise ApprovalRequired("The browser helper didn't confirm the send barrier; not pressing Next",
+                                   detail={"ref": ref})
+        await self.click(ref, label)
+
     async def submit(self, ref: str, label: str, approval: Approval) -> None:
         """Click a submit control, at most once per approval, on the page the user approved.
 
@@ -293,6 +333,7 @@ class BrowserGateway:
             raise PageChangedSinceReview("The job, a field or the submit button changed since review")
         self._check_frame(ref, snap)
         self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})
+        await self.release_barrier()  # armed by an earlier Next on this same page (one-page multi-step forms)
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
     def _node(self, ref: str) -> AriaNode:

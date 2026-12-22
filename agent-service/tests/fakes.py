@@ -67,6 +67,15 @@ class FakePage:
     inventory: list[dict] | None = None  # what the harness init script would report
     controls: list[dict] | None = None  # buttons as the harness reports them (tag, type, label, in_form, inline_submit)
     recorded: list[dict] = field(default_factory=list)  # harness [AJA-REC] events
+    armed: bool = False  # the harness's send barrier (F24 arms, F23 releases)
+    barrier_log: list[str] = field(default_factory=list)  # [AJA-BARRIER] / [AJA-BLOCKED] console lines
+
+    def send(self, how: str = "form.submit()") -> bool:
+        """What a page script does to send the form: stopped while the barrier is armed."""
+        if self.armed:
+            self.barrier_log.append("[AJA-BLOCKED] " + json.dumps({"how": how, "detail": "", "path": "/", "t": 0}))
+            return False
+        return True
 
     def all(self) -> list[El]:
         out: list[El] = []
@@ -149,7 +158,10 @@ class FakeMcp:
             ToolSpec("browser_file_upload", {"type": "object", "properties": {"paths": {"type": "array"}}}),
             ToolSpec("browser_evaluate", {"type": "object", "properties": {}}),
         ] + ([ToolSpec("browser_console_messages", {"type": "object", "properties": {}}),
-              ToolSpec("browser_take_screenshot", {"type": "object", "properties": {}})] if self.harness else [])
+              ToolSpec("browser_take_screenshot", {"type": "object", "properties": {}}),
+              ToolSpec("browser_press_key", {"type": "object", "properties": {"key": {"type": "string"}}}),
+              ToolSpec("browser_wait_for", {"type": "object", "properties": {"time": {"type": "number"}}})]
+             if self.harness else [])
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         self.calls.append((name, arguments))
@@ -199,7 +211,15 @@ class FakeMcp:
                            "controls": self.page.controls or []}
                 lines.append("[INFO] [AJA-FIELDS] " + json.dumps(payload) + " @ :1")
             lines += ["[INFO] [AJA-REC] " + json.dumps(r) + " @ :1" for r in self.page.recorded]
+            lines += [f"[INFO] {line} @ :1" for line in self.page.barrier_log]
             return "### Result\nTotal messages: %d\n\n" % len(lines) + "\n".join(lines)
+        if name == "browser_press_key":
+            if arguments.get("key") in {"F24", "F23"}:
+                self.page.armed = arguments["key"] == "F24"
+                self.page.barrier_log.append("[AJA-BARRIER] " + json.dumps({"armed": self.page.armed, "path": "/", "t": 0}))
+            return "### Result\nPressed"
+        if name == "browser_wait_for":
+            return "### Result\nWaited"
         if name == "browser_take_screenshot":
             return "### Result\nScreenshot saved"
         raise AssertionError(f"unexpected tool {name}")

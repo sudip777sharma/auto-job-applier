@@ -55,10 +55,12 @@ from psycopg.types.json import Jsonb
 
 from app.browser.gateway import Approval, BrowserGateway, attached_files, review_digest
 from app.browser.observer import actions_between, parse_console
+from app.browser import steps
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
+from app.browser.steps import step_of
 from app.llm.resume_answers import experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
-from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
+from app.core.errors import AgentError, ApprovalRequired, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
 from app.forms.inventory import hints_from_inventory, upload_controls, with_markers
@@ -126,6 +128,9 @@ class ApplicationState(TypedDict, total=False):
     next_ref: str | None
     step_signature: str | None
     visited_steps: list[str]  # signatures of steps the agent pressed Next on; never pressed twice
+    next_step_key: list[str] | None  # [host, step] of this round's Next control (see app/browser/steps.py)
+    next_blocked: dict[str, str]  # step signature -> what the barrier stopped when Next was pressed there
+    approved_next: list[dict]  # confirm_next questions the user just answered "next"
     next_label: str | None
     empty: list[dict[str, Any]]
     on_page: list[dict[str, Any]]
@@ -252,26 +257,26 @@ def _choose_next(snap: PageSnapshot):
     return hits[-1] if len(hits) == 1 or (hits and all(_text_of(h) == _text_of(hits[0]) for h in hits)) else None
 
 
-def next_is_safe(node, snap: PageSnapshot, harness) -> tuple[bool, str]:
-    """May the agent press this Next-like control without the user's approval?
+def harness_blocks(node, snap: PageSnapshot, harness) -> str | None:
+    """A reason not to press this Next-like control even though the user approved it, or None.
 
-    Only when the harness, on this very page, reports every control with this
-    label as one that cannot submit a form: ``type=button`` and no script reachable
-    from a click (its own or an ancestor's handler) that could send anything. "Continue" on a one-page form is usually a plain submit button;
-    a name says nothing about what a control does. Unknown means no.
+    The harness can only block, never permit: reading a handler's source can't prove a
+    click won't send (round 4 found six ways). It blocks when it is missing (no send
+    barrier then), reports another page, or has positive evidence that the control
+    submits: a submit-type button in a form, an inline submit, or a handler that names a
+    way of sending. "Unknown" handlers (React, jQuery) don't block an approved press.
     """
     path = urlsplit(snap.url or "").path or "/"
     if harness is None or not harness.controls:
-        return False, "the browser helper isn't reporting button types on this page"
+        return "the browser helper isn't running on this page, so nothing would stop it from sending"
     if (harness.inventory_path or "") != path:
-        return False, "the browser helper's report is for another page"
+        return "the browser helper's report is for another page"
     label = normalize_label(_text_of(node))
-    same = [c for c in harness.controls if normalize_label(c.label) == label]
-    if not same:
-        return False, "the browser helper doesn't list this button"
-    if not all(c.cannot_submit for c in same):
-        return False, "it can submit the form"
-    return True, ""
+    for c in (c for c in harness.controls if normalize_label(c.label) == label):
+        if c.inline_submit or c.handlers == "submits" or (c.type in {"submit", "image"} and c.in_form) or \
+                (c.tag == "button" and c.type == "" and c.in_form):
+            return "the browser helper sees that it can submit the form"
+    return None
 
 
 def step_signature(snap: PageSnapshot) -> str:
@@ -566,21 +571,34 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         submit = _choose_submit(final, harness, relevant)
         nxt = None if submit else _choose_next(final)
         signature = step_signature(final)
+        next_step_key = None  # [host, step] of the Next control seen on this round, asked about or pressed
         if nxt is not None and not questions:
-            if submit is None and answers.get(f"control|{signature}|{normalize_label(_text_of(nxt))}") == "submit":
+            label = _text_of(nxt)
+            control = f"control|{signature}|{normalize_label(label)}"
+            host, step = step_of(final.url or state["url"], next(iter(final.headings()), ""), label)
+            next_step_key = [host, step]
+            said = answers.get(control)
+            if submit is None and said == "submit":
                 submit, nxt = nxt, None  # the user said this control is the final submit: review it like one
             else:
-                safe, why = next_is_safe(nxt, final, harness)
-                if signature in state.get("visited_steps", []):
-                    safe, why = False, "pressing it before didn't move to a new step"
-                if not safe:
-                    label = _text_of(nxt)
+                # Ask the first time this button appears on this step of this site; remember a yes.
+                approved = said == "next" or (svc.conn is not None and
+                                              await asyncio.to_thread(steps.is_approved, svc.conn, host, step))
+                blocked = state.get("next_blocked", {}).get(signature)
+                why = (blocked if blocked else
+                       "pressing it before didn't move to a new step" if signature in state.get("visited_steps", [])
+                       else harness_blocks(nxt, final, harness)
+                       or (None if approved else f"this is the first time I've seen it on {host}"))
+                if why:
+                    if blocked:
+                        why += (". If you're sure it only saves this step, press it yourself in the agent's browser "
+                                "window and tell me when you're done")
                     questions.append(Question(
-                        ref=nxt.ref or "", key=f"control|{signature}|{normalize_label(label)}", label=label,
-                        role="button", options=["submit"], outcome="confirm_next", proposed=None,
-                        reason=f"I won't press {label!r} myself: {why}. If it only moves to the next step, press it in "
-                               "the browser and hand back. If it is the final submit, answer 'submit' and I'll show "
-                               "you the review first."))
+                        ref=nxt.ref or "", key=control, label=label, role="button", options=["next", "submit"],
+                        outcome="confirm_next", proposed=None,
+                        reason=f"I won't press {label!r} without you: {why}. Answer 'next' if it only moves to the "
+                               f"next step (I'll remember that for this step of {host}), or 'submit' if it sends the "
+                               "application, and I'll show you the review first."))
                     nxt = None
         if submit is None and nxt is None and not questions:
             # Never ask the user to approve a submission that can't happen.
@@ -588,6 +606,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                       outcome="no_submit", proposed=None,
                                       reason="I can't find this form's submit button or a Next button; finish this "
                                              "step in the browser, then hand back"))
+        if questions:
+            await gateway.release_barrier()  # the user may need to act in the agent's browser
         filled_now = {a.ref for a in report.filled}
         asked = {q["ref"] for q in questions}
         empty = [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
@@ -629,6 +649,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "submit_ref": submit.ref if submit else None,
             "submit_label": _text_of(submit) if submit else None,
             "next_ref": nxt.ref if nxt else None,
+            "next_step_key": next_step_key,
             "step_signature": signature,
             "next_label": _text_of(nxt) if nxt else None,
             # Earlier steps' lists stay: the review must show what was left empty on every step.
@@ -663,11 +684,34 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         confirmation or the harness saw a form submit event. Records the step,
         so the same step is never pressed twice.
         """
-        before = sum(1 for a in parse_console(await gateway.console()).actions if a.get("type") == "submit")
+        events0 = parse_console(await gateway.console())
+        before = sum(1 for a in events0.actions if a.get("type") == "submit")
+        blocked_before = len(events0.blocked)
         visited = [*state.get("visited_steps", []), state.get("step_signature") or ""]
-        await gateway.click(state["next_ref"], state.get("next_label") or "Next")
+        host, step = state.get("next_step_key") or [None, None]
+        try:
+            await gateway.press_next(state["next_ref"], state.get("next_label") or "Next")
+        except ApprovalRequired as exc:  # the barrier didn't start: ask instead of pressing
+            reason = "the browser helper didn't confirm it could stop a send, so I didn't press it"
+            return persist(state, {"status": "next_refused",
+                                   "next_blocked": {**state.get("next_blocked", {}), state.get("step_signature") or "": reason},
+                                   "events": _event(state, "next_refused", reason=str(exc))})
+        await gateway.settle()  # a transition or a timer can send a moment after the click
         after = await gateway.snapshot()
-        submitted = sum(1 for a in parse_console(await gateway.console()).actions if a.get("type") == "submit")
+        events1 = parse_console(await gateway.console())
+        submitted = sum(1 for a in events1.actions if a.get("type") == "submit")
+        stopped = events1.blocked[blocked_before:]
+        if stopped:
+            # The page tried to send when Next was pressed; the barrier stopped it. Forget the
+            # approval for this step and ask the user, saying what was stopped.
+            if svc.conn is not None and host and step:
+                await asyncio.to_thread(steps.forget, svc.conn, host, step)
+            how = ", ".join(dict.fromkeys(b["how"] for b in stopped))
+            return persist(state, {"status": "send_blocked", "visited_steps": visited,
+                                   "next_blocked": {**state.get("next_blocked", {}), state.get("step_signature") or "":
+                                                    f"when I pressed it, the page tried to send ({how}) and the "
+                                                    "agent's browser stopped it"},
+                                   "events": _event(state, "send_blocked", button=state.get("next_label"), how=how)})
         if submitted > before or _CONFIRMATION.search(after.text_content()):
             return persist(state, {"status": "submitted_unconfirmed", "visited_steps": visited,
                                    "events": _event(state, "unexpected_submission", button=state.get("next_label"),
@@ -693,12 +737,18 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         # Clients answer by ref (the ref they were shown); store by the field's stable key.
         by_ref = {q["ref"]: q.get("key") for q in state.get("questions", []) if q.get("ref")}
         given = {by_ref.get(k) or k: v for k, v in (reply.get("answers") or {}).items() if v is not None}
-        return {"answers": {**state.get("answers", {}), **given},
+        approved_next = [q for q in state.get("questions", []) if q.get("outcome") == "confirm_next"
+                         and str(given.get(q.get("key") or "", "")).strip().lower() == "next"]
+        return {"answers": {**state.get("answers", {}), **given}, "approved_next": approved_next,
                 "handoff": reply.get("handoff"), "learned_skill": skill}
 
     async def learn(state: ApplicationState) -> ApplicationState:
         """Turn a demonstration into a draft skill; validate a confirmed one with a dry run."""
         events = list(state.get("events", []))
+        if svc.conn is not None and state.get("approved_next") and state.get("next_step_key"):
+            host, step = state["next_step_key"]
+            await asyncio.to_thread(steps.approve, svc.conn, host, step)  # asked once per site and step
+            events.append({"kind": "next_approved", "host": host})
         skill = state.get("learned_skill")
         if skill and skill.get("decided") and skill.get("confirm") and "validated" not in skill and svc.conn:
             draft = ProcedureDraft.model_validate(skill["procedure"])

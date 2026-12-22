@@ -11,7 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-_LINE = re.compile(r"\[AJA-(FIELDS|REC)\] ")
+_LINE = re.compile(r"\[AJA-(FIELDS|REC|BARRIER|BLOCKED)\] ")
 _DECODER = json.JSONDecoder()
 SENSITIVE_WORDS = re.compile(r"pass|otp|code|captcha|pin|cvv|card|token|secret", re.I)
 
@@ -41,6 +41,8 @@ class HarnessEvents:
     actions: list[dict] = field(default_factory=list)
     controls: list["InventoryControl"] = field(default_factory=list)
     inventory_path: str | None = None  # location.pathname the latest inventory was taken on
+    barrier: list[dict] = field(default_factory=list)  # {"armed", "path", "t"} each time F24/F23 was seen
+    blocked: list[dict] = field(default_factory=list)  # {"how", "detail", "path", "t"} sends the barrier stopped
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +111,12 @@ def parse_console(text: str) -> HarnessEvents:
                         form=int(c["form"]) if isinstance(c.get("form"), int) else -1,
                         handlers=h if (h := c.get("handlers")) in {"none", "safe", "submits"} else "unknown"))
             out.controls = controls
+        elif m.group(1) == "BARRIER":
+            out.barrier.append({"armed": data.get("armed") is True, "path": str(data.get("path", ""))[:300],
+                                "t": data.get("t")})
+        elif m.group(1) == "BLOCKED":
+            out.blocked.append({"how": str(data.get("how", ""))[:60], "detail": str(data.get("detail", ""))[:200],
+                                "path": str(data.get("path", ""))[:300], "t": data.get("t")})
         elif m.group(1) == "REC":
             event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}
             # Defence in depth: never keep a value for anything that looks sensitive.

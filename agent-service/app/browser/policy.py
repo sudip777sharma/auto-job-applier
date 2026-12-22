@@ -25,6 +25,8 @@ HARNESS_TOOLS = frozenset(
         "browser_take_screenshot",
         "browser_tabs",
         "browser_console_messages",
+        # Only ever F24 and F23, to arm and release the harness's send barrier (gateway.py).
+        "browser_press_key",
     }
 )
 

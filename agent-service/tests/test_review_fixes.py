@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.browser.gateway import BrowserGateway, GatewayConfig
-from app.workflow.application_graph import build_application_graph
+from app.workflow.application_graph import Services, build_application_graph
 from tests.fakes import El, FakeMcp, FakePage
 
 URL = "http://127.0.0.1:8765/apply"
@@ -42,6 +42,21 @@ async def run(client, root, profile, saver, value, task="t"):
     graph = build_application_graph(await gateway_for(client, root), profile, saver)
     result = await graph.ainvoke(value, cfg(task))
     return result, (result["__interrupt__"][0].value if "__interrupt__" in result else None)
+
+
+def first_time_next(ask):
+    """The one question round 4 adds: a Next button seen for the first time on this site and step."""
+    qs = (ask or {}).get("questions") or []
+    return qs[0] if ask and ask["kind"] == "needs_input" and len(qs) == 1 and qs[0]["outcome"] == "confirm_next" \
+        and "first time" in qs[0]["reason"] else None
+
+
+async def run_past_next(client, root, profile, saver, value, task="t"):
+    """``run``, answering "next" to first-time Next questions, as a user who checked the button would."""
+    result, ask = await run(client, root, profile, saver, value, task)
+    while q := first_time_next(ask):
+        result, ask = await run(client, root, profile, saver, Command(resume={"answers": {q["ref"]: "next"}}), task)
+    return result, ask
 
 
 # --------------------------------------------------------------------------- A. submission safety
@@ -302,7 +317,7 @@ def button_report(label, type_, *, tag="button", in_form=True, inline_submit=Fal
 
 async def test_g2_multi_step_form_reviews_only_on_the_final_step(profile, upload_root):
     mcp = FakeMcp(steps_page(), harness=True)
-    result, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    result, ask = await run_past_next(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "approve_submit" and ask["submit_label"] == "Submit application"
     assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}
     assert "next_step" in [e["kind"] for e in result["events"]]
@@ -476,7 +491,7 @@ async def test_r1_user_says_the_control_submits_then_it_goes_through_review(prof
 async def test_r1_a_next_that_does_not_move_is_pressed_once_then_asked(profile, upload_root):
     page = one_page(El("button", "Next", "e4", on_click=lambda p: None), button_report("Next", "button"))
     mcp = FakeMcp(page, harness=True)
-    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert sum(1 for c in mcp.calls if c[0] == "browser_click") == 1
     assert ask["questions"][0]["outcome"] == "confirm_next" and "didn't move" in ask["questions"][0]["reason"]
 
@@ -487,7 +502,7 @@ async def test_r1_a_next_that_submits_anyway_stops_the_run(profile, upload_root)
 
     page = one_page(El("button", "Next", "e4", on_click=submits), button_report("Next", "button"))
     mcp = FakeMcp(page, harness=True)
-    result, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    result, ask = await run_past_next(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask is None and result["status"] == "submitted_unconfirmed"
     assert result["events"][-1]["kind"] == "unexpected_submission"
     assert sum(1 for c in mcp.calls if c[0] == "browser_click") == 1
@@ -686,8 +701,8 @@ async def test_r5_same_label_on_the_next_step_is_asked_again(profile, upload_roo
     page = two_steps([El("textbox", "Reason for leaving", "e2", required=True)],
                      [El("textbox", "Reason for leaving", "e2", required=True)], "Current job", "Previous job")
     mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
-    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
-    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Looking for growth"}}))
+    _, ask = await run_past_next(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Looking for growth"}}))
     assert ask["kind"] == "needs_input" and ask["questions"][0]["label"] == "Reason for leaving"
     assert not page.find("e2").value  # step 2's field is still empty
 
@@ -697,8 +712,8 @@ async def test_r5_an_answer_never_moves_to_another_question_with_the_same_ref(pr
     page = two_steps([El("textbox", "Favourite framework", "e2", required=True)],
                      [El("textbox", "Least favourite framework", "e2", required=True)])
     mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
-    await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
-    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Spring"}}))
+    await run_past_next(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Spring"}}))
     assert page.find("e2").value != "Spring"
     assert ask["questions"][0]["label"] == "Least favourite framework"
 
@@ -707,7 +722,7 @@ async def test_r5_values_from_both_steps_survive_when_refs_repeat(profile, uploa
     """r2 regression: step 2 reuses ref e2; step 1's value must still be in the review."""
     page = two_steps([El("textbox", "Full Name", "e2", required=True)],
                      [El("textbox", "Email", "e2", required=True)])
-    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "approve_submit"
     assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}
 
@@ -716,7 +731,7 @@ async def test_r5_values_from_both_steps_survive_when_refs_repeat(profile, uploa
 async def test_r3_optional_fields_left_empty_on_step_1_are_in_the_final_review(profile, upload_root):
     page = two_steps([El("textbox", "Full Name", "e2", required=True), El("textbox", "Portfolio notes", "e3")],
                      [El("textbox", "Email", "e2", required=True)])
-    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "approve_submit"
     assert [e["label"] for e in ask["empty"]] == ["Portfolio notes"]
 
@@ -724,7 +739,7 @@ async def test_r3_optional_fields_left_empty_on_step_1_are_in_the_final_review(p
 async def test_r3_values_already_on_earlier_steps_are_in_the_final_review(profile, upload_root):
     page = two_steps([El("textbox", "Full Name", "e2", required=True), El("textbox", "Referral code", "e3", value="ACME42")],
                      [El("textbox", "Email", "e2", required=True), El("textbox", "Twitter handle", "e3")])
-    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    _, ask = await run_past_next(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert {e["label"] for e in ask["on_page"]} >= {"Referral code"}
     assert {e["label"] for e in ask["empty"]} == {"Twitter handle"}
     assert len({e["step"] for e in ask["on_page"] + ask["empty"]}) == 2  # each entry says which step it was on
@@ -887,3 +902,127 @@ def test_s1_handlers_in_the_report_decide_cannot_submit():
     ev = parse_console('[INFO] [AJA-FIELDS] ' + json.dumps({"path": "/", "fields": [], "controls": reports}) + " @ :1")
     assert [c.cannot_submit for c in ev.controls] == [True, True, False, False, False]
     assert ev.controls[4].handlers == "unknown"
+
+
+# --- Round 4, s2: ask once per site and step; the harness only blocks; the send barrier -----------
+
+
+def next_page(on_click=None, report=None, *, submit_after=True) -> FakePage:
+    """Step 1 with a Next button; Next shows step 2, which has the submit."""
+    def sent(page):
+        if page.send():
+            page.texts.append("Sent count 1")
+
+    step2 = [El("textbox", "Email", "e5", required=True), El("button", "Submit application", "e6", on_click=sent)]
+
+    def go(p):
+        p.elements = step2 if submit_after else []
+
+    page = FakePage(url=URL, title="t", heading="Apply", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("button", "Continue", "e3", on_click=on_click or go)])
+    page.controls = [report or button_report("Continue", "button", handlers="safe")]
+    return page
+
+
+async def test_s2_first_continue_on_a_site_is_asked_even_when_the_helper_calls_it_safe(profile, upload_root):
+    page = next_page()
+    mcp = FakeMcp(page, harness=True)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    q = first_time_next(ask)
+    assert q and q["options"] == ["next", "submit"] and "127.0.0.1" in q["reason"]
+    assert not any(c[0] == "browser_click" for c in mcp.calls)
+
+
+async def test_s2_after_next_the_barrier_is_armed_before_the_click(profile, upload_root):
+    page = next_page()
+    mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {ask["questions"][0]["ref"]: "next"}}))
+    assert ask["kind"] == "approve_submit"
+    names = [(c[0], c[1].get("key")) for c in mcp.calls if c[0] in {"browser_press_key", "browser_click"}]
+    assert names.index(("browser_press_key", "F24")) < names.index(("browser_click", None))
+    # One-page form: still armed on the review; the approved submit releases it first, then sends.
+    await run(mcp, upload_root, profile, saver, Command(resume={"approve": True, "nonce": ask["nonce"]}))
+    assert names[-1] != ("browser_press_key", "F23")
+    tail = [(c[0], c[1].get("key")) for c in mcp.calls if c[0] in {"browser_press_key", "browser_click"}][-2:]
+    assert tail == [("browser_press_key", "F23"), ("browser_click", None)] and "Sent count 1" in page.texts
+
+
+async def test_s2_the_answer_is_remembered_for_the_site_and_step(pg, profile, upload_root):
+    async def once(task):
+        page = next_page()
+        mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+        graph = build_application_graph(await gateway_for(mcp, upload_root), profile, saver, Services(conn=pg))
+        result = await graph.ainvoke({"task_id": task, "url": URL}, cfg(task))
+        ask = result["__interrupt__"][0].value
+        if first_time_next(ask):
+            result = await graph.ainvoke(Command(resume={"answers": {ask["questions"][0]["ref"]: "next"}}), cfg(task))
+            ask = result["__interrupt__"][0].value
+        return ask, mcp
+
+    ask, _ = await once("a")
+    assert ask["kind"] == "approve_submit"
+    ask, mcp = await once("b")  # another application on the same site: not asked again
+    assert ask["kind"] == "approve_submit"
+    assert ("browser_press_key", {"key": "F24"}) in mcp.calls
+
+
+@pytest.mark.parametrize("report, why", [
+    (button_report("Continue", "button", handlers="submits"), "can submit"),   # the helper sees a send
+    (button_report("Continue", "submit"), "can submit"),                       # a submit button in the form
+    (button_report("Continue", "", handlers="none"), "can submit"),            # a <button> with no type
+])
+async def test_s2_the_helper_can_block_an_approved_press(pg, profile, upload_root, report, why):
+    from app.browser import steps
+
+    steps.approve(pg, *steps.step_of(URL, "Apply", "Continue"))
+    page = next_page(report=report)
+    mcp = FakeMcp(page, harness=True)
+    graph = build_application_graph(await gateway_for(mcp, upload_root), profile, InMemorySaver(), Services(conn=pg))
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    assert ask["questions"][0]["outcome"] == "confirm_next" and why in ask["questions"][0]["reason"]
+    assert not any(c[0] == "browser_click" for c in mcp.calls)
+
+
+async def test_s2_without_the_helper_an_approved_press_is_still_asked(pg, profile, upload_root):
+    from app.browser import steps
+
+    steps.approve(pg, *steps.step_of(URL, "Apply", "Continue"))
+    mcp = FakeMcp(next_page(), harness=False)
+    graph = build_application_graph(await gateway_for(mcp, upload_root), profile, InMemorySaver(), Services(conn=pg))
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    assert "isn't running" in ask["questions"][0]["reason"]
+
+
+async def test_s2_a_send_stopped_by_the_barrier_is_told_and_the_approval_forgotten(pg, profile, upload_root):
+    from app.browser import steps
+
+    def sends(page):  # "show the next part", watched by code that submits (round 4's observer case)
+        if page.send("form.submit()"):
+            page.texts.append("Sent count 1")
+
+    host, step = steps.step_of(URL, "Apply", "Continue")
+    steps.approve(pg, host, step)
+    page = next_page(on_click=sends)
+    mcp = FakeMcp(page, harness=True)
+    graph = build_application_graph(await gateway_for(mcp, upload_root), profile, InMemorySaver(), Services(conn=pg))
+    result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
+    ask = result["__interrupt__"][0].value
+    assert "Sent count 1" not in page.texts
+    assert "tried to send (form.submit())" in ask["questions"][0]["reason"] and "yourself" in ask["questions"][0]["reason"]
+    assert not steps.is_approved(pg, host, step)
+    assert "send_blocked" in [e["kind"] for e in result["events"]]
+    assert not page.armed  # released so the user can act in the browser
+
+
+async def test_s2_no_press_when_the_barrier_does_not_answer(profile, upload_root):
+    class NoKeys(FakeMcp):
+        async def list_tools(self):
+            return [t for t in await super().list_tools() if t.name != "browser_press_key"]
+
+    page = next_page()
+    mcp, saver = NoKeys(page, harness=True), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {ask["questions"][0]["ref"]: "next"}}))
+    assert not any(c[0] == "browser_click" for c in mcp.calls)
+    assert "didn't confirm" in ask["questions"][0]["reason"]

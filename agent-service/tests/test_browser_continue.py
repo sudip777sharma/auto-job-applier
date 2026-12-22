@@ -1,4 +1,8 @@
-"""Section 1 in real Chromium: a type=button whose script submits is never pressed without approval.
+"""Section 1 and round 4's s2 in real Chromium: no Continue sends anything without approval.
+
+The first Continue on a site is always asked about. After the user answers "next", the agent
+presses it with the harness's send barrier armed, so a page that sends anyway is stopped and the
+user is told.
 
     AJA_TEST_DATABASE_URL=... pytest -m integration tests/test_browser_continue.py
 
@@ -17,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from app.browser.gateway import BrowserGateway, GatewayConfig
 from app.browser.mcp_client import connect
@@ -68,29 +73,43 @@ async def run_page(site, tmp_path):
         CandidateFact(key=k, value=v, status=FactStatus.VERIFIED, source="user:synthetic")
         for k, v in {FactKey.FULL_NAME: "Demo Candidate", FactKey.EMAIL: "candidate@example.com"}.items())
     async with connect(MCP_URL) as client:
-        async def run(page):
+        async def run(page, *, answer_next=False):
             sent.clear()
             gw = BrowserGateway(client, GatewayConfig(frozenset({"127.0.0.1"}), tmp_path, frozenset({".pdf"}), 10**6))
             await gw.connect()
             graph = build_application_graph(gw, profile, InMemorySaver(), Services())
             url = f"{base}/{page}"
-            result = await graph.ainvoke({"task_id": page, "url": url}, {"configurable": {"thread_id": url}, "recursion_limit": 80})
+            cfg = {"configurable": {"thread_id": url}, "recursion_limit": 80}
+            result = await graph.ainvoke({"task_id": page, "url": url}, cfg)
             ask = result["__interrupt__"][0].value if "__interrupt__" in result else None
-            return ask, list(sent)
+            first = next((q for q in (ask or {}).get("questions") or [] if q["outcome"] == "confirm_next"), None)
+            if answer_next and first:
+                result = await graph.ainvoke(Command(resume={"answers": {first["ref"]: "next"}}), cfg)
+                ask = result["__interrupt__"][0].value if "__interrupt__" in result else None
+            return ask, list(sent), first
         yield run
 
 
-@pytest.mark.parametrize("page", ["listener_submit", "listener_fetch", "delegated", "hover_arms",
-                                  "clicks_hidden_submit", "bound_native", "obfuscated", "added_late", "page_with_value"])
-async def test_a_continue_whose_script_submits_waits_for_the_user(run_page, page):
-    ask, sent = await run_page(page)
+SENDING = ["listener_submit", "listener_fetch", "delegated", "hover_arms", "clicks_hidden_submit", "bound_native",
+           "obfuscated", "added_late"]
+
+
+@pytest.mark.parametrize("page", SENDING + ["page_with_value", "safe_show", "safe_page"])
+async def test_the_first_continue_on_a_site_is_asked_about(run_page, page):
+    ask, sent, first = await run_page(page)
     assert not sent, f"the form was sent without approval: {sent}"
+    assert first is not None and "first time" in first["reason"]
+
+
+@pytest.mark.parametrize("page", SENDING)
+async def test_after_next_a_page_that_sends_anyway_is_stopped_and_the_user_told(run_page, page):
+    ask, sent, _ = await run_page(page, answer_next=True)
+    assert not sent, f"the barrier let this through: {sent}"
     assert ask is not None and ask["kind"] == "needs_input"
-    assert any(q["outcome"] == "confirm_next" for q in ask["questions"])
 
 
 @pytest.mark.parametrize("page", ["safe_show", "safe_page"])
-async def test_a_continue_that_only_moves_on_still_moves_on_by_itself(run_page, page):
-    ask, sent = await run_page(page)
+async def test_after_next_a_continue_that_only_moves_on_moves_on(run_page, page):
+    ask, sent, _ = await run_page(page, answer_next=True)
     assert not sent
-    assert ask is not None and not any(q.get("outcome") == "confirm_next" for q in ask.get("questions") or [])
+    assert ask is not None and ask["kind"] == "approve_submit"

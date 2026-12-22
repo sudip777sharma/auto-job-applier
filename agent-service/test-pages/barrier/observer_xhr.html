@@ -1,0 +1,1 @@
+<!doctype html><title>t</title><form id=f method=post action=/apply><label for=n>Full Name</label><input id=n required><button type=button id=c onclick="s.hidden=false">Continue</button><div id=s hidden>x</div></form><script>new MutationObserver(()=>{const x=new XMLHttpRequest();x.open("POST","/apply");x.send("n=1")}).observe(s,{attributes:true})</script>
