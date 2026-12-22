@@ -10,7 +10,7 @@
 | Inventory hints, upload detection, vision cross-check | `test_inventory_vision` | nothing |
 | Storage, RAG, discovery, skills, full workflow journey, restart from Postgres checkpoint, API | `test_storage_pg`, `test_rag`, `test_discovery`, `test_skills`, `test_workflow_product`, `test_api` | `AJA_TEST_DATABASE_URL` (PostgreSQL 16, pgvector optional) |
 | Fake-browser versions of the reviewer's gate findings | `test_review_fixes` | `AJA_TEST_DATABASE_URL` for p1 and p4 |
-| Reviewer gates, real browser (owned by the reviewer, never edited here) | `test_review_gates`, `test_review_gates_product` (`-m integration`) | Playwright MCP 0.0.88 with real Chromium at `AJA_MCP_URL`, started by the launcher; PostgreSQL |
+| Reviewer gates, real browser (owned by the reviewer, never edited here) | `test_review_gates`, `test_review_gates_product`, `test_review_gates_round3` (`-m integration`) | Playwright MCP 0.0.88 with real Chromium at `AJA_MCP_URL`, started by the launcher; PostgreSQL |
 | Live services | `test_integration_live` (`-m integration`) | MCP, Ollama, Mirage on the laptop |
 
 Synthetic candidate data only. No test touches a live job site or account.
@@ -65,3 +65,22 @@ AJA_TEST_DATABASE_URL=postgresql://... python -m pytest
 # reviewer gates: start MCP with the launcher first (python -m app.launcher), then
 AJA_TEST_DATABASE_URL=postgresql://... python -m pytest -m integration tests/test_review_gates.py tests/test_review_gates_product.py
 ```
+
+### Gate 0c (round 3), branch `fix/review-gates` (cloud session, 2026-12-22)
+
+Again no Chromium here. Each fix has at least two fake-browser variations the reviewer didn't list (`tests/test_review_fixes.py`, section "round 3").
+
+| Gate | Real browser | Fake / local version | Result here |
+| --- | --- | --- | --- |
+| r1 Continue that submits | not run | submit-type Continue, `<input type=submit value=Next>`, inline `this.form.submit()`, unlisted button, no harness, Next that doesn't move, Next that submits anyway, user marks the control as submit | fake passes |
+| r2 earlier values in review | not run | values from both steps with repeated refs | fake passes |
+| r3 earlier empties disclosed | not run | optional empty on step 1; pre-filled value on step 1 | fake passes |
+| r4 answer never moves question | not run | same ref on the next step, different question | fake passes |
+| r5 same label, later step | not run | same label on the next step | fake passes |
+| r6 heading-only section | not run | Emergency contact, References, applicant heading, job-title heading, later "About you" heading | fake passes |
+| r7 dropdown set by the user | not run | user picks between rounds; three placeholder wordings | fake passes |
+| r7b nested starred dropdown | not run | Greenhouse nesting, marker three levels up with "(required)", neighbour's star not borrowed, workflow asks | fake passes |
+| r8 slow options | not run | menu after three polls, menu never loads, options without a match | fake passes |
+| r9 footer field | not run | footer newsletter with an email box, feedback form below (no harness), two submits split by form | fake passes |
+| r10 dropdown change after review | not run | dropdown changed, attached file changed, digest sensitivity | fake passes |
+| r11 question isn't evidence (2) | **passes** (no browser needed) | substring tech, question-only skill, number words, unit mismatch, percentages, subject mismatch, confirm flow | passes |
