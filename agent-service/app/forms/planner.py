@@ -251,7 +251,17 @@ def _decide_radio_group(group: str, members: list[FormField], profile: Candidate
     return results
 
 
-def build_plan(fields: list[FormField], profile: CandidateProfile) -> FillPlan:
+Hint = FactKey | str  # a FactKey, "user_only" or "open_question" (from the model or the field inventory)
+
+
+def build_plan(fields: list[FormField], profile: CandidateProfile, hints: dict[str, Hint] | None = None) -> FillPlan:
+    """Plan every field. ``hints`` only apply to fields the rules left UNKNOWN.
+
+    A hint can make the agent more cautious (user_only) or map an unknown
+    field to a fact; it can never override a rule's decision, so a model
+    can't turn a declaration into a fillable field.
+    """
+    hints = hints or {}
     plan = FillPlan()
     radio_groups: dict[str, list[FormField]] = {}
     label_counts: dict[str, int] = {}
@@ -264,6 +274,14 @@ def build_plan(fields: list[FormField], profile: CandidateProfile) -> FillPlan:
             radio_groups.setdefault(f.group, []).append(f)
             continue
         c = classify(f)
+        if c.kind is FieldKind.UNKNOWN and f.ref in hints:
+            hint = hints[f.ref]
+            if isinstance(hint, FactKey):
+                c = Classification(FieldKind.FACT, key=hint, reason=f"mapped to {hint.value} by hint, not by rule")
+            elif hint == "user_only":
+                c = Classification(FieldKind.DECLARATION, reason="hint: only you can answer this")
+            elif hint == "open_question" and f.role == "textbox":
+                c = Classification(FieldKind.FREE_TEXT_QUESTION, reason="hint: open question")
         if f.disabled:
             plan.decisions.append(Decision(f, c, Outcome.SKIPPED, "field is disabled"))
             continue

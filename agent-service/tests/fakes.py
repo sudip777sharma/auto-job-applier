@@ -60,6 +60,8 @@ class FakePage:
     elements: list[El]
     texts: list[str] = field(default_factory=list)
     heading: str | None = "Job Application Form"
+    inventory: list[dict] | None = None  # what the harness init script would report
+    recorded: list[dict] = field(default_factory=list)  # harness [AJA-REC] events
 
     def all(self) -> list[El]:
         out: list[El] = []
@@ -120,9 +122,12 @@ class FakePage:
 
 
 class FakeMcp:
-    def __init__(self, page: FakePage, *, target_key: str = "target", pages: dict[str, FakePage] | None = None) -> None:
+    def __init__(self, page: FakePage, *, target_key: str = "target", pages: dict[str, FakePage] | None = None,
+                 harness: bool = False) -> None:
         self.page = page
         self.pages = pages or {}
+        self.harness = harness
+        self.last_upload: list[str] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.target_key = target_key
 
@@ -136,7 +141,8 @@ class FakeMcp:
             ToolSpec("browser_click", el),
             ToolSpec("browser_file_upload", {"type": "object", "properties": {"paths": {"type": "array"}}}),
             ToolSpec("browser_evaluate", {"type": "object", "properties": {}}),
-        ]
+        ] + ([ToolSpec("browser_console_messages", {"type": "object", "properties": {}}),
+              ToolSpec("browser_take_screenshot", {"type": "object", "properties": {}})] if self.harness else [])
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         self.calls.append((name, arguments))
@@ -172,7 +178,19 @@ class FakeMcp:
                 el.on_click(self.page)
             return self.page.render()
         if name == "browser_file_upload":
+            self.last_upload = list(arguments.get("paths") or [])
+            for f in self.page.inventory or []:
+                if f.get("type") == "file":
+                    f["files"] = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in self.last_upload]
             return "### Result\nFiles uploaded"
+        if name == "browser_console_messages":
+            lines = []
+            if self.page.inventory is not None:
+                lines.append("[INFO] [AJA-FIELDS] " + json.dumps({"path": "/", "fields": self.page.inventory}) + " @ :1")
+            lines += ["[INFO] [AJA-REC] " + json.dumps(r) + " @ :1" for r in self.page.recorded]
+            return "### Result\nTotal messages: %d\n\n" % len(lines) + "\n".join(lines)
+        if name == "browser_take_screenshot":
+            return "### Result\nScreenshot saved"
         raise AssertionError(f"unexpected tool {name}")
 
 

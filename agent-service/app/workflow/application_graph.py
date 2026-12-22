@@ -3,49 +3,89 @@
 Graph (every arrow is an explicit state transition)::
 
     open_page -> fill_known -> route
-        route -> ask_user        (required fields we cannot answer, or sensitive values)
-        route -> review          (nothing blocking)
-    ask_user -> apply_answers -> fill_known
-    review   -> submit | cancelled
-    submit   -> done | unconfirmed
+        route -> ask_user  -> learn -> fill_known     (questions left, or the user took control)
+        route -> prepare_review -> review -> submit | cancelled
+        route -> stuck                                 (no progress after MAX_FILL_ROUNDS)
+    open_page -> duplicate                             (the tracker already has this job)
+
+What happens in ``fill_known`` each round, cheapest first:
+
+1. Snapshot + harness field inventory (one console read).
+2. Rule-based plan; inventory hints for unlabelled fields.
+3. Qwen, once per field ever, for fields the rules leave UNKNOWN (one batched call).
+4. Open questions: an approved answer if one exists, else RAG + Qwen + grounding check.
+5. Resume upload into the matching file control, verified from the inventory.
+6. One batch fill, fresh snapshot, verify, one retry.
+7. Mirage only when unlabelled fields are still unknown, as evidence for the user.
 
 Rules this graph enforces:
 
 * ``ask_user`` and ``review`` contain nothing but ``interrupt()``. LangGraph
   re-runs a node from its first line on resume, so a browser action placed
   before an interrupt in the same node would run twice.
-* Submission requires the resume value ``{"approve": true, "nonce": ...}``
-  where the nonce is the one shown in the review interrupt. A stale or
-  replayed approval is refused.
 * Resume with a non-empty dict, e.g. ``{"answers": {}}`` after the user acted
   in the browser. LangGraph reads an empty dict passed to ``Command(resume=...)``
   as a map of interrupt ids, so ``{}`` resumes nothing and the same question
-  comes back. (Found by test_full_flow_with_handoff_and_approval.)
-* The browser gateway is injected, never stored in state, so checkpoints stay
-  serializable and contain no live handles.
+  comes back.
+* Submission requires ``{"approve": true, "nonce": ...}`` with the nonce from
+  the review interrupt. A stale or replayed approval is refused.
+* The gateway, database connection and models are injected, never stored in
+  state, so checkpoints stay serializable.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, TypedDict
+from urllib.parse import urlsplit
 
+import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from psycopg.types.json import Jsonb
 
 from app.browser.gateway import Approval, BrowserGateway
+from app.browser.observer import actions_between, parse_console
 from app.browser.policy import looks_like_submit
+from app.core.errors import AgentError
 from app.forms.classifier import FieldKind, classify
 from app.forms.engine import fill_known_fields
-from app.forms.planner import FillAction, Outcome
-from app.profile.models import CandidateProfile
+from app.forms.inventory import hints_from_inventory, upload_controls
+from app.forms.planner import FillAction, Hint, Outcome, build_plan
+from app.llm.client import LlmClient
+from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
+from app.profile.models import CandidateProfile, FactKey
+from app.profile.store import find_approved_answer
+from app.rag.embed import Embedder
+from app.rag.store import retrieve
+from app.skills.registry import confirm_and_validate, run_procedure, save_draft
+from app.storage import repository as repo
+from app.vision.observer import VisionService
 
-_CONFIRMATION = re.compile(r"\b(thank you for applying|application (was )?(submitted|received)|submission successful|successfully (applied|submitted))\b", re.I)
+log = logging.getLogger(__name__)
 
-MAX_FILL_ROUNDS = 3
+_CONFIRMATION = re.compile(r"\b(thank you for applying|application (was )?(submitted|received)|submission successful|"
+                           r"successfully (applied|submitted))\b", re.I)
+
+MAX_FILL_ROUNDS = 4
+MAX_GENERATED_PER_ROUND = 3
 _USER_ONLY_KINDS = frozenset({FieldKind.CREDENTIAL, FieldKind.DECLARATION, FieldKind.PROTECTED_ATTRIBUTE})
+_FACT_VALUES = {k.value: k for k in FactKey}
+
+
+@dataclass
+class Services:
+    llm: LlmClient | None = None
+    conn: psycopg.Connection | None = None
+    embedder: Embedder | None = None
+    vision: VisionService | None = None
+    screenshot_dir: Path | None = None
+    answer_style: str = ""
 
 
 class Question(TypedDict):
@@ -61,16 +101,30 @@ class Question(TypedDict):
 class ApplicationState(TypedDict, total=False):
     task_id: str
     url: str
+    job_id: int | None
+    company: str
+    title: str
+    resume_document_id: int | None
+    resume_path: str | None
+    resume_label: str | None
     status: str
     rounds: int
     questions: list[Question]
-    answers: dict[str, str]  # ref -> value approved or typed by the user
+    answers: dict[str, str]
+    hints: dict[str, str]
+    hinted_by_model: list[str]
+    tried_model: list[str]
+    generated: dict[str, dict[str, Any]]
+    uploaded_file: str | None
     filled: list[dict[str, str]]
     mismatches: list[dict[str, Any]]
     submit_ref: str | None
     submit_label: str | None
     page_url: str | None
     review_nonce: str | None
+    handoff: dict[str, Any] | None
+    learned_skill: dict[str, Any] | None
+    visual: dict[str, Any] | None
     events: list[dict[str, Any]]
 
 
@@ -78,100 +132,290 @@ def _event(state: ApplicationState, kind: str, **data: Any) -> list[dict[str, An
     return [*state.get("events", []), {"kind": kind, **data}]
 
 
-def build_application_graph(
-    gateway: BrowserGateway,
-    profile: CandidateProfile,
-    checkpointer: BaseCheckpointSaver,
-):
+def _hint_objects(raw: dict[str, str]) -> dict[str, Hint]:
+    return {ref: _FACT_VALUES.get(v, v) for ref, v in raw.items()}
+
+
+def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, checkpointer: BaseCheckpointSaver,
+                            services: Services | None = None):
+    svc = services or Services()
+
+    def persist(state: ApplicationState, update: ApplicationState) -> ApplicationState:
+        """Mirror status and the newest event into PostgreSQL when a connection is configured."""
+        if svc.conn is None or not state.get("job_id"):
+            return update
+        try:
+            if "status" in update:
+                repo.set_status(svc.conn, state["task_id"], update["status"])
+            if update.get("events"):
+                last = update["events"][-1]
+                repo.append_event(svc.conn, state["task_id"], last["kind"], {k: v for k, v in last.items() if k != "kind"})
+        except psycopg.Error as exc:  # tracking must not break the application in progress
+            log.warning("tracker write failed: %s", exc)
+            svc.conn.rollback()
+        return update
+
     async def open_page(state: ApplicationState) -> ApplicationState:
+        if svc.conn is not None and state.get("job_id"):
+            try:
+                repo.start_application(svc.conn, task_id=state["task_id"], job_id=state["job_id"])
+                if state.get("resume_document_id"):
+                    svc.conn.execute("UPDATE applications SET resume_document_id = %s WHERE task_id = %s",
+                                     (state["resume_document_id"], state["task_id"]))
+                    svc.conn.commit()
+            except repo.DuplicateApplication as exc:
+                return {"status": "duplicate", "events": _event(state, "duplicate", detail=exc.detail)}
         await gateway.navigate(state["url"])
-        return {"status": "opened", "rounds": 0, "answers": {}, "events": _event(state, "opened", url=state["url"])}
+        return persist(state, {"status": "opened", "rounds": 0, "answers": {}, "hints": {}, "hinted_by_model": [],
+                               "tried_model": [], "generated": {}, "uploaded_file": None, "handoff": None,
+                               "learned_skill": None, "events": _event(state, "opened", url=state["url"])})
+
+    def after_open(state: ApplicationState) -> Literal["fill_known", "duplicate"]:
+        return "duplicate" if state.get("status") == "duplicate" else "fill_known"
+
+    async def _generate(state: ApplicationState, ref: str, question: str) -> tuple[FillAction | None, dict, str]:
+        """Approved answer first, then RAG + Qwen + grounding check."""
+        if svc.conn is not None and (approved := find_approved_answer(svc.conn, question)):
+            return (FillAction(ref, question, "textbox", approved["answer"], None, f"approved_answer:{approved['id']}"),
+                    {"answer": approved["answer"], "evidence": approved["evidence"], "source": "approved"}, "")
+        if svc.llm is None or svc.conn is None:
+            return None, {}, "needs a written answer"
+        evidence, _ = retrieve(svc.conn, question, embedder=svc.embedder, k=5)
+        context = " at ".join(x for x in (state.get("title", ""), state.get("company", "")) if x)
+        result = generate_answer(svc.llm, question, evidence, job_context=context, style=svc.answer_style)
+        if result.status != "ok":
+            return None, {"problems": result.problems}, "; ".join(result.problems)[:300] or "not enough evidence"
+        return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
+                {"answer": result.answer, "evidence": result.evidence, "source": "generated"}, "")
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
-        snap_fields = {}
-        answered: list[FillAction] = []
-        refused: list[str] = []
-        if state.get("answers"):
-            snap = await gateway.snapshot()
-            snap_fields = {f.ref: f for f in snap.form_fields()}
-            for ref, value in state["answers"].items():
-                f = snap_fields.get(ref)
-                if f is None or f.disabled:
-                    continue
-                if classify(f).kind in _USER_ONLY_KINDS:
-                    # Declarations, credentials and protected attributes are
-                    # entered by the user in the browser, never relayed through us.
-                    refused.append(ref)
-                    continue
-                field_type = {"spinbutton": "textbox", "searchbox": "textbox", "listbox": "combobox",
-                              "switch": "checkbox"}.get(f.role, f.role)
-                answered.append(FillAction(ref, f.label, field_type, value, None, "user:this_application"))
+        snap = await gateway.snapshot()
+        inventory = parse_console(await gateway.console()).inventory
+        fields = {f.ref: f for f in snap.form_fields()}
+        hints_raw = dict(state.get("hints", {}))
+        hints_raw.update({r: (h.value if isinstance(h, FactKey) else h)
+                          for r, h in hints_from_inventory(list(fields.values()), inventory).items()})
+        tried = set(state.get("tried_model", []))
+        hinted_by_model = list(state.get("hinted_by_model", []))
+        events = list(state.get("events", []))
 
-        report = await fill_known_fields(gateway, profile, extra_actions=answered)
-        answered_refs = set(state.get("answers", {}))
+        plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
+        unknown = [d for d in plan.decisions if d.classification.kind is FieldKind.UNKNOWN
+                   and not d.field.disabled and d.field.ref not in tried and d.field.ref not in state.get("answers", {})]
+        if svc.llm is not None and unknown:
+            try:
+                guesses = classify_unknown_fields(svc.llm, [{"ref": d.field.ref, "role": d.field.role,
+                                                             "label": d.field.label, "placeholder": d.field.placeholder or ""}
+                                                            for d in unknown])
+                for ref, g in guesses.items():
+                    if g.meaning != "unknown":
+                        hints_raw[ref] = g.meaning
+                        hinted_by_model.append(ref)
+            except AgentError as exc:
+                events.append({"kind": "model_error", "task": "classify_fields", "error": str(exc)})
+            tried |= {d.field.ref for d in unknown}
+
+        # Answers typed by the user for this application.
+        extra: list[FillAction] = []
+        refused: list[str] = []
+        for ref, value in state.get("answers", {}).items():
+            f = fields.get(ref)
+            if f is None or f.disabled:
+                continue
+            if classify(f).kind in _USER_ONLY_KINDS or hints_raw.get(ref) == "user_only":
+                refused.append(ref)  # entered by the user in the browser, never relayed through us
+                continue
+            field_type = {"spinbutton": "textbox", "searchbox": "textbox", "listbox": "combobox",
+                          "switch": "checkbox"}.get(f.role, f.role)
+            extra.append(FillAction(ref, f.label, field_type, value, None, "user:this_application"))
+
+        # Open questions: approved or generated, grounded answers.
+        generated = dict(state.get("generated", {}))
+        plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
+        gen_problems: dict[str, str] = {}
+        budget = MAX_GENERATED_PER_ROUND
+        for d in plan.by_outcome(Outcome.NEEDS_GENERATION):
+            ref = d.field.ref
+            if ref in state.get("answers", {}) or not d.field.label:
+                continue
+            if ref in generated and generated[ref].get("answer"):
+                extra.append(FillAction(ref, d.field.label, "textbox", generated[ref]["answer"], None,
+                                        generated[ref].get("source", "generated")))
+                continue
+            if ref in generated or budget == 0:
+                gen_problems[ref] = "; ".join(generated.get(ref, {}).get("problems", [])) or "needs a written answer"
+                continue
+            budget -= 1
+            try:
+                action, record, problem = await _generate(state, ref, d.field.label)
+            except AgentError as exc:
+                action, record, problem = None, {"problems": [str(exc)]}, str(exc)
+            generated[ref] = record
+            if action:
+                extra.append(action)
+            else:
+                gen_problems[ref] = problem
+
+        # Resume upload, verified from the harness inventory.
+        uploaded = state.get("uploaded_file")
+        upload_problem = None
+        controls = upload_controls(snap, inventory)
+        if state.get("resume_path") and not uploaded and controls:
+            if len(controls) > 1:
+                upload_problem = "several file upload fields; tell me which one takes the resume"
+            else:
+                ctrl = controls[0]
+                await gateway.upload(ctrl.ref, ctrl.label, state["resume_path"])
+                after = upload_controls(await gateway.snapshot(), parse_console(await gateway.console()).inventory)
+                expected = Path(state["resume_path"]).name
+                if after and expected in after[0].chosen:
+                    uploaded = expected
+                    events.append({"kind": "uploaded", "file": expected, "label": ctrl.label})
+                else:
+                    upload_problem = "the page doesn't show the resume as attached"
+            snap = await gateway.snapshot()
+
+        report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
+                                         snapshot=snap)
+
+        answered = set(state.get("answers", {}))
         questions: list[Question] = []
         for d in report.plan.decisions:
-            if d.field.ref in answered_refs and d.field.ref not in refused:
+            ref = d.field.ref
+            if ref in answered and ref not in refused:
                 continue
+            if d.outcome is Outcome.NEEDS_GENERATION and ref not in gen_problems:
+                continue  # answered by generation this round
             if d.outcome is Outcome.USER_ONLY and (d.field.checked is True or d.field.value):
                 continue  # the user already did it in the browser
             waiting = d.outcome in {Outcome.NEEDS_USER, Outcome.USER_ONLY, Outcome.NEEDS_APPROVAL,
-                                    Outcome.NEEDS_GENERATION, Outcome.UPLOAD}
+                                    Outcome.NEEDS_GENERATION}
             if waiting and (d.field.required or d.outcome is Outcome.NEEDS_APPROVAL):
-                questions.append(Question(ref=d.field.ref, label=d.field.label, role=d.field.role,
-                                          options=list(d.field.options), outcome=d.outcome.value, reason=d.reason,
+                reason = gen_problems.get(ref, d.reason)
+                questions.append(Question(ref=ref, label=d.field.label, role=d.field.role, options=list(d.field.options),
+                                          outcome=d.outcome.value, reason=reason,
                                           proposed=d.action.value if d.action else None))
         for m in report.mismatches:
             questions.append(Question(ref=m.action.ref, label=m.action.label, role=m.action.field_type, options=[],
                                       outcome="verification_failed", reason=m.reason, proposed=m.action.value))
+        if upload_problem:
+            questions.append(Question(ref=controls[0].ref if controls else "", label="Resume", role="button", options=[],
+                                      outcome="upload", reason=upload_problem, proposed=state.get("resume_label")))
+        elif controls and not uploaded and not state.get("resume_path") and not any(c.chosen for c in controls):
+            questions.append(Question(ref=controls[0].ref, label=controls[0].label, role="button", options=[],
+                                      outcome="upload", reason="no resume selected for this application", proposed=None))
 
-        snap = report.snapshot
-        buttons = [n for n in snap.nodes() if n.role == "button" and n.ref and looks_like_submit(n.name)] if snap else []
-        return {
-            "status": "filled",
+        # Mirage only when unlabelled fields are still unknown.
+        visual = state.get("visual")
+        unlabeled_unknown = [q for q in questions if not q["label"]]
+        if svc.vision is not None and svc.screenshot_dir is not None and unlabeled_unknown and not visual:
+            path = svc.screenshot_dir / f"{state['task_id']}-{state.get('rounds', 0)}.png"
+            await gateway.screenshot(str(path))
+            v = svc.vision.observe(path, report.snapshot or snap)
+            visual = {"agreement": v.agreement, "only_visual": v.only_visual, "seconds": round(v.seconds, 2),
+                      "error": v.error}
+
+        final = report.snapshot or snap
+        buttons = [n for n in final.nodes() if n.role == "button" and n.ref and looks_like_submit(n.name)]
+        update: ApplicationState = {
+            "status": "waiting_user" if questions else "filled",
             "rounds": state.get("rounds", 0) + 1,
             "questions": questions,
-            # Accumulated across rounds so the review shows everything the agent typed.
+            "hints": hints_raw,
+            "hinted_by_model": sorted(set(hinted_by_model)),
+            "tried_model": sorted(tried),
+            "generated": generated,
+            "uploaded_file": uploaded,
+            "visual": visual,
             "filled": list({**{f["ref"]: f for f in state.get("filled", [])},
                             **{a.ref: {"ref": a.ref, "label": a.label, "value": a.value, "source": a.source}
                                for a in report.filled}}.values()),
             "mismatches": [{"ref": m.action.ref, "observed": m.observed, "reason": m.reason} for m in report.mismatches],
             "submit_ref": buttons[0].ref if len(buttons) == 1 else None,
             "submit_label": buttons[0].name if len(buttons) == 1 else None,
-            "page_url": snap.url if snap else None,
-            "events": _event(state, "filled", filled=len(report.filled), questions=len(questions), refused=refused,
-                             browser_calls=report.browser_calls, llm_calls=report.llm_calls,
-                             seconds=round(report.seconds, 3)),
+            "page_url": final.url,
+            "events": events + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
+                                 "refused": refused, "browser_calls": report.browser_calls,
+                                 "llm_calls": len(svc.llm.calls) if svc.llm else 0,
+                                 "seconds": round(report.seconds, 3)}],
         }
+        return persist(state, update)
 
-    def route(state: ApplicationState) -> Literal["ask_user", "review", "stuck"]:
-        if state.get("questions"):
+    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "stuck"]:
+        skill = state.get("learned_skill")
+        if state.get("questions") or (skill and not skill.get("decided")):
             return "stuck" if state.get("rounds", 0) >= MAX_FILL_ROUNDS else "ask_user"
-        return "review"
+        return "prepare_review"
 
     def ask_user(state: ApplicationState) -> ApplicationState:
         # Nothing but the interrupt: this node re-runs on resume.
-        reply = interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": state["questions"]})
-        return {"status": "answered", "answers": {**state.get("answers", {}), **(reply or {}).get("answers", {})}}
+        reply = interrupt({
+            "kind": "needs_input", "task_id": state["task_id"], "questions": state.get("questions", []),
+            "can_take_control": True, "learned_skill": state.get("learned_skill"), "visual": state.get("visual"),
+        }) or {}
+        skill = state.get("learned_skill")
+        if skill and not skill.get("decided"):
+            skill = {**skill, "decided": True, "confirm": bool(reply.get("confirm_skill"))}
+        return {"answers": {**state.get("answers", {}), **(reply.get("answers") or {})},
+                "handoff": reply.get("handoff"), "learned_skill": skill}
 
-    def apply_answers(state: ApplicationState) -> ApplicationState:
-        return {"events": _event(state, "answers_received", refs=sorted(state.get("answers", {})))}
+    async def learn(state: ApplicationState) -> ApplicationState:
+        """Turn a demonstration into a draft skill; validate a confirmed one with a dry run."""
+        events = list(state.get("events", []))
+        skill = state.get("learned_skill")
+        if skill and skill.get("decided") and skill.get("confirm") and "validated" not in skill and svc.conn:
+            draft = ProcedureDraft.model_validate(skill["procedure"])
+            dry = await run_procedure(gateway, draft, profile, dry_run=True)
+            ok = bool(dry) and all(r.ok for r in dry)
+            try:
+                status = confirm_and_validate(svc.conn, skill["id"], ok)
+            except AgentError:
+                status = "draft"
+            skill = {**skill, "validated": ok, "status": status}
+            events.append({"kind": "skill_validation", "skill": skill["name"], "ok": ok,
+                           "steps": [r.detail for r in dry]})
+        handoff = state.get("handoff")
+        if handoff and svc.llm is not None and svc.conn is not None:
+            actions = actions_between(parse_console(await gateway.console()), int(handoff.get("started_ms", 0)),
+                                      int(handoff.get("ended_ms", 2**53)))
+            actions = [a for a in actions if a.get("type") != "submit"]
+            if actions:
+                host = urlsplit(state.get("page_url") or state["url"]).hostname or ""
+                try:
+                    draft = extract_procedure(svc.llm, host, str(handoff.get("goal", "complete the form"))[:300], actions)
+                    sid, version = save_draft(svc.conn, host, draft)
+                    skill = {"id": sid, "version": version, "name": draft.name, "purpose": draft.purpose,
+                             "procedure": draft.model_dump(), "decided": False}
+                    events.append({"kind": "skill_drafted", "skill": draft.name, "actions": len(actions)})
+                except AgentError as exc:
+                    events.append({"kind": "model_error", "task": "extract_procedure", "error": str(exc)})
+            else:
+                events.append({"kind": "handoff_no_actions"})
+        return persist(state, {"learned_skill": skill, "handoff": None, "events": events})
 
     def prepare_review(state: ApplicationState) -> ApplicationState:
-        return {"review_nonce": uuid.uuid4().hex, "status": "awaiting_approval"}
+        return persist(state, {"review_nonce": uuid.uuid4().hex, "status": "awaiting_approval",
+                               "events": _event(state, "ready_for_review")})
 
     def review(state: ApplicationState) -> ApplicationState:
+        model_refs = set(state.get("hinted_by_model", []))
+        filled = state.get("filled", [])
         reply = interrupt({
             "kind": "approve_submit",
             "task_id": state["task_id"],
+            "company": state.get("company", ""),
+            "role": state.get("title", ""),
+            "website": urlsplit(state.get("page_url") or state["url"]).hostname,
             "page_url": state.get("page_url"),
             "submit_label": state.get("submit_label"),
-            "filled": state.get("filled", []),
+            "resume": {"label": state.get("resume_label"), "file": state.get("uploaded_file")},
+            "filled": filled,
+            "generated": {r: g for r, g in state.get("generated", {}).items() if g.get("answer")},
+            "uncertain": [f for f in filled if f["ref"] in model_refs or f["source"] == "generated"],
             "nonce": state.get("review_nonce"),
         })
         approved = bool(reply and reply.get("approve") is True and reply.get("nonce") == state.get("review_nonce"))
-        return {"status": "approved" if approved else "cancelled",
-                "events": _event(state, "review", approved=approved)}
+        return {"status": "approved" if approved else "cancelled", "events": _event(state, "review", approved=approved)}
 
     def after_review(state: ApplicationState) -> Literal["submit", "cancelled"]:
         return "submit" if state.get("status") == "approved" and state.get("submit_ref") else "cancelled"
@@ -184,34 +428,43 @@ def build_application_graph(
         after = await gateway.snapshot()
         confirmed = bool(_CONFIRMATION.search(after.text_content()))
         status = "submitted" if confirmed else "submitted_unconfirmed"
-        return {"status": status, "events": _event(state, status, page_url=after.url)}
+        if svc.conn is not None and state.get("job_id"):
+            app_row = svc.conn.execute("SELECT id FROM applications WHERE task_id = %s", (state["task_id"],)).fetchone()
+            if app_row:
+                generated = state.get("generated", {})
+                for f in state.get("filled", []):
+                    svc.conn.execute(
+                        "INSERT INTO application_answers (application_id, field_label, answer, source, evidence) "
+                        "VALUES (%s, %s, %s, %s, %s)",
+                        (app_row["id"], f["label"], f["value"], f["source"],
+                         Jsonb(generated.get(f["ref"], {}).get("evidence", []))))
+                svc.conn.commit()
+        return persist(state, {"status": status, "events": _event(state, status, page_url=after.url)})
 
     def cancelled(state: ApplicationState) -> ApplicationState:
         reason = "no single submit button found" if state.get("status") == "approved" else "not approved"
-        return {"status": "cancelled", "events": _event(state, "cancelled", reason=reason)}
+        return persist(state, {"status": "cancelled", "events": _event(state, "cancelled", reason=reason)})
 
     def stuck(state: ApplicationState) -> ApplicationState:
-        return {"status": "stuck", "events": _event(state, "stuck", questions=len(state.get("questions", [])))}
+        return persist(state, {"status": "stuck",
+                               "events": _event(state, "stuck", questions=len(state.get("questions", [])))})
+
+    def duplicate(state: ApplicationState) -> ApplicationState:
+        return {"status": "duplicate"}
 
     g = StateGraph(ApplicationState)
-    g.add_node("open_page", open_page)
-    g.add_node("fill_known", fill_known)
-    g.add_node("ask_user", ask_user)
-    g.add_node("apply_answers", apply_answers)
-    g.add_node("prepare_review", prepare_review)
-    g.add_node("review", review)
-    g.add_node("submit", submit)
-    g.add_node("cancelled", cancelled)
-    g.add_node("stuck", stuck)
-
+    for name, fn in [("open_page", open_page), ("fill_known", fill_known), ("ask_user", ask_user), ("learn", learn),
+                     ("prepare_review", prepare_review), ("review", review), ("submit", submit),
+                     ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
+        g.add_node(name, fn)
     g.add_edge(START, "open_page")
-    g.add_edge("open_page", "fill_known")
-    g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "review": "prepare_review", "stuck": "stuck"})
-    g.add_edge("ask_user", "apply_answers")
-    g.add_edge("apply_answers", "fill_known")
+    g.add_conditional_edges("open_page", after_open, {"fill_known": "fill_known", "duplicate": "duplicate"})
+    g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "prepare_review": "prepare_review",
+                                                  "stuck": "stuck"})
+    g.add_edge("ask_user", "learn")
+    g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")
     g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled"})
-    g.add_edge("submit", END)
-    g.add_edge("cancelled", END)
-    g.add_edge("stuck", END)
+    for end in ("submit", "cancelled", "stuck", "duplicate"):
+        g.add_edge(end, END)
     return g.compile(checkpointer=checkpointer)

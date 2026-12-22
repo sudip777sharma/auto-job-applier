@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from app.browser.gateway import BrowserGateway
 from app.browser.snapshot import PageSnapshot
 from app.core.errors import ToolCallFailed
-from app.forms.planner import FillAction, FillPlan, build_plan
+from app.forms.planner import FillAction, FillPlan, Hint, build_plan
 from app.forms.verify import Mismatch, verify_fill
 from app.profile.models import CandidateProfile
 
@@ -30,14 +30,18 @@ async def fill_known_fields(
     profile: CandidateProfile,
     extra_actions: list[FillAction] | None = None,
     *,
+    hints: dict[str, Hint] | None = None,
+    snapshot: PageSnapshot | None = None,
     max_attempts: int = 2,
 ) -> FillReport:
     started = time.perf_counter()
     calls_before = len(gateway.metrics)
 
-    snap = await gateway.snapshot()
-    plan = build_plan(snap.form_fields(), profile)
-    pending = plan.actions + list(extra_actions or [])
+    snap = snapshot or await gateway.snapshot()
+    plan = build_plan(snap.form_fields(), profile, hints)
+    extra = list(extra_actions or [])
+    extra_refs = {a.ref for a in extra}
+    pending = [a for a in plan.actions if a.ref not in extra_refs] + extra
     report = FillReport(plan=plan, snapshot=snap)
 
     for _ in range(max_attempts):
