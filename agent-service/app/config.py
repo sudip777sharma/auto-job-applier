@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # Durable records that must survive a crash, e.g. "a submit click was attempted".
     state_dir: Path = PROJECT_ROOT / "data" / "private" / "state"
     harness_script: Path = AGENT_SERVICE_ROOT / "browser-harness" / "aja-harness.js"
+    # Output of the processes the launcher starts (Playwright MCP). May name sites visited.
+    log_dir: Path = PROJECT_ROOT / "data" / "private" / "logs"
     ui_dist: Path = PROJECT_ROOT / "ui" / "dist"
     embedding_model: str = "all-minilm"
     api_host: str = "127.0.0.1"
@@ -55,6 +57,10 @@ class Settings(BaseSettings):
     practice_port: int = 8766
     # Off until the user turns it on: real job sites are read and scored, not filled.
     fill_real_sites: bool = False
+
+    @property
+    def mcp_log(self) -> Path:
+        return self.log_dir / "browser.log"
 
     @property
     def practice_url(self) -> str:

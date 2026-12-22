@@ -30,6 +30,9 @@ import httpx
 from app.config import Settings, get_settings
 
 PLAYWRIGHT_MCP_VERSION = "0.0.88"
+# psycopg's async driver refuses Windows' default ProactorEventLoop, so the app crashed at
+# startup there. A selector loop works on every platform; the app starts no asyncio subprocesses.
+EVENT_LOOP = "asyncio:SelectorEventLoop"
 
 log = logging.getLogger("aja.launcher")
 
@@ -110,21 +113,53 @@ def start_practice_site(s: Settings) -> ThreadingHTTPServer | None:
     return server
 
 
+def ui_is_stale(s: Settings) -> bool:
+    """True when the UI was never built or a source file changed after the last build."""
+    index = s.ui_dist / "index.html"
+    if not index.exists():
+        return True
+    ui_dir = s.ui_dist.parent
+    sources = [*ui_dir.joinpath("src").rglob("*"), *(ui_dir / n for n in ("index.html", "package.json",
+                                                                         "package-lock.json", "vite.config.ts"))]
+    built = index.stat().st_mtime
+    return any(f.is_file() and f.stat().st_mtime > built for f in sources)
+
+
+def run_with_retries(cmd: list[str], cwd: Path, *, attempts: int = 3, wait_seconds: float = 5.0) -> bool:
+    """npm ci and npx downloads fail now and then on a slow or flaky connection; try again before giving up."""
+    for attempt in range(1, attempts + 1):
+        if subprocess.run(cmd, cwd=cwd).returncode == 0:
+            return True
+        log.warning("%s failed (attempt %d of %d)", " ".join(cmd), attempt, attempts)
+        if attempt < attempts:
+            time.sleep(wait_seconds * attempt)
+    return False
+
+
 def build_ui(s: Settings) -> bool:
-    """Build the React UI once if it isn't built yet (needs Node.js/npm)."""
-    if (s.ui_dist / "index.html").exists():
+    """Build the React UI when it was never built or its sources changed (needs Node.js/npm)."""
+    if not ui_is_stale(s):
         return True
     npm = shutil.which("npm")
     ui_dir = s.ui_dist.parent
     if npm is None or not (ui_dir / "package.json").exists():
         log.warning("UI not built and npm not found; the API still works at /docs")
-        return False
-    log.info("building the UI (first run only)")
-    for cmd in ([npm, "ci"] if (ui_dir / "package-lock.json").exists() else [npm, "install"]), [npm, "run", "build"]:
-        if subprocess.run(cmd, cwd=ui_dir).returncode != 0:
+        return (s.ui_dist / "index.html").exists()
+    log.info("building the UI")
+    install = [npm, "ci"] if (ui_dir / "package-lock.json").exists() else [npm, "install"]
+    for cmd in ([install] if not (ui_dir / "node_modules").exists() else []) + [[npm, "run", "build"]]:
+        if not run_with_retries(cmd, ui_dir):
             log.error("UI build failed: %s", " ".join(cmd))
-            return False
+            return (s.ui_dist / "index.html").exists()  # an older build still works
     return True
+
+
+def mcp_command(s: Settings, npx: str) -> list[str]:
+    # --host 127.0.0.1: without it MCP listens on "localhost", which Windows can resolve to
+    # the IPv6 address ::1 while the app connects to 127.0.0.1.
+    return [npx, "--yes", f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}", "--host", "127.0.0.1",
+            "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
+            "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
 
 
 def start_mcp(s: Settings) -> subprocess.Popen | None:
@@ -132,16 +167,69 @@ def start_mcp(s: Settings) -> subprocess.Popen | None:
     if npx is None:
         log.error("npx not found; install Node.js or start Playwright MCP yourself on port %s", s.mcp_port)
         return None
-    s.browser_profile_dir.mkdir(parents=True, exist_ok=True)
-    s.upload_root.mkdir(parents=True, exist_ok=True)
-    # Pinned: the snapshot parser depends on this version's output format.
-    cmd = [npx, f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}", "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
-           "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
-    log.info("starting Playwright MCP in %s: %s", s.upload_root, " ".join(cmd))
+    for folder in (s.browser_profile_dir, s.upload_root, s.screenshot_dir, s.log_dir):
+        folder.mkdir(parents=True, exist_ok=True)
+    cmd = mcp_command(s, npx)
+    log.info("starting Playwright MCP in %s (output in %s): %s", s.upload_root, s.mcp_log, " ".join(cmd))
     # Playwright MCP only uploads files under its working directory or its output
     # directory. Run it inside the document store, so resumes can be uploaded and
     # nothing else on the disk can (never --allow-unrestricted-file-access).
-    return subprocess.Popen(cmd, cwd=s.upload_root, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    with s.mcp_log.open("a", encoding="utf-8") as out:
+        out.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(cmd)}\n")
+        out.flush()
+        return subprocess.Popen(cmd, cwd=s.upload_root, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+
+def wait_for_mcp(s: Settings, *, first_wait: float = 180.0, retries: int = 1) -> subprocess.Popen | None:
+    """Start MCP and wait for it. The first start downloads the package and its browser, which
+    can take minutes; a start that exits early is tried again once."""
+    proc = start_mcp(s)
+    for attempt in range(retries + 1):
+        if proc is None:
+            return None
+        deadline = time.time() + first_wait
+        while time.time() < deadline:
+            if asyncio.run(_check_mcp(s.mcp_url))["ok"]:
+                return proc
+            if proc.poll() is not None:
+                break
+            time.sleep(2)
+        log.error("Playwright MCP %s; its output is in %s",
+                  f"exited with code {proc.returncode}" if proc.poll() is not None else "did not answer in time",
+                  s.mcp_log)
+        if proc.poll() is None:
+            proc.terminate()
+        if attempt < retries:
+            time.sleep(5)
+            proc = start_mcp(s)
+    return None
+
+
+def offer_embedding_model(s: Settings, health: dict[str, Any], *, ask=input) -> bool:
+    """Without the embedding model, search is by keywords only. Say so, and offer to download it."""
+    ollama = health.get("ollama", {})
+    if not ollama.get("ok") or ollama.get("embedding_model"):
+        return False
+    print(f"\n  The embedding model {s.embedding_model} isn't installed, so document search matches words, not meaning.")
+    if not sys.stdin or not sys.stdin.isatty():
+        print(f"  To add it, run: ollama pull {s.embedding_model}")
+        return False
+    if ask(f"  Download {s.embedding_model} now (about 50 MB)? [y/N] ").strip().lower() not in {"y", "yes"}:
+        print(f"  Skipped. You can run later: ollama pull {s.embedding_model}")
+        return False
+    try:
+        with httpx.stream("POST", f"{s.ollama_base_url}/api/pull", json={"model": s.embedding_model},
+                          timeout=httpx.Timeout(30.0, read=600.0)) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if line and '"error"' in line:
+                    print(f"  Download failed: {line[:200]}")
+                    return False
+    except httpx.HTTPError as exc:
+        print(f"  Download failed: {exc}")
+        return False
+    print(f"  {s.embedding_model} is installed. Documents are indexed for meaning search when the app starts.")
+    return True
 
 
 async def make_runtime():
@@ -201,11 +289,9 @@ def main() -> int:
 
     mcp_proc = None
     if not health["mcp"]["ok"]:
-        mcp_proc = start_mcp(s)
-        for _ in range(30):
-            time.sleep(1)
-            if asyncio.run(_check_mcp(s.mcp_url))["ok"]:
-                break
+        mcp_proc = wait_for_mcp(s)
+        health = asyncio.run(check_services(s))
+    if offer_embedding_model(s, health):
         health = asyncio.run(check_services(s))
     _print(health)
     if not health["ready"]:
@@ -229,7 +315,8 @@ def main() -> int:
         webbrowser.open(url)
     print(f"\nAuto Job Applier: open {url}  (this link changes every launch; Ctrl+C to stop)")
     try:
-        uvicorn.run(create_app(make_runtime, api_token=token), host=s.api_host, port=s.api_port, log_level="info")
+        uvicorn.run(create_app(make_runtime, api_token=token), host=s.api_host, port=s.api_port, log_level="info",
+                    loop=EVENT_LOOP)
     finally:
         if mcp_proc:
             mcp_proc.terminate()
