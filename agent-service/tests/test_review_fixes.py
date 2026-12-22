@@ -628,3 +628,35 @@ def test_r10_digest_sees_display_values_and_files():
     shown.value = "Pune"
     c = review_digest(parse_tool_response(page.render()), None, ["b.pdf"])
     assert len({a, b, c}) == 3
+
+
+
+@pytest.mark.parametrize("heading, filled", [
+    ("Emergency contact", False),    # r6 itself
+    ("References", False),           # variation: another person's section
+    ("Your details", True),          # variation: a later heading hands the section back to the applicant
+    ("Java Developer at Acme", True),  # variation: a job-title heading is not "unknown"
+])
+async def test_r6_heading_only_sections(profile, upload_root, heading, filled):
+    from app.forms.engine import fill_known_fields
+
+    page = FakePage(url=URL, title="t", heading=None, elements=[
+        El("textbox", "Email", "e2"), El("heading", heading, "e3", level=3),
+        El("textbox", "Name", "e4"), El("textbox", "Phone number", "e5"), El("button", "Submit application", "e6")])
+    gw = await gateway_for(FakeMcp(page), upload_root)
+    await gw.navigate(URL)
+    await fill_known_fields(gw, profile)
+    assert page.find("e2").value == "candidate@example.com"
+    assert bool(page.find("e4").value) is filled and bool(page.find("e5").value) is filled
+
+
+async def test_r6_a_later_applicant_heading_ends_the_other_persons_section(profile, upload_root):
+    from app.forms.engine import fill_known_fields
+
+    page = FakePage(url=URL, title="t", heading=None, elements=[
+        El("heading", "Emergency contact", "e2", level=3), El("textbox", "Name", "e3"),
+        El("heading", "About you", "e4", level=3), El("textbox", "Email", "e5")])
+    gw = await gateway_for(FakeMcp(page), upload_root)
+    await gw.navigate(URL)
+    await fill_known_fields(gw, profile)
+    assert not page.find("e3").value and page.find("e5").value == "candidate@example.com"

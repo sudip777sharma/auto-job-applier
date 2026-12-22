@@ -133,8 +133,9 @@ class PageSnapshot:
 
     def form_fields(self) -> list[FormField]:
         fields: list[FormField] = []
-        for root in self.roots:
-            _collect_fields(root, _Ctx(), fields)
+        walk = _Walk()  # one document-order walk across all roots, so a heading carries to later roots
+        for i, root in enumerate(self.roots):
+            _collect_fields(root, _Ctx(), fields, [(self.roots[:i], [])], self.roots[i + 1:], walk)
         return fields
 
     def frame_url_of(self, ref: str) -> tuple[bool, str | None]:

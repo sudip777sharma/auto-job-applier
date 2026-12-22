@@ -281,6 +281,11 @@ def _foreign_section(f: FormField) -> str | None:
     section = f.section
     if f.role in {"radio", "checkbox"} and section == f.group:
         return None  # the fieldset is the question itself ("Do you require sponsorship?")
+    if not section and f.heading and section_owner(f.heading) == "other":
+        # No named group, but the nearest heading above says whose details these are
+        # ("Emergency contact" as an <h3>). A heading that doesn't name another person
+        # (often the job title) is not treated as unknown: it would ask about every field.
+        return f"field is under the heading {f.heading!r}, which asks about someone else"
     owner = section_owner(section)
     if owner == "other":
         return f"field is in the {section!r} section, which asks about someone else"
