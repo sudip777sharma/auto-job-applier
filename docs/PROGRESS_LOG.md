@@ -52,3 +52,18 @@ No real browser here: Playwright's download is switched off in this container, a
 
 Done, one commit per section: 1 (`type=button` whose script submits: the harness judges every click, hover and focus handler; 12 pages in jsdom; a real-browser test file), 2 (Home tab: one action from job link to review, asks only what's missing, drafts typed and editable on review, answers kept with the sensitive-fact rule, runs stored in PostgreSQL and recovered after a restart, practice job served by the launcher), 3 (required schemas, resume-line answers, page title, optional questions without a model call), 4 (selector event loop, MCP on 127.0.0.1 with a log, retries, UI rebuilt when sources change, embedding model offer), 5 (bold section lines, numbers tied to what was done, Mirage's `string`, fact shapes, notice period units, city aliases, late indexing, on-page list), 7 (`docs/PRODUCT_STATUS.md`).
 
+
+## 22 Dec 2026, round 4 (s1 to s5 and the small items)
+
+No real browser here, same as before: every browser test is reported as not run.
+
+Done, one commit each: the reviewer's `tests/test_review_gates_round4.py` committed unchanged (sha256 `ca2b2677...2a515`); s1 (`.gitignore` ignores resumes by document type only, `app/llm/resume_answers.py` committed, `scripts/fresh_clone_check.sh`); s2 (first Next on every site and step is a question, remembered per site and step; the harness only adds reasons to ask; in-page send barrier while an approved Next is pressed); s3 (resume attached again after a reopen or a lost file, review reads the page); s4 (number from the answer for a number box, refusals in plain words); s5 (only rounds in a row that change nothing count); small items (bare links get `https://`, the agent's window is named).
+
+| Item | Real browser | Fakes, jsdom, PostgreSQL | Result here |
+| --- | --- | --- | --- |
+| s1 fresh clone | n/a | `scripts/fresh_clone_check.sh`: clone into an empty folder, install from the lock file, `npm ci`, default suite | passes; round 4 s1 gate passes |
+| s2 Continue | round 4 s2 gate (12 pages), `test_browser_continue.py`: **not run** | barrier on 7 sending pages and 1 read-only page in jsdom; graph on fakes: first-time ask, remembered approval, harness can only block, barrier armed before the click and off before the approved submit, blocked send told and forgotten | passes |
+| s3 resume after restart | round 4 s3 gate: **not run** | `tests/test_round4_fixes.py` s3 (3 tests) | passes |
+| s4 "60 days" | round 4 s4 gate: **not run** | s4 (7 tests: four answer shapes, two unreadable answers, plain refusal text) | passes |
+| s5 stuck | round 4 s5 gate: **not run** | s5 (3 tests: edits and a restart, a round that changes nothing, new answers each time); the first and third fail on the old code | passes |
+| Small items | not run | bare links (5 shapes, 4 refusals, other facts untouched), agent window wording | passes |
