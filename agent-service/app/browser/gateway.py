@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -203,6 +204,8 @@ class BrowserGateway:
         policy.check_tool(name)
         if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS:
             raise PolicyViolation("the agent only presses the send barrier's two keys")
+        if name == "browser_tabs" and arguments.get("action") not in {"list", "select"}:
+            raise PolicyViolation("the agent only lists tabs and brings one to the front")
         if name not in self._tools:
             raise ToolUnavailable(f"Tool {name} was not offered by the MCP server")
         started = time.perf_counter()
@@ -302,6 +305,16 @@ class BrowserGateway:
         """Press Pause: an approved submit may send. A page that was never armed ignores it."""
         if "browser_press_key" in self._tools:
             await self._call("browser_press_key", {"key": RELEASE_KEY})
+
+    async def bring_to_front(self) -> bool:
+        """Show the agent's browser window over other windows (Playwright's bringToFront on the
+        current tab). False when the server can't, which changes nothing else."""
+        if "browser_tabs" not in self._tools:
+            return False
+        listing = await self._call("browser_tabs", {"action": "list"})
+        current = re.search(r"^\s*-\s*(\d+):\s*\(current\)", listing, re.M)
+        await self._call("browser_tabs", {"action": "select", "index": int(current.group(1)) if current else 0})
+        return True
 
     async def blocked_sends(self) -> list[dict[str, Any]]:
         from app.browser.observer import parse_console

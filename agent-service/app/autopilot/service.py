@@ -30,6 +30,7 @@ from app.storage import repository as repo
 log = logging.getLogger(__name__)
 
 POLL_SECONDS = 0.7
+ISLAND_SEEN_SECONDS = 5.0  # the island polls every second; longer than this and it is gone
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ENDED = frozenset({"withdrawn", "cancelled", "failed"})
 FINISHED = {
@@ -72,7 +73,7 @@ class RunStore:
 
 def idle() -> dict[str, Any]:
     return {"phase": "idle", "url": "", "steps": [], "job": None, "interrupt": None, "task_id": None, "message": "",
-            "saved": [], "drafts": {}, "restored": False, "started": time.time()}
+            "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False}
 
 
 class Autopilot:
@@ -80,8 +81,10 @@ class Autopilot:
         self.rt = runtime
         self.store = RunStore(runtime)
         self._work: asyncio.Task | None = None
+        self._island_seen = 0.0
         latest = self.store.latest()
         self.run_id, self.state = latest if latest else (None, idle())
+        self.state.setdefault("control", False)
 
     # ------------------------------------------------------------ state
 
@@ -89,8 +92,13 @@ class Autopilot:
     def busy(self) -> bool:
         return self._work is not None and not self._work.done()
 
-    def view(self) -> dict[str, Any]:
-        return {**self.state, "now": time.time(), "busy": self.busy}
+    def view(self, *, from_island: bool = False) -> dict[str, Any]:
+        """What the panel shows. The island asks with ``from_island``, which is how the browser
+        page knows the floating window is up (and says so) and that it is gone if it stops asking."""
+        now = time.time()
+        if from_island:
+            self._island_seen = now
+        return {**self.state, "now": now, "busy": self.busy, "island": now - self._island_seen < ISLAND_SEEN_SECONDS}
 
     def _save(self) -> None:
         if self.run_id is not None:
@@ -109,7 +117,7 @@ class Autopilot:
     def _finish(self, phase: str, message: str) -> None:
         if self.state["steps"]:
             self.state["steps"][-1].setdefault("ended", time.time())
-        self.state.update(phase=phase, message=message, interrupt=None, drafts={})
+        self.state.update(phase=phase, message=message, interrupt=None, drafts={}, control=False)
         self._save()
 
     def _launch(self, work: Awaitable[None]) -> None:
@@ -169,7 +177,15 @@ class Autopilot:
                         "error": info.error}
             await asyncio.sleep(POLL_SECONDS)
 
+    async def _front(self) -> None:
+        """Bring the agent's browser window to the front, so the user sees the work. Best effort."""
+        try:
+            await (await self.rt.browser()).bring_to_front()
+        except Exception as exc:  # the run doesn't depend on it
+            log.info("couldn't bring the agent's browser to the front: %s", exc)
+
     async def _run(self, url: str, practice: bool) -> None:
+        await self._front()
         self._step("Reading the job and scoring it against your profile")
         found = await self._wait(actions.start_discovery(self.rt, site="url", url=url).task_id)
         result = found["result"]
@@ -256,7 +272,7 @@ class Autopilot:
                          for q in waiting.get("questions") or [] if q["ref"] not in drafts]
             waiting = {**waiting, "questions": questions}
         self._step("Waiting for your answers" if asks else "Waiting for your approval")
-        self.state.update(phase="ask" if asks else "review", interrupt=waiting)
+        self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=False)
         self._save()
 
     def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
@@ -279,7 +295,7 @@ class Autopilot:
                 self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []))
             payload = {"answers": {**self.state.get("drafts", {}), **given}}
             text = "Typing in the answers and checking the form"
-        self.state.update(phase="working", interrupt=None, restored=False)
+        self.state.update(phase="working", interrupt=None, restored=False, control=False)
         self._step(text)
         task_id = self.state["task_id"]
 
@@ -288,3 +304,38 @@ class Autopilot:
             await self._follow()
 
         self._launch(work())
+
+    # ------------------------------------------------------------ the user takes control
+
+    async def take_control(self) -> None:
+        """The user works in the agent's browser. Allowed while the run waits for them; the agent
+        does nothing in the browser until they press Resume."""
+        if self.busy or self.state["phase"] not in {"ask", "review"} or not self.state.get("interrupt"):
+            raise FlowError(409, "You can take control when I'm waiting for you")
+        if self.state.get("control"):
+            return
+        # The page is the user's now: nothing the agent armed may stop what they do there.
+        try:
+            await (await self.rt.browser()).release_barrier()
+        except Exception as exc:
+            log.info("couldn't release the send barrier for the user: %s", exc)
+        self.state["control"] = True
+        self._step("You have control of the agent's browser")
+
+    def resume_control(self) -> None:
+        """The user gives control back. The agent reads the page again and carries on from it."""
+        waiting = self.state.get("interrupt")
+        if not self.state.get("control") or not waiting or self.busy:
+            raise FlowError(409, "You don't have control right now")
+        payload: dict[str, Any] = ({"reread": True} if waiting["kind"] == "approve_submit"
+                                   else {"answers": dict(self.state.get("drafts", {})), "after_control": True})
+        self.state.update(phase="working", interrupt=None, restored=False, control=False)
+        self._step("Reading the page you left and carrying on")
+        task_id = self.state["task_id"]
+
+        async def work() -> None:
+            actions.resume_application(self.rt, task_id, payload)
+            await self._follow()
+
+        self._launch(work())
+

@@ -147,6 +147,7 @@ class FakeMcp:
         self.last_upload: list[str] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.target_key = target_key
+        self.fronted = 0  # times a tab was brought to the front
 
     async def list_tools(self) -> list[ToolSpec]:
         el = {"type": "object", "properties": {self.target_key: {"type": "string"}, "element": {"type": "string"}}}
@@ -161,6 +162,8 @@ class FakeMcp:
         ] + ([ToolSpec("browser_console_messages", {"type": "object", "properties": {}}),
               ToolSpec("browser_take_screenshot", {"type": "object", "properties": {}}),
               ToolSpec("browser_press_key", {"type": "object", "properties": {"key": {"type": "string"}}}),
+              ToolSpec("browser_tabs", {"type": "object", "properties": {"action": {"type": "string"},
+                                                                         "index": {"type": "number"}}}),
               ToolSpec("browser_wait_for", {"type": "object", "properties": {"time": {"type": "number"}}})]
              if self.harness else [])
 
@@ -222,6 +225,12 @@ class FakeMcp:
                 self.page.armed = key == ARM_KEY
                 self.page.barrier_log.append("[AJA-BARRIER] " + json.dumps({"armed": self.page.armed, "path": "/", "t": 0}))
             return "### Result\nPressed"
+        if name == "browser_tabs":
+            if arguments.get("action") == "select":
+                if arguments.get("index") != 0:
+                    return f"### Error\nError: Tab {arguments.get('index')} not found"
+                self.fronted += 1
+            return f"### Result\n- 0: (current) [{self.page.title}]({self.page.url})"
         if name == "browser_wait_for":
             return "### Result\nWaited"
         if name == "browser_take_screenshot":

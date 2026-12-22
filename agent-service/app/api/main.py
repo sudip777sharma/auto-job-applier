@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -76,6 +76,10 @@ class AutoReplyIn(BaseModel):
     remember: list[str] = Field(default_factory=list)  # refs whose answers the user ticked to keep
     approve: bool | None = None
     edits: dict[str, str] = Field(default_factory=dict)  # review screen: changed answers, typed in and reviewed again
+
+
+class AutoControlIn(BaseModel):
+    action: Literal["take", "resume"]
 
 
 class TrackerPatch(BaseModel):
@@ -443,8 +447,8 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         return app.state.autopilot
 
     @app.get("/api/auto/state")
-    def auto_state() -> dict[str, Any]:
-        return pilot().view()
+    def auto_state(island: bool = False) -> dict[str, Any]:
+        return pilot().view(from_island=island)
 
     @app.post("/api/auto/start")
     async def auto_start(body: AutoStartIn) -> dict[str, bool]:
@@ -458,6 +462,17 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
     async def auto_reply(body: AutoReplyIn) -> dict[str, bool]:
         try:
             pilot().reply(answers=body.answers, remember_refs=body.remember, approve=body.approve, edits=body.edits)
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"accepted": True}
+
+    @app.post("/api/auto/control")
+    async def auto_control(body: AutoControlIn) -> dict[str, bool]:
+        try:
+            if body.action == "take":
+                await pilot().take_control()
+            else:
+                pilot().resume_control()
         except FlowError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"accepted": True}

@@ -154,6 +154,7 @@ class ApplicationState(TypedDict, total=False):
     review_digest: str | None
     review_nonce: str | None
     handoff: dict[str, Any] | None
+    after_control: bool  # the user just gave the agent's browser back: keep what they changed
     learned_skill: dict[str, Any] | None
     visual: dict[str, Any] | None
     events: list[dict[str, Any]]
@@ -308,6 +309,29 @@ def _values_same(a: Any, b: Any) -> bool:
     return normalize_label(str(a or "")) == normalize_label(str(b or ""))
 
 
+def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[str, str],
+                   answers: dict[str, Any]) -> dict[str, str]:
+    """After the user had control of the agent's browser: what they typed or changed on the page.
+
+    A value that differs from what the agent typed (or that the agent never typed) is the user's
+    answer for this application, so the agent doesn't type over it. Boxes, radio buttons and
+    switches are left out: what a tick means is the planner's job, and it never ticks what only the
+    user may (declarations, consent). Nothing here is saved to the profile.
+    """
+    typed_before = {f.get("key"): f.get("value") for f in state.get("filled", [])}
+    taken: dict[str, str] = {}
+    for ref, f in fields.items():
+        if f.role in {"checkbox", "radio", "switch"} or f.disabled or f.frame_url is not None:
+            continue
+        if classify(f).kind in _USER_ONLY_KINDS:
+            continue  # stays on the page as the user left it, never relayed through us
+        shown = (f.value or f.display or "").strip()
+        key = keys.get(ref)
+        if key and shown and not _values_same(typed_before.get(key), shown) and not _values_same(answers.get(key), shown):
+            taken[key] = shown
+    return taken
+
+
 def _did_not_load(after_next: bool) -> Question:
     """The question when the browser shows its own error page instead of the site's page."""
     what = "The site's next page didn't load" if after_next else "The site's page didn't load"
@@ -450,6 +474,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         step = f"{urlsplit(snap.url or state['url']).path}|{next(iter(snap.headings()), '')}"
         keys = field_keys(usable, step)
         answers = state.get("answers", {})
+        kept_from_user = _users_changes(state, fields, keys, answers) if state.get("after_control") else {}
+        answers = {**answers, **kept_from_user}
         stored_hints = dict(state.get("hints", {}))
         stored_generated = dict(state.get("generated", {}))
         stored_tried = set(state.get("tried_model", []))
@@ -704,6 +730,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         update: ApplicationState = {
             "status": "waiting_user" if questions else "filled",
             "rounds": 0 if moved else state.get("rounds", 0) + 1,
+            "after_control": False,
+            "answers": answers,
             "round_mark": mark,
             "fill_round": state.get("fill_round", 0) + 1,
             "questions": questions,
@@ -733,7 +761,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "page_heading": next(iter(final.headings()), None),
             "review_digest": review_digest(final, submit.ref if submit else None,
                                            attached_files(await gateway.console())),
-            "events": events + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
+            "events": events + ([{"kind": "kept_your_changes", "fields": len(kept_from_user)}] if kept_from_user else [])
+                      + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
                                  "refused": refused, "browser_calls": report.browser_calls,
                                  "llm_calls": len(svc.llm.calls) if svc.llm else 0,
                                  "seconds": round(report.seconds, 3)}],
@@ -822,7 +851,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         approved_next = [q for q in state.get("questions", []) if q.get("outcome") == "confirm_next"
                          and str(given.get(q.get("key") or "", "")).strip().lower() == "next"]
         return {"answers": {**state.get("answers", {}), **given}, "approved_next": approved_next,
-                "handoff": reply.get("handoff"), "learned_skill": skill}
+                "handoff": reply.get("handoff"), "learned_skill": skill,
+                "after_control": bool(reply.get("after_control"))}
 
     async def learn(state: ApplicationState) -> ApplicationState:
         """Turn a demonstration into a draft skill; validate a confirmed one with a dry run."""
@@ -892,6 +922,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "uncertain": [f for f in filled if f.get("key") in model_keys or f["source"] == "generated"],
             "nonce": state.get("review_nonce"),
         })
+        if isinstance(reply, dict) and reply.get("approve") is None and reply.get("reread"):
+            # The user had control of the agent's browser at the review. The page may have changed:
+            # read it again and show a fresh review. This approval is used up.
+            return {"status": "editing", "after_control": True,
+                    "events": _event(state, "review_reread")}
         edits = (reply or {}).get("answers") if isinstance(reply, dict) and reply.get("approve") is None else None
         if edits:
             # The user changed answers on the review screen (usually a drafted one). Type
