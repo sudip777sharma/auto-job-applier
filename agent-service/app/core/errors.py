@@ -57,6 +57,12 @@ class SubmitAlreadyAttempted(ApprovalRequired):
     code = "submit_already_attempted"
 
 
+class PausedByUser(AgentError):
+    """The user took control of the agent's browser; raised at the next browser call, between two actions."""
+
+    code = "paused_by_user"
+
+
 class PageDidNotLoad(AgentError):
     """The browser shows its own error page (chrome-error://) instead of the site's page."""
 

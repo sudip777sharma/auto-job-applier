@@ -9,6 +9,8 @@ latency so benchmarks come from real runs, not guesses.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -21,10 +23,15 @@ from typing import Any, Protocol
 
 from app.browser import policy
 from app.browser.snapshot import FIELD_ROLES, AriaNode, PageSnapshot, parse_tool_response
-from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PolicyViolation,
+from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser, PolicyViolation,
                              SubmitAlreadyAttempted, ToolCallFailed, ToolUnavailable)
 
 ARM_KEY, RELEASE_KEY = policy.ARM_KEY, policy.RELEASE_KEY
+
+# Set by the application workflow around each step that may be paused (application_graph.pausable).
+# There a pause raises PausedByUser, so the step ends and the workflow asks the user to hand back;
+# anywhere else (reading a job page) the next browser call waits until the user hands back.
+IN_WORKFLOW: contextvars.ContextVar[bool] = contextvars.ContextVar("aja_in_workflow", default=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +163,47 @@ class BrowserGateway:
             config.ledger_dir = get_settings().state_dir / "submits"
         self.ledger = SubmitLedger(config.ledger_dir)
         self.metrics: list[CallMetric] = []
+        self._pause_requested = False
+        self._handed_back: asyncio.Event | None = None
+        self._holding = 0
+
+    # ------------------------------------------------------------------ the user takes control
+
+    @property
+    def pause_requested(self) -> bool:
+        return self._pause_requested
+
+    def request_pause(self) -> None:
+        """The user takes control. Takes effect at the next browser call: a call already running
+        finishes, and nothing more happens in the browser until ``hand_back``."""
+        self._pause_requested = True
+        if self._handed_back is not None:
+            self._handed_back.clear()
+
+    def hand_back(self) -> None:
+        self._pause_requested = False
+        if self._handed_back is not None:
+            self._handed_back.set()
+
+    @contextlib.asynccontextmanager
+    async def no_pause(self):
+        """Steps that must finish once started (press Next and read what it did; the submit click
+        after its ledger entry). A pause asked for meanwhile takes effect after them."""
+        self._holding += 1
+        try:
+            yield
+        finally:
+            self._holding -= 1
+
+    async def _gate(self) -> None:
+        if not self._pause_requested or self._holding:
+            return
+        if IN_WORKFLOW.get():
+            raise PausedByUser("you have control of the agent's browser")
+        if self._handed_back is None:
+            self._handed_back = asyncio.Event()
+        while self._pause_requested:
+            await self._handed_back.wait()
 
     # ------------------------------------------------------------------ setup
 
@@ -201,6 +249,7 @@ class BrowserGateway:
     # ------------------------------------------------------------------ calls
 
     async def _call(self, name: str, arguments: dict[str, Any]) -> str:
+        await self._gate()  # between two actions: the user may have taken control
         policy.check_tool(name)
         if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS:
             raise PolicyViolation("the agent only presses the send barrier's two keys")
@@ -302,9 +351,11 @@ class BrowserGateway:
         return after > before and armed is True
 
     async def release_barrier(self) -> None:
-        """Press Pause: an approved submit may send. A page that was never armed ignores it."""
+        """Press Pause: an approved submit may send, or the user has control. A page that was never
+        armed ignores it. Never held back by a pause: it is what lets the user act."""
         if "browser_press_key" in self._tools:
-            await self._call("browser_press_key", {"key": RELEASE_KEY})
+            async with self.no_pause():
+                await self._call("browser_press_key", {"key": RELEASE_KEY})
 
     async def bring_to_front(self) -> bool:
         """Show the agent's browser window over other windows (Playwright's bringToFront on the
@@ -354,9 +405,10 @@ class BrowserGateway:
         if review_digest(snap, ref, attached_files(await self.console())) != approval.digest:
             raise PageChangedSinceReview("The job, a field or the submit button changed since review")
         self._check_frame(ref, snap)
-        self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})
-        await self.release_barrier()  # armed by an earlier Next on this same page (one-page multi-step forms)
-        await self._call("browser_click", {self._click_target_key: ref, "element": label})
+        async with self.no_pause():  # once the ledger says "clicked", the click must follow
+            self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})
+            await self.release_barrier()  # armed by an earlier Next on this same page (one-page multi-step forms)
+            await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
     def _node(self, ref: str) -> AriaNode:
         snap = self._last_snapshot
