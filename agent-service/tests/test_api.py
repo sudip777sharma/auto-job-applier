@@ -46,7 +46,9 @@ def client(pg, tmp_path):
         return Runtime(settings, dsn=dsn, mcp_connect=fake_connect, llm=llm, embedder=HashingEmbedder(),
                        vision=None, checkpointer=InMemorySaver())
 
-    with TestClient(create_app(make_runtime)) as c:
+    # TestClient sends Host: testserver; the app only accepts hosts it is told to.
+    app = create_app(make_runtime, allowed_hosts=frozenset({"testserver", "127.0.0.1", "localhost"}))
+    with TestClient(app, headers={"X-AJA-Token": app.state.api_token}) as c:
         c.mcp, c.form, c.tmp = mcp, form, tmp_path
         yield c
 
@@ -135,3 +137,23 @@ def test_apply_requires_resume_then_runs_to_review_and_tracks(client, tmp_path):
     assert client.get("/api/applications").json()[0]["status"] == "interview"
     kinds = [e["kind"] for e in client.get(f"/api/applications/{t['task_id']}/events").json()]
     assert kinds[0] == "opened" and "user_update" in kinds
+
+
+def test_api_refuses_requests_without_the_launch_token(client):
+    assert client.get("/api/profile", headers={"X-AJA-Token": "wrong"}).status_code == 401
+    bare = TestClient(client.app)  # no token header, no cookie
+    assert bare.get("/api/profile").status_code == 401
+
+
+def test_launch_link_sets_the_token_cookie(client):
+    token = client.app.state.api_token
+    fresh = TestClient(client.app)
+    r = fresh.get(f"/?k={token}", follow_redirects=False)
+    assert r.status_code == 303 and "samesite=strict" in r.headers["set-cookie"].lower()
+    assert fresh.get("/api/profile").status_code == 200  # the cookie is now sent
+    assert TestClient(client.app).get("/?k=nope", follow_redirects=False).status_code == 401
+
+
+def test_api_refuses_a_cross_site_fetch(client):
+    assert client.get("/api/profile", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert client.get("/api/profile", headers={"Origin": "http://127.0.0.1:5173"}).status_code == 200

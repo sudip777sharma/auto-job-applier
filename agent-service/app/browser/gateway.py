@@ -235,6 +235,7 @@ class BrowserGateway:
             ref = item.pop("target")
             item[self._fill_target_key] = ref
             self._refuse_submit_like(ref)
+            self._check_frame(ref)
             payload.append(item)
         await self._call("browser_fill_form", {"fields": payload})
 
@@ -254,6 +255,7 @@ class BrowserGateway:
 
     async def click(self, ref: str, label: str) -> None:
         self._refuse_submit_click(ref)
+        self._check_frame(ref)
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
     async def submit(self, ref: str, label: str, approval: Approval) -> None:
@@ -274,6 +276,7 @@ class BrowserGateway:
             raise PageChangedSinceReview("The submit button is gone", detail={"ref": ref})
         if review_digest(snap, ref) != approval.digest:
             raise PageChangedSinceReview("The job, a field or the submit button changed since review")
+        self._check_frame(ref, snap)
         self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
@@ -283,6 +286,24 @@ class BrowserGateway:
         if node is None:
             raise PolicyViolation("Element ref is not in the latest snapshot", detail={"ref": ref})
         return node
+
+    def _check_frame(self, ref: str, snap: PageSnapshot | None = None) -> None:
+        """An element inside an iframe may only be touched if the frame's host is approved.
+
+        Playwright MCP gives each iframe a ``/baseURI`` and prefixes the refs of
+        its elements (``f1e5``). A frame we can't place is refused. The base URI
+        is what the framed document reports, which a hostile frame could set
+        with ``<base href>``; see docs/KNOWN_ISSUES.md.
+        """
+        snap = snap or self._last_snapshot
+        if snap is None:
+            raise PolicyViolation("Take a snapshot before acting", detail={"ref": ref})
+        in_frame, frame_url = snap.frame_url_of(ref)
+        if not in_frame:
+            return
+        if not frame_url:
+            raise PolicyViolation("Element is inside a frame whose address is unknown", detail={"ref": ref})
+        policy.check_url(frame_url, self._config.allowed_hosts)
 
     def _refuse_submit_like(self, ref: str) -> None:
         """For fills: a fill target that is itself a submit-like button or link."""

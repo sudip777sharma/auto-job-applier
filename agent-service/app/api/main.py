@@ -5,18 +5,21 @@ Run with the launcher (``python -m app.launcher``) rather than directly.
 
 from __future__ import annotations
 
+import hmac
 import logging
+import secrets
 import shutil
 from dataclasses import asdict
 import tempfile
 import uuid
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.types import Command
 from pydantic import BaseModel, Field
@@ -84,8 +87,31 @@ class AnswerIn(BaseModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-def create_app(make_runtime: Callable[[], Awaitable[Runtime]]) -> FastAPI:
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+TOKEN_COOKIE = "aja_token"
+TOKEN_HEADER = "x-aja-token"
+
+
+def _host_only(value: str) -> str:
+    value = value.strip().lower()
+    if value.startswith("["):  # [::1]:8000
+        return value[: value.find("]") + 1]
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
+def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str | None = None,
+               allowed_hosts: frozenset[str] = LOOPBACK_HOSTS) -> FastAPI:
+    """Build the API.
+
+    Any web page open on the laptop can send requests to 127.0.0.1, and a page
+    on a domain that re-resolves to 127.0.0.1 (DNS rebinding) can read the
+    answers. So every request must name a loopback Host, any Origin must be
+    loopback too, and every /api request must carry this launch's token: the
+    launcher opens ``/?k=<token>`` once, which sets a SameSite=Strict cookie.
+    """
     state: dict[str, Runtime] = {}
+    token = api_token or secrets.token_urlsafe(32)
+    hosts = frozenset(h.lower() for h in allowed_hosts)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -94,6 +120,32 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]]) -> FastAPI:
         await state["rt"].close()
 
     app = FastAPI(title="Auto Job Applier", lifespan=lifespan)
+    app.state.api_token = token
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        host = _host_only(request.headers.get("host", ""))
+        if host not in hosts:
+            return JSONResponse({"detail": "unknown host"}, status_code=421)
+        origin = request.headers.get("origin")
+        if origin is not None and (urlsplit(origin).scheme != "http" or (urlsplit(origin).hostname or "") not in
+                                   {h.strip("[]") for h in hosts}):
+            return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+        if request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "cross-site request refused"}, status_code=403)
+        path = request.url.path
+        if path == "/" and (k := request.query_params.get("k")):
+            if not hmac.compare_digest(k, token):
+                return JSONResponse({"detail": "wrong launch link; use the one the launcher printed"}, status_code=401)
+            response = RedirectResponse("/", status_code=303)
+            response.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="strict", path="/")
+            return response
+        if path.startswith("/api/"):
+            supplied = request.headers.get(TOKEN_HEADER) or request.cookies.get(TOKEN_COOKIE) or ""
+            if not hmac.compare_digest(supplied, token):
+                return JSONResponse({"detail": "missing or wrong launch token; open the link the launcher printed"},
+                                    status_code=401)
+        return await call_next(request)
 
     def rt() -> Runtime:
         return state["rt"]

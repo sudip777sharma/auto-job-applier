@@ -116,6 +116,8 @@ class GroundedAnswer(BaseModel):
     answer: str
     evidence: list[dict]
     problems: list[str] = Field(default_factory=list)
+    # Each sentence with the sources it rests on, shown side by side at review.
+    claims: list[dict] = Field(default_factory=list)
 
 
 def generate_answer(llm: LlmClient, question: str, evidence: list[Evidence], *, job_context: str = "",
@@ -144,7 +146,9 @@ def generate_answer(llm: LlmClient, question: str, evidence: list[Evidence], *, 
                                               question=question)
     if not report.ok:
         return GroundedAnswer(status="rejected", answer=draft.answer, evidence=refs, problems=report.problems)
-    return GroundedAnswer(status="ok", answer=draft.answer.strip(), evidence=refs)
+    claims = [{"text": c.text, "sources": [{"citation": by_id[i].citation(), "text": by_id[i].text[:400]}
+                                            for i in c.evidence_ids if i in by_id]} for c in draft.claims]
+    return GroundedAnswer(status="ok", answer=draft.answer.strip(), evidence=refs, claims=claims)
 
 
 # ----------------------------------------------------------------------------- demonstrations

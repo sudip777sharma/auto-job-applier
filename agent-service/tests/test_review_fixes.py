@@ -89,3 +89,65 @@ async def test_g4_changed_page_goes_back_to_review(profile, upload_root, change)
         assert again["page_heading"] == "Unpaid Intern at Other Co"
     else:
         assert mcp.page.find("e2").value == "Demo Candidate"  # refilled before the new review
+
+
+# --------------------------------------------------------------------------- B. data safety
+
+
+def framed_page(frame_host: str | None) -> FakePage:
+    """Shape of Playwright MCP 0.0.88 output: frame refs are f-prefixed and the iframe carries /baseURI."""
+    frame = El("iframe", "", "e3", base_uri=f"http://{frame_host}:8765/plain" if frame_host else None, children=[
+        El("textbox", "Full Name", "f1e2", required=True), El("textbox", "Email", "f1e3", required=True),
+        El("button", "Submit application", "f1e4")])
+    if frame_host is None:
+        frame.base_uri = None
+    return FakePage(url=URL, title="t", heading="Careers", elements=[frame])
+
+
+async def test_g5_nothing_is_typed_into_a_frame_from_an_unapproved_host(profile, upload_root):
+    from app.core.errors import DomainNotApproved
+
+    mcp = FakeMcp(framed_page("localhost"))
+    with pytest.raises(DomainNotApproved) as err:
+        await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert err.value.detail["host"] == "localhost"
+    assert not any(c[0] in {"browser_fill_form", "browser_click"} for c in mcp.calls)
+
+
+async def test_g5_gateway_refuses_a_frame_ref_directly(profile, upload_root):
+    from app.core.errors import DomainNotApproved, PolicyViolation
+
+    mcp = FakeMcp(framed_page("localhost"))
+    gw = await gateway_for(mcp, upload_root)
+    await gw.navigate(URL)
+    await gw.snapshot()
+    with pytest.raises(DomainNotApproved):
+        await gw.fill_fields([{"target": "f1e3", "name": "Email", "type": "textbox", "value": "x@example.com"}])
+    mcp.page = framed_page(None)
+    await gw.snapshot()
+    with pytest.raises(PolicyViolation):
+        await gw.click("f1e2", "Full Name")
+
+
+async def test_g5_frame_from_an_approved_host_is_filled(profile, upload_root):
+    mcp = FakeMcp(framed_page("127.0.0.1"))
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert mcp.page.find("f1e3").value == "candidate@example.com"
+    assert ask["kind"] == "approve_submit"
+
+
+async def test_g6_applicant_details_stay_out_of_an_emergency_contact_section(profile, upload_root):
+    from app.forms.engine import fill_known_fields
+
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Email", "e2"),
+        El("group", "Emergency contact", "e3", children=[El("textbox", "Name", "e4"), El("textbox", "Phone number", "e5")]),
+        El("button", "Submit application", "e6")])
+    mcp = FakeMcp(page)
+    gw = await gateway_for(mcp, upload_root)
+    await gw.navigate(URL)
+    report = await fill_known_fields(gw, profile)
+    assert page.find("e2").value == "candidate@example.com"
+    assert page.find("e4").value is None and page.find("e5").value is None
+    reasons = {d.field.label: d.reason for d in report.plan.decisions}
+    assert "someone else" in reasons["Name"]

@@ -189,12 +189,15 @@ def main() -> int:
 
     from app.api.main import create_app
 
-    url = f"http://{s.api_host}:{s.api_port}"
+    import secrets
+
+    token = secrets.token_urlsafe(32)  # new every launch; the link below sets it as a cookie
+    url = f"http://{s.api_host}:{s.api_port}/?k={token}"
     if not args.no_open:
         webbrowser.open(url)
-    print(f"\nAuto Job Applier at {url}  (Ctrl+C to stop)")
+    print(f"\nAuto Job Applier: open {url}  (this link changes every launch; Ctrl+C to stop)")
     try:
-        uvicorn.run(create_app(make_runtime), host=s.api_host, port=s.api_port, log_level="info")
+        uvicorn.run(create_app(make_runtime, api_token=token), host=s.api_host, port=s.api_port, log_level="info")
     finally:
         if mcp_proc:
             mcp_proc.terminate()

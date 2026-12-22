@@ -54,7 +54,7 @@ from app.browser.observer import actions_between, parse_console
 from app.browser.policy import looks_like_submit
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify
-from app.forms.engine import fill_known_fields
+from app.forms.engine import fill_known_fields, usable_fields
 from app.forms.inventory import hints_from_inventory, upload_controls
 from app.forms.planner import FillAction, Hint, Outcome, build_plan
 from app.llm.client import LlmClient
@@ -188,12 +188,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         if result.status != "ok":
             return None, {"problems": result.problems}, "; ".join(result.problems)[:300] or "not enough evidence"
         return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
-                {"answer": result.answer, "evidence": result.evidence, "source": "generated"}, "")
+                {"answer": result.answer, "evidence": result.evidence, "claims": result.claims, "source": "generated"},
+                "")
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         snap = await gateway.snapshot()
         inventory = parse_console(await gateway.console()).inventory
-        fields = {f.ref: f for f in snap.form_fields()}
+        usable, foreign = usable_fields(snap, gateway.allowed_hosts)
+        fields = {f.ref: f for f in usable}
         hints_raw = dict(state.get("hints", {}))
         hints_raw.update({r: (h.value if isinstance(h, FactKey) else h)
                           for r, h in hints_from_inventory(list(fields.values()), inventory).items()})

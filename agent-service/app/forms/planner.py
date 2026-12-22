@@ -253,6 +253,41 @@ def _decide_radio_group(group: str, members: list[FormField], profile: Candidate
 
 Hint = FactKey | str  # a FactKey, "user_only" or "open_question" (from the model or the field inventory)
 
+# A field's section (fieldset legend, named group or region) decides whose
+# details it asks for. Someone else's section is never filled with the
+# applicant's facts, and a section we don't recognise is asked about.
+_OTHER_PERSON_SECTION = re.compile(
+    r"\b(emergency|references?|referees?|referr(al|er|ed)|next of kin|spouse|partner|parents?|guardians?|father|"
+    r"mother|family|nominee|dependa?ents?|relatives?|manager|supervisor|recruiter|hiring|friend|witness|"
+    r"contact person|someone else|other person)\b")
+_APPLICANT_SECTION = re.compile(
+    r"\b(personal|contact|your|you|applicant|candidate|basic|profile|about|my|application|apply|resume|cv|"
+    r"education|experience|employment|work|links|social|address|location|identity|details|information|general|"
+    r"preferences|availability|compensation|salary|questions|additional|voluntary|self identification|eeo)\b")
+
+
+def section_owner(section: str | None) -> str:
+    """'applicant', 'other' or 'unknown' for a field's section name ('applicant' when there is none)."""
+    if not section:
+        return "applicant"
+    text = normalize_label(section)
+    if _OTHER_PERSON_SECTION.search(text):
+        return "other"
+    return "applicant" if _APPLICANT_SECTION.search(text) else "unknown"
+
+
+def _foreign_section(f: FormField) -> str | None:
+    """The reason to ask instead of filling, when the field sits in someone else's or an unknown section."""
+    section = f.section
+    if f.role in {"radio", "checkbox"} and section == f.group:
+        return None  # the fieldset is the question itself ("Do you require sponsorship?")
+    owner = section_owner(section)
+    if owner == "other":
+        return f"field is in the {section!r} section, which asks about someone else"
+    if owner == "unknown":
+        return f"field is in the {section!r} section; tell me whose details it asks for"
+    return None
+
 
 def build_plan(fields: list[FormField], profile: CandidateProfile, hints: dict[str, Hint] | None = None) -> FillPlan:
     """Plan every field. ``hints`` only apply to fields the rules left UNKNOWN.
@@ -289,6 +324,9 @@ def build_plan(fields: list[FormField], profile: CandidateProfile, hints: dict[s
             # Two "Name" boxes (candidate and referee, say): we can't tell which is which.
             plan.decisions.append(Decision(f, c, Outcome.NEEDS_USER, "label appears on several fields; ambiguous"))
             continue
+        if c.kind in {FieldKind.FACT, FieldKind.SKILL_TOGGLE} and (why := _foreign_section(f)):
+            plan.decisions.append(Decision(f, c, Outcome.NEEDS_USER, why))
+            continue
         match c.kind:
             case FieldKind.FACT:
                 plan.decisions.append(_decide_fact(f, c, profile))
@@ -304,5 +342,9 @@ def build_plan(fields: list[FormField], profile: CandidateProfile, hints: dict[s
                 plan.decisions.append(Decision(f, c, Outcome.NEEDS_USER, c.reason))
 
     for group, members in radio_groups.items():
+        if why := _foreign_section(members[0]):
+            c = Classification(FieldKind.UNKNOWN, reason=why)
+            plan.decisions.extend(Decision(m, c, Outcome.NEEDS_USER, why) for m in members)
+            continue
         plan.decisions.extend(_decide_radio_group(group, members, profile))
     return plan
