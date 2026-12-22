@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -31,6 +32,26 @@ class FillReport:
     seconds: float = 0.0
     fill_error: str | None = None
     field_errors: dict[str, str] = field(default_factory=dict)
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\[[0-9;]*m")
+_REFUSALS = [
+    (re.compile(r"Cannot type text into input\[type=number\]|not a valid number|input\[type=number\]", re.I),
+     "the box only takes a number"),
+    (re.compile(r"Malformed value|invalid (date|time|value)", re.I), "the page didn't accept this format"),
+    (re.compile(r"not (an? )?<?(input|textarea|select)|is not editable|element is disabled|readonly", re.I),
+     "the field can't be typed into"),
+    (re.compile(r"Timeout|timed out", re.I), "the page didn't respond in time"),
+]
+
+
+def plain_refusal(error: str, value: str) -> str:
+    """Words for the user when a page refuses a value, instead of Playwright's error and call log."""
+    text = _ANSI.sub("", error)
+    for pattern, words in _REFUSALS:
+        if pattern.search(text):
+            return f"the page refused {value!r}: {words}"
+    return f"the page refused {value!r}"
 
 
 def frame_host(f: FormField) -> str | None:
@@ -93,7 +114,7 @@ async def _fill_native(gateway: BrowserGateway, actions: list[FillAction], repor
         try:
             await gateway.fill_fields([a.to_mcp()])
         except ToolCallFailed as exc:
-            report.field_errors[a.ref] = str(exc)[:300]
+            report.field_errors[a.ref] = plain_refusal(str(exc), a.value)
 
 
 async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:
@@ -189,7 +210,7 @@ async def fill_known_fields(
         mismatches = verify_fill(native, snap.form_fields())
         for m in mismatches:
             if m.action.ref in report.field_errors and m.reason != "field no longer on the page":
-                final.append(Mismatch(m.action, m.observed, f"the page refused this value: {report.field_errors[m.action.ref]}"))
+                final.append(Mismatch(m.action, m.observed, report.field_errors[m.action.ref]))
         retry = [m for m in mismatches if m.action.ref not in report.field_errors]
         bad = {m.action.ref for m in retry} | {m.action.ref for m in final}
         report.filled.extend(a for a in native if a.ref not in bad)

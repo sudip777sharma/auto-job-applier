@@ -96,3 +96,62 @@ async def test_s3_the_review_says_what_the_page_shows_not_what_was_remembered(pr
     ask = (await graph.ainvoke(Command(resume={"approve": True, "nonce": review["nonce"]}), cfg("t")))
     ask = ask["__interrupt__"][0].value
     assert ask["kind"] == "needs_input" and any(q["outcome"] == "upload" for q in ask["questions"])
+
+
+# --------------------------------------------------------------------------- s4
+
+
+class NumberBoxMcp(FakeMcp):
+    """A page whose number box refuses text, the way Playwright reports it (escape codes and all)."""
+
+    async def call(self, name, arguments):
+        if name == "browser_fill_form":
+            for f in arguments["fields"]:
+                el = self.page.find(f[self.target_key])
+                if el is not None and el.role == "spinbutton" and not f["value"].lstrip("-").replace(".", "").isdigit():
+                    self.calls.append((name, arguments))
+                    return ("### Error\nError: locator.fill: Error: \x1b[31mCannot type text into input[type=number]"
+                            "\x1b[39m\nCall log:\n  - waiting for locator('#d')")
+        return await super().call(name, arguments)
+
+
+def without_notice(profile: CandidateProfile) -> CandidateProfile:
+    """The synthetic profile with no notice period, so the form has to ask."""
+    return CandidateProfile.from_facts([f for f in profile.facts.values() if f.key != FactKey.NOTICE_PERIOD_DAYS])
+
+
+def notice_page() -> FakePage:
+    return FakePage(url=URL, title="t", heading="Engineer", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("spinbutton", "Notice Period (in days)", "e3", required=True),
+        El("button", "Submit application", "e9")])
+
+
+@pytest.mark.parametrize("typed, expected", [("60 days", "60"), ("60", "60"), ("about 45 days", "45"), ("1,5", "1.5")])
+async def test_s4_a_number_box_gets_the_number_from_the_answer(profile, upload_root, typed, expected):
+    page = notice_page()
+    graph = await graph_on(NumberBoxMcp(page), upload_root, without_notice(profile), InMemorySaver())
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    ref = next(q["ref"] for q in ask["questions"] if q["label"].startswith("Notice"))
+    review = (await graph.ainvoke(Command(resume={"answers": {ref: typed}}), cfg("t")))["__interrupt__"][0].value
+    assert review["kind"] == "approve_submit"
+    assert next(f["value"] for f in review["filled"] if f["label"].startswith("Notice")) == expected
+    assert page.find("e3").value == expected
+
+
+@pytest.mark.parametrize("typed", ["30 to 60 days", "two months"])
+async def test_s4_an_answer_without_one_number_is_asked_again_in_plain_words(profile, upload_root, typed):
+    graph = await graph_on(NumberBoxMcp(notice_page()), upload_root, without_notice(profile), InMemorySaver())
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    ref = next(q["ref"] for q in ask["questions"] if q["label"].startswith("Notice"))
+    ask = (await graph.ainvoke(Command(resume={"answers": {ref: typed}}), cfg("t")))["__interrupt__"][0].value
+    reason = next(q["reason"] for q in ask["questions"] if q["label"].startswith("Notice"))
+    assert "only takes a number" in reason and "\x1b" not in reason and "Call log" not in reason
+
+
+def test_s4_a_page_refusal_is_put_in_plain_words():
+    from app.forms.engine import plain_refusal
+
+    raw = "Error: \x1b[31mCannot type text into input[type=number]\x1b[39m\nCall log:\n  - waiting for locator"
+    assert plain_refusal(raw, "60 days") == "the page refused '60 days': the box only takes a number"
+    assert plain_refusal("Error: Malformed value", "31/02") == "the page refused '31/02': the page didn't accept this format"
+    assert plain_refusal("something odd \x1b[2m happened", "x") == "the page refused 'x'"

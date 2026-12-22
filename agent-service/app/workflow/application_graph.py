@@ -287,6 +287,18 @@ def step_signature(snap: PageSnapshot) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
 
 
+def number_in(text: str) -> str | None:
+    """The one number in an answer ("60 days" -> "60", "1,5" -> "1.5"), or None when there isn't exactly one."""
+    grouped = r"-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?"  # 10,000 and 12,50,000
+    found = re.findall(grouped + r"|-?\d+(?:[.,]\d+)?", text or "")
+    if len(found) != 1:
+        return None
+    n = found[0]
+    if re.fullmatch(grouped, n):
+        return n.replace(",", "")
+    return n.replace(",", ".")    # 1,5 is one and a half
+
+
 def _values_same(a: Any, b: Any) -> bool:
     return normalize_label(str(a or "")) == normalize_label(str(b or ""))
 
@@ -439,6 +451,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         # Answers typed by the user for this application.
         extra: list[FillAction] = []
         refused: list[str] = []
+        unreadable: dict[str, str] = {}  # ref -> why the user's answer can't go into this field as typed
         for ref, f in fields.items():
             value = answers.get(keys[ref])
             if value is None or f.disabled:
@@ -451,6 +464,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             draft = stored_generated.get(keys[ref], {})
             source = ("generated:confirmed" if draft.get("source") == "generated" and draft.get("answer") == value
                       else "user:this_application")  # an edited draft is the user's own answer
+            if f.role == "spinbutton":
+                # A number box refuses "60 days": type the number the answer gives, or ask again in plain words.
+                number = number_in(value)
+                if number is None:
+                    unreadable[ref] = f"this box only takes a number, and {value!r} isn't one number"
+                    continue
+                value = number
             extra.append(FillAction(ref, f.label, field_type, value, None, source))
 
         # Open questions: approved or generated, grounded answers.
@@ -552,6 +572,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                           options=list(d.field.options),
                                           outcome=d.outcome.value, reason=reason,
                                           proposed=d.action.value if d.action else None))
+        for ref, why in unreadable.items():
+            f = fields[ref]
+            questions.append(Question(ref=ref, key=keys.get(ref, ""), label=f.label, role=f.role, options=[],
+                                      outcome="needs_user", reason=why, proposed=None))
         for m in report.mismatches:
             questions.append(Question(ref=m.action.ref, key=keys.get(m.action.ref, ""), label=m.action.label,
                                       role=m.action.field_type, options=[],
