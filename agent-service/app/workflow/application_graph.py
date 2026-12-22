@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import re
 import uuid
 from dataclasses import dataclass
@@ -52,7 +53,7 @@ from psycopg.types.json import Jsonb
 
 from app.browser.gateway import Approval, BrowserGateway, review_digest
 from app.browser.observer import actions_between, parse_console
-from app.browser.policy import check_url, looks_like_submit
+from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify, normalize_label
@@ -112,6 +113,7 @@ class ApplicationState(TypedDict, total=False):
     resume_document_id: int | None
     resume_path: str | None
     resume_label: str | None
+    resume_filename: str | None  # what the employer sees; the store keeps files under content hashes
     status: str
     rounds: int
     questions: list[Question]
@@ -146,6 +148,23 @@ def _event(state: ApplicationState, kind: str, **data: Any) -> list[dict[str, An
 
 def _hint_objects(raw: dict[str, str]) -> dict[str, Hint]:
     return {ref: _FACT_VALUES.get(v, v) for ref, v in raw.items()}
+
+
+def outgoing_copy(stored: Path, upload_root: Path, task_id: str, name: str | None) -> Path:
+    """A copy of the stored resume under a human file name, inside the upload root.
+
+    The store names files by content hash, which is what an employer would
+    otherwise receive. The copy lives in ``<upload_root>/outgoing/<task>/`` so
+    the upload policy and Playwright MCP's file-access root both still apply.
+    """
+    stem = re.sub(r"[^A-Za-z0-9 ._()-]+", " ", Path(name or "Resume").stem).strip(" .") or "Resume"
+    stem = re.sub(r"\s+", " ", stem)[:80]
+    target_dir = upload_root / "outgoing" / re.sub(r"[^A-Za-z0-9_-]", "", task_id)[:64]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{stem}{stored.suffix.lower()}"
+    if not target.exists() or target.read_bytes() != stored.read_bytes():
+        shutil.copyfile(stored, target)
+    return target
 
 
 def _text_of(node) -> str:
@@ -209,6 +228,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     async def open_page(state: ApplicationState) -> ApplicationState:
         # Check the domain before creating a tracker row. An unapproved domain is the normal
         # first run; leaving a live row behind would make the retry look like a duplicate.
+        check_apply_allowed(state["url"])
         check_url(state["url"], gateway.allowed_hosts)
         if svc.conn is not None and state.get("job_id"):
             try:
@@ -254,6 +274,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         snap = await gateway.snapshot()
+        check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
         inventory = parse_console(await gateway.console()).inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
         fields = {f.ref: f for f in usable}
@@ -332,9 +353,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 upload_problem = "several file upload fields; tell me which one takes the resume"
             else:
                 ctrl = controls[0]
-                await gateway.upload(ctrl.ref, ctrl.label, state["resume_path"])
+                outgoing = outgoing_copy(Path(state["resume_path"]), gateway.upload_root, state["task_id"],
+                                         state.get("resume_filename") or state.get("resume_label"))
+                await gateway.upload(ctrl.ref, ctrl.label, outgoing)
                 after = upload_controls(await gateway.snapshot(), parse_console(await gateway.console()).inventory)
-                expected = Path(state["resume_path"]).name
+                expected = outgoing.name
                 if after and expected in after[0].chosen:
                     uploaded = expected
                     events.append({"kind": "uploaded", "file": expected, "label": ctrl.label})

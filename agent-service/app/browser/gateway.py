@@ -175,6 +175,10 @@ class BrowserGateway:
         self._config.allowed_hosts = frozenset(h.lower() for h in hosts)
 
     @property
+    def upload_root(self) -> Path:
+        return self._config.upload_root
+
+    @property
     def allowed_hosts(self) -> frozenset[str]:
         return self._config.allowed_hosts
 
@@ -193,7 +197,8 @@ class BrowserGateway:
         try:
             text = await asyncio.wait_for(self._client.call(name, arguments), timeout=self._config.timeout_seconds)
             if text.lstrip().startswith("### Error") or "\n### Error\n" in text:
-                raise ToolCallFailed(f"{name} reported an error", detail={"response": text[:500]})
+                message = " ".join(text.replace("### Error", "").split())[:300]
+                raise ToolCallFailed(f"{name} reported an error: {message}", detail={"response": text[:2000]})
             ok = True
             return text
         except asyncio.TimeoutError as exc:

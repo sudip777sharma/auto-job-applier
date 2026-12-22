@@ -1,3 +1,4 @@
+from pathlib import Path
 """The whole application journey on a synthetic page with every service wired:
 PostgreSQL tracker and checkpoints, RAG, scripted Qwen, harness inventory,
 resume upload, handoff learning and approval.
@@ -108,7 +109,9 @@ async def test_full_journey(pg, setup, profile):
     assert p.find("e30").value == "9000000001" or p.find("e30").value == "+91 90000 00001"  # inventory hint: tel
     assert p.find("e31").value == "candidate@example.com"                                  # model-mapped
     assert p.find("e32").value == claim                                                    # grounded answer
-    assert mcp.last_upload == [setup["resume_path"]]                                       # right file, by id
+    sent = Path(mcp.last_upload[0])                                                        # right file, by id,
+    assert sent.read_bytes() == Path(setup["resume_path"]).read_bytes()                   # under a human name
+    assert sent.name == "Backend resume v1.pdf" and "outgoing" in sent.parts
     assert not p.find("e50").checked                                                       # declaration untouched
 
     # The user takes control, ticks the declaration, and hands back.
@@ -123,7 +126,7 @@ async def test_full_journey(pg, setup, profile):
     result = await graph.ainvoke(Command(resume={"answers": {}, "confirm_skill": True}), cfg(task))
     review = result["__interrupt__"][0].value
     assert review["kind"] == "approve_submit" and review["company"] == "Acme" and review["role"] == "Java Developer"
-    assert review["resume"]["file"] == setup["resume_path"].rsplit("/", 1)[-1]
+    assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
     assert {u["label"] for u in review["uncertain"]} == {"Contact handle", QUESTION}
     assert review["generated"]["e32"]["evidence"][0]["citation"].startswith("Backend resume v1")
 

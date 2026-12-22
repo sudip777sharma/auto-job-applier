@@ -374,3 +374,45 @@ async def test_g7_answer_survives_a_re_render(profile, upload_root):
     page.elements[0] = El("textbox", "Favourite framework", "e7", required=True)  # re-render: new element, new ref
     await run(mcp, upload_root, profile, saver, Command(resume={"answers": {ref: "Spring"}}))
     assert page.find("e7").value == "Spring"
+
+
+# --------------------------------------------------------------------------- extras
+
+
+def test_outgoing_copy_has_a_human_name_inside_the_upload_root(upload_root):
+    from app.workflow.application_graph import outgoing_copy
+
+    stored = upload_root / ("a" * 64 + ".pdf")
+    stored.write_bytes(b"%PDF-1.4 synthetic")
+    out = outgoing_copy(stored, upload_root, "task-1", "../../Demo Candidate: Resume (Java)?.PDF")
+    assert out.name == "Demo Candidate Resume (Java).pdf"
+    assert out.resolve().is_relative_to(upload_root.resolve()) and out.read_bytes() == stored.read_bytes()
+
+
+async def test_indeed_apply_is_never_automated(profile, upload_root):
+    from app.core.errors import PolicyViolation
+
+    url = "https://smartapply.indeed.com/beta/indeedapply/form/contact-info"
+    mcp = FakeMcp(FakePage(url=url, title="t", elements=[El("textbox", "Full Name", "e2")]))
+    with pytest.raises(PolicyViolation):
+        await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": url})
+    assert not any(c[0] in {"browser_navigate", "browser_fill_form"} for c in mcp.calls)
+
+
+async def test_tool_errors_carry_the_servers_message(upload_root):
+    from app.core.errors import ToolCallFailed
+
+    mcp = FakeMcp(FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2")]))
+    gw = await gateway_for(mcp, upload_root)
+    await gw.navigate(URL)
+    await gw.snapshot()
+    mcp.page.elements = []  # the field is gone: the server reports why
+    with pytest.raises(ToolCallFailed) as err:
+        await gw.fill_fields([{"target": "e2", "name": "Full Name", "type": "textbox", "value": "x"}])
+    assert "not found in the current page snapshot" in str(err.value)
+
+
+def test_launcher_pins_playwright_mcp():
+    from app.launcher import PLAYWRIGHT_MCP_VERSION
+
+    assert PLAYWRIGHT_MCP_VERSION == "0.0.88"

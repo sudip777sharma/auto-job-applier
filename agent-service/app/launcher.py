@@ -25,6 +25,8 @@ import httpx
 
 from app.config import Settings, get_settings
 
+PLAYWRIGHT_MCP_VERSION = "0.0.88"
+
 log = logging.getLogger("aja.launcher")
 
 
@@ -108,7 +110,8 @@ def start_mcp(s: Settings) -> subprocess.Popen | None:
         return None
     s.browser_profile_dir.mkdir(parents=True, exist_ok=True)
     s.upload_root.mkdir(parents=True, exist_ok=True)
-    cmd = [npx, "@playwright/mcp@latest", "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
+    # Pinned: the snapshot parser depends on this version's output format.
+    cmd = [npx, f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}", "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
            "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
     log.info("starting Playwright MCP in %s: %s", s.upload_root, " ".join(cmd))
     # Playwright MCP only uploads files under its working directory or its output

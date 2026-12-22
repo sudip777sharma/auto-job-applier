@@ -27,7 +27,8 @@ class FastMcpToolClient:
         result = await self._client.call_tool(name, arguments, raise_on_error=False)
         text = "\n".join(getattr(block, "text", "") for block in result.content if getattr(block, "type", "") == "text")
         if result.is_error:
-            raise ToolCallFailed(f"{name} failed", detail={"response": text[:500]})
+            message = " ".join(text.split())[:300] or "no message from the server"
+            raise ToolCallFailed(f"{name} failed: {message}", detail={"response": text[:2000]})
         return text
 
 

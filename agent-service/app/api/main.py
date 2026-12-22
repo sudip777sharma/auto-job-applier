@@ -26,7 +26,8 @@ from pydantic import BaseModel, Field
 
 from app.api.runtime import Runtime, TaskInfo
 from app.browser.domains import SUGGESTED, list_domains, normalize_host, set_domain
-from app.core.errors import AgentError
+from app.browser.policy import check_apply_allowed
+from app.core.errors import AgentError, PolicyViolation
 from app.discovery.adapters import IndeedAdapter, NaukriAdapter
 from app.discovery.service import Pacing, discover
 from app.llm.tasks import JobAnalysis
@@ -360,7 +361,7 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
             if not job_row:
                 raise HTTPException(404, "no such job")
             analysis = JobAnalysis.model_validate(job_row["analysis"] or {"title": job_row["title"]})
-            resumes = c.execute("""SELECT d.id, d.title, d.version, d.stored_path,
+            resumes = c.execute("""SELECT d.id, d.title, d.version, d.stored_path, d.original_name,
                                           string_agg(ch.text, ' ') AS text
                                    FROM documents d JOIN chunks ch ON ch.document_id = d.id
                                    WHERE d.kind = 'resume' AND NOT d.archived GROUP BY d.id""").fetchall()
@@ -378,10 +379,15 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
                 raise HTTPException(409, {"reason": choice.reason, "scores": choice.scores})
             chosen, choice_reason = by_id[choice.document_id], choice.reason
         task_id = uuid.uuid4().hex
+        try:
+            check_apply_allowed(body.url or job_row["url"])
+        except PolicyViolation as exc:
+            raise HTTPException(422, str(exc)) from exc
         start = {"task_id": task_id, "url": body.url or job_row["url"], "job_id": body.job_id,
                  "company": analysis.company or job_row["company"], "title": analysis.title or job_row["title"],
                  "resume_document_id": chosen["id"], "resume_path": chosen["stored_path"],
-                 "resume_label": f"{chosen['title']} v{chosen['version']}"}
+                 "resume_label": f"{chosen['title']} v{chosen['version']}",
+                 "resume_filename": chosen.get("original_name") or f"{chosen['title']}.pdf"}
 
         async def work(info: TaskInfo) -> None:
             await runtime.drive_application(info, start, profile)

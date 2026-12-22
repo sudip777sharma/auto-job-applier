@@ -49,6 +49,19 @@ SUBMIT_WORDS = re.compile(
 )
 
 
+# Sites whose terms forbid automating the application itself. Discovery may
+# read their listings; the application workflow refuses to fill or submit there.
+# Indeed's job seeker terms (A.3.5) prohibit bots for Indeed Apply.
+NO_APPLY_AUTOMATION_HOSTS = frozenset({"indeed.com"})
+
+
+def check_apply_allowed(url: str) -> None:
+    host = (urlsplit(url).hostname or "").lower()
+    if host_allowed(host, NO_APPLY_AUTOMATION_HOSTS):
+        raise PolicyViolation("This site's terms don't allow automated applications; apply there yourself",
+                              detail={"host": host, "url": url})
+
+
 def check_tool(name: str, *, for_model: bool = False) -> None:
     if name in FORBIDDEN_TOOLS:
         raise PolicyViolation(f"Tool {name} is forbidden", detail={"tool": name})
