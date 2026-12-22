@@ -134,6 +134,37 @@ def ingest_document(conn: psycopg.Connection, source: Path, *, kind: str, title:
     return IngestResult(doc["id"], len(chunks), vectors is not None, False, version)
 
 
+def embed_missing(conn: psycopg.Connection, embedder: Embedder, *, batch: int = 32) -> int:
+    """Embed chunks stored without a vector, or with another model's vector. Returns how many.
+
+    A document uploaded before the embedding model was installed was stored with keyword
+    search only and never looked at again; meaning search then never found it.
+    """
+    vector_col = has_pgvector(conn)
+    done = 0
+    while True:
+        rows = conn.execute("""SELECT id, section, text FROM chunks
+                               WHERE embedding IS NULL OR embedding_model IS DISTINCT FROM %s
+                               ORDER BY id LIMIT %s""", (embedder.model, batch)).fetchall()
+        if not rows:
+            return done
+        try:
+            vectors = embedder.embed([f"{r['section']}\n{r['text']}" for r in rows])
+        except EmbeddingUnavailable as exc:
+            log.warning("Embedding paused after %d chunks: %s", done, exc)
+            conn.rollback()
+            return done
+        with conn.transaction():
+            for r, vec in zip(rows, vectors):
+                if vector_col:
+                    conn.execute("UPDATE chunks SET embedding = %s, embedding_model = %s, embedding_vec = %s::vector "
+                                 "WHERE id = %s", (vec, embedder.model, str(vec), r["id"]))
+                else:
+                    conn.execute("UPDATE chunks SET embedding = %s, embedding_model = %s WHERE id = %s",
+                                 (vec, embedder.model, r["id"]))
+        done += len(rows)
+
+
 _SELECT = """SELECT c.id, c.document_id, c.section, c.page, c.text, d.title, d.kind, d.version
              FROM chunks c JOIN documents d ON d.id = c.document_id
              WHERE NOT d.archived AND (%(kinds)s::text[] IS NULL OR d.kind = ANY(%(kinds)s))"""

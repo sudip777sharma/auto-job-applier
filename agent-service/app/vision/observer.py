@@ -55,7 +55,8 @@ def _items(raw: Any) -> list[VisualItem]:
             if isinstance(item, str):
                 out.append(VisualItem(kind, item[:200], None, None))
             elif isinstance(item, dict):
-                text = item.get("text") or item.get("label") or item.get("name") or ""
+                # cactus-compute 4.4.0 (measured on the laptop) returns {"string", "bbox", "score"}.
+                text = item.get("string") or item.get("text") or item.get("label") or item.get("name") or ""
                 score = item.get("score") or item.get("confidence")
                 bbox = item.get("bbox") or item.get("box")
                 out.append(VisualItem(kind, str(text)[:200], float(score) if isinstance(score, (int, float)) else None,

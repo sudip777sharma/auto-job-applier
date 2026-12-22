@@ -32,6 +32,7 @@ class InventoryField:
     files: tuple[str, ...] | None = None
     group: str = ""  # enclosing fieldset legend or named group
     form: int = -1  # index in document.forms; -1 when outside any form
+    marker: str = ""  # nearest heading or bold line above the field ("Emergency contact")
 
 
 @dataclass(slots=True)
@@ -94,7 +95,8 @@ def parse_console(text: str) -> HarnessEvents:
                     accept=str(f.get("accept", ""))[:80], multiple=bool(f.get("multiple")),
                     files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None,
                     group=str(f.get("group", ""))[:120],
-                    form=int(f["form"]) if isinstance(f.get("form"), int) else -1))
+                    form=int(f["form"]) if isinstance(f.get("form"), int) else -1,
+                    marker=str(f.get("marker", ""))[:120]))
             out.inventory = fields  # the latest inventory wins
             out.inventory_path = str(data.get("path", ""))[:300] or None
             controls = []

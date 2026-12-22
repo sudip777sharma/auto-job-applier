@@ -1,6 +1,10 @@
+from datetime import datetime, timezone
+
+import pytest
+
 from app.browser.snapshot import FormField, parse_tool_response
 from app.forms.planner import Outcome, build_plan
-from app.profile.models import CandidateProfile, FactKey, FactStatus
+from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 from tests.conftest import fact
 from tests.fakes import application_page
 
@@ -95,8 +99,12 @@ def test_disabled_and_already_correct(profile):
 
 
 def test_numeric_field_rejects_non_numeric_value():
-    p = CandidateProfile.from_facts([fact(FactKey.TOTAL_EXPERIENCE_YEARS, "two")])
-    plan = build_plan([_field("Years of Experience", "spinbutton")], p)
+    with pytest.raises(ValueError):  # a fact can't be stored this way any more (section 5)
+        fact(FactKey.TOTAL_EXPERIENCE_YEARS, "two")
+    # The planner still refuses one that skipped validation (an old row, say).
+    bad = CandidateFact.model_construct(key=FactKey.TOTAL_EXPERIENCE_YEARS, value="two", status=FactStatus.VERIFIED,
+                                        source="test", updated_at=datetime.now(timezone.utc))
+    plan = build_plan([_field("Years of Experience", "spinbutton")], CandidateProfile.model_construct(facts={bad.key: bad}))
     assert plan.decisions[0].outcome is Outcome.NEEDS_USER
 
 

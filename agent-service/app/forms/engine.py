@@ -12,7 +12,9 @@ from app.browser.gateway import BrowserGateway
 from app.browser.policy import host_allowed
 from app.browser.snapshot import FormField, PageSnapshot
 from app.core.errors import DomainNotApproved, PolicyViolation, ToolCallFailed
+from app.browser.observer import InventoryField, parse_console
 from app.forms.classifier import normalize_label
+from app.forms.inventory import with_markers
 from app.forms.planner import FillAction, FillPlan, Hint, build_plan
 from app.forms.verify import Mismatch, verify_fill
 from app.profile.models import CandidateProfile
@@ -151,6 +153,7 @@ async def fill_known_fields(
     *,
     hints: dict[str, Hint] | None = None,
     snapshot: PageSnapshot | None = None,
+    inventory: list[InventoryField] | None = None,
     max_attempts: int = 2,
 ) -> FillReport:
     started = time.perf_counter()
@@ -158,6 +161,10 @@ async def fill_known_fields(
 
     snap = snapshot or await gateway.snapshot()
     fields, _ = usable_fields(snap, gateway.allowed_hosts)
+    if inventory is None:
+        inventory = parse_console(await gateway.console()).inventory
+    # The harness saw headings and bold lines ("Emergency contact") that the snapshot shows as plain text.
+    fields = with_markers(fields, inventory)
     by_ref = {f.ref: f for f in fields}
     plan = build_plan(fields, profile, hints)
     extra = list(extra_actions or [])

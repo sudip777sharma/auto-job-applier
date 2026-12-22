@@ -18,7 +18,7 @@ import psycopg
 from app.browser.snapshot import FormField
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.profile import store as pstore
-from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue
+from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem
 from app.storage import repository as repo
 
 NUMBER_KEYS: dict[FactKey, type] = {FactKey.NOTICE_PERIOD_DAYS: int, FactKey.GRADUATION_YEAR: int,
@@ -89,8 +89,13 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
                 out.append(f"{q['label']}: not saved, it needs a single number" if memory.key in NUMBER_KEYS
                            else f"{q['label']}: not saved")
                 continue
-            repo.save_fact(conn, CandidateFact(key=memory.key, value=stored, status=FactStatus.VERIFIED,
-                                               source="user:while_applying"))
+            try:
+                fact = CandidateFact(key=memory.key, value=stored, status=FactStatus.VERIFIED,
+                                     source="user:while_applying")
+            except ValueError as exc:  # "not an email" is not kept as the user's email
+                out.append(f"{q['label']}: not saved, {shape_problem(memory.key, stored) or exc}")
+                continue
+            repo.save_fact(conn, fact)
             conn.commit()
         out.append(q["label"])
     return out

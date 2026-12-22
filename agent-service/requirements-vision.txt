@@ -1,0 +1,4 @@
+# Optional: Mirage screenshot reading (app/vision). Not needed for anything else.
+# The version run on the laptop; its output format ({"string", "bbox", "score"}) is what
+# app/vision/observer.py reads. The app sets CACTUS_TELEMETRY=0 before importing it.
+cactus-compute==4.4.0

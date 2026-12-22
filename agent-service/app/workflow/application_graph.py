@@ -61,7 +61,7 @@ from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
-from app.forms.inventory import hints_from_inventory, upload_controls
+from app.forms.inventory import hints_from_inventory, upload_controls, with_markers
 from app.forms.planner import FillAction, Hint, Outcome, build_plan
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
@@ -281,6 +281,10 @@ def step_signature(snap: PageSnapshot) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
 
 
+def _values_same(a: Any, b: Any) -> bool:
+    return normalize_label(str(a or "")) == normalize_label(str(b or ""))
+
+
 def _is_empty(f) -> bool:
     if f.role in {"checkbox", "switch"}:
         return False  # an unticked box is a valid answer; required ones are asked about
@@ -388,6 +392,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         harness = parse_console(await gateway.console())
         inventory = harness.inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
+        usable = with_markers(usable, inventory)
         fields = {f.ref: f for f in usable}
         # Everything remembered about a field is stored under its stable key, which
         # includes the step (address and heading). Refs restart on every new page
@@ -505,7 +510,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             snap = await gateway.snapshot()
 
         report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
-                                         snapshot=snap)
+                                         snapshot=snap, inventory=inventory)
 
         answered = {ref for ref, k in keys.items() if k in answers}
         questions: list[Question] = []
@@ -597,9 +602,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         if controls and not uploaded and not any(q["outcome"] == "upload" for q in questions):
             empty.append({"label": controls[0].label, "role": "button", "required": False, "section": None,
                           "reason": "no file attached"})
+        # What the agent typed in an earlier round is still the agent's, not something "already on
+        # the page": only a value that differs from what was typed there counts as someone else's.
+        typed_before = {f.get("key"): f.get("value") for f in state.get("filled", [])}
         on_page = [{"label": f.label, "role": f.role, "value": f.value or f.display, "section": f.section}
                    for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now
-                   and f.role not in {"checkbox", "radio", "switch"} and not _is_empty(f)]
+                   and f.role not in {"checkbox", "radio", "switch"} and not _is_empty(f)
+                   and not (keys.get(f.ref) in typed_before
+                            and _values_same(typed_before[keys.get(f.ref)], f.value or f.display))]
         update: ApplicationState = {
             "status": "waiting_user" if questions else "filled",
             "rounds": state.get("rounds", 0) + 1,

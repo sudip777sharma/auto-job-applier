@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.llm.tasks import JobAnalysis
+from app.matching.places import mentions
 
 # Skill aliases so "Spring Boot" matches "springboot" and "Postgres" matches "PostgreSQL".
 _ALIASES = {
@@ -90,7 +91,7 @@ def match_job(job: JobAnalysis, *, skills: set[str], experience_years: float | N
         loc_fit, breakdown["location"] = "remote", 1.0
     elif not wanted_locs or not loc:
         loc_fit, breakdown["location"] = "unknown", 0.5
-    elif any(w in loc for w in wanted_locs):
+    elif any(mentions(loc, w) for w in wanted_locs):
         loc_fit, breakdown["location"] = "preferred city", 1.0
     else:
         loc_fit, breakdown["location"] = "outside preferred cities", 0.1

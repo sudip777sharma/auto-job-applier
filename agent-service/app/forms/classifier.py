@@ -51,7 +51,7 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
     (FactKey.PHONE, r"(your )?(mobile|phone|contact|cell)( number| no)?|(mobile|phone) number with country code"),
     (FactKey.EXPECTED_CTC, r"expected (ctc|salary|compensation)( in lpa| \(lpa\)| lpa| per annum)?"),
     (FactKey.CURRENT_CTC, r"current (ctc|salary|compensation)( in lpa| \(lpa\)| lpa| per annum)?"),
-    (FactKey.NOTICE_PERIOD_DAYS, r"(your )?notice period( in days| days)?"),
+    (FactKey.NOTICE_PERIOD_DAYS, r"(your )?notice period( (in|no\.? of|number of) (days|weeks|months)| days| weeks| months)?"),
     (
         FactKey.TOTAL_EXPERIENCE_YEARS,
         r"(total |overall )?(work |professional )?experience( in years| years)?|(total )?years of experience",

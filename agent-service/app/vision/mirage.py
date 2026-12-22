@@ -5,23 +5,31 @@ or OCR string from it must be matched against the DOM/accessibility snapshot
 before anything is clicked. Public reviews report flickering labels and OCR
 words that aren't in the image, so treat low-score detections as noise.
 
-Note: the PyPI package named ``cactus`` is an unrelated static-site
-generator. Install Mirage from Cactus Compute's own instructions, and check
-``cactus.Mirage`` exists before trusting the import.
+Optional: ``pip install -r requirements-vision.txt`` (cactus-compute 4.4.0, the
+version run on the laptop). The PyPI package named ``cactus`` is an unrelated
+static-site generator; ``cactus.Mirage`` is checked before the import is trusted.
+Telemetry is switched off (CACTUS_TELEMETRY=0) before the package loads.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 
+def disable_telemetry() -> None:
+    """Call before importing cactus: screenshots of application forms stay on this computer."""
+    os.environ["CACTUS_TELEMETRY"] = "0"
+
+
 @lru_cache(maxsize=1)
 def get_mirage() -> Any:
     """Load the model once per process; loading per screenshot wastes seconds."""
+    disable_telemetry()
     from cactus import Mirage  # imported lazily so the service starts without it
 
     return Mirage()

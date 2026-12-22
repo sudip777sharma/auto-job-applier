@@ -7,7 +7,7 @@ two only where the match is unambiguous.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import re
 
@@ -62,6 +62,24 @@ def hints_from_inventory(fields: list[FormField], inventory: list[InventoryField
         if len(snap_r) == 1 and len(inv_r) == 1 and (key := _key_for(inv_r[0])):
             hints[snap_r[0].ref] = key
     return hints
+
+
+def with_markers(fields: list[FormField], inventory: list[InventoryField]) -> list[FormField]:
+    """Give each field the nearest heading or bold line above it, as the harness saw it in the page.
+
+    The snapshot only knows real headings; "Emergency contact" set in bold is plain text
+    there, so the applicant's name went into the contact's Name box. Only a field that
+    pairs one-to-one with the inventory (same role and label) takes the marker.
+    """
+    by_label: dict[tuple[str, str], list[InventoryField]] = {}
+    for inv in inventory:
+        if inv.label:
+            by_label.setdefault((inv.role, normalize_label(inv.label)), []).append(inv)
+    out = []
+    for f in fields:
+        same = by_label.get((f.role, normalize_label(f.label)), []) if f.label else []
+        out.append(replace(f, heading=same[0].marker) if len(same) == 1 and same[0].marker else f)
+    return out
 
 
 @dataclass(frozen=True, slots=True)

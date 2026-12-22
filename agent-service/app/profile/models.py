@@ -7,11 +7,12 @@ unknown stays out of the form and becomes a question for the user.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Iterable
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class FactKey(StrEnum):
@@ -57,6 +58,29 @@ FILLABLE_STATUSES = frozenset({FactStatus.VERIFIED, FactStatus.USER_PREFERENCE})
 FactValue = str | int | float | bool | list[str]
 
 
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+_PHONE = re.compile(r"^\+?[\d\s().-]{7,20}$")
+_URL = re.compile(r"^https?://[^\s/]+\.[^\s]+$", re.I)
+_NUMERIC = {"total_experience_years": (0, 60), "notice_period_days": (0, 365), "graduation_year": (1950, 2100)}
+
+
+def shape_problem(key: "FactKey", value: object) -> str | None:
+    """Why ``value`` can't be the user's ``key``, or None when it can."""
+    k = key.value
+    if k == "email" and not (isinstance(value, str) and _EMAIL.match(value.strip())):
+        return "not an email address"
+    if k == "phone" and not (isinstance(value, str) and _PHONE.match(value.strip())
+                             and sum(ch.isdigit() for ch in value) >= 7):
+        return "not a phone number"
+    if k.endswith("_url") and not (isinstance(value, str) and _URL.match(value.strip())):
+        return "not a web address (http or https)"
+    if k in _NUMERIC:
+        low, high = _NUMERIC[k]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            return f"not a number between {low} and {high}"
+    return None
+
+
 class CandidateFact(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -74,6 +98,13 @@ class CandidateFact(BaseModel):
         if isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
             raise ValueError("list facts must contain non-blank strings")
         return value
+
+    @model_validator(mode="after")
+    def _shape(self) -> "CandidateFact":
+        """A value must look like what its key is: "not an email" is not an email."""
+        if problem := shape_problem(self.key, self.value):
+            raise ValueError(f"{self.key.value}: {problem}")
+        return self
 
     @property
     def fillable(self) -> bool:

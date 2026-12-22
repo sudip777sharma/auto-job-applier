@@ -50,9 +50,12 @@ async def _check_mcp(url: str) -> dict[str, Any]:
 
 
 def _check_mirage() -> dict[str, Any]:
+    from app.vision.mirage import disable_telemetry
+
+    disable_telemetry()  # before cactus is imported, here or anywhere else
     spec = importlib.util.find_spec("cactus")
     if spec is None:
-        return {"ok": False, "error": "python package providing `cactus` not installed in this venv"}
+        return {"ok": False, "error": "not installed (optional): pip install -r requirements-vision.txt"}
     try:
         import cactus  # noqa: PLC0415
 

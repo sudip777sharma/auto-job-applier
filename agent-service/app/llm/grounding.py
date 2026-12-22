@@ -72,8 +72,13 @@ def _number_value(token: str) -> str | None:
     return None
 
 
-def _quantities(text: str) -> list[tuple[str, str | None, str | None, int]]:
-    """(value, unit stem, subject stem, sentence index) for every number in ``text``."""
+def _quantities(text: str) -> list[tuple[str, str | None, str | None, int, tuple[str, ...]]]:
+    """(value, unit stem, subject stem, sentence index, what was done) for every number in ``text``.
+
+    "What was done" is up to three content words just before the number ("managed",
+    "reduced latency"): a source that says "Deployed 12 services" does not support
+    "I managed 12 services", even though another of its sentences says "Managed".
+    """
     out = []
     for si, sentence in enumerate(_sentences(_norm(text))):
         toks = _TOKEN.findall(sentence)
@@ -89,20 +94,21 @@ def _quantities(text: str) -> list[tuple[str, str | None, str | None, int]]:
             j = i + 2 if unit and unit != "%" else i + 1
             if j + 1 < len(toks) and toks[j] in _LINKS and toks[j + 1].isalpha():
                 subject = _stem(toks[j + 1])
-            out.append((value, unit, subject, si))
+            before = [_stem(t) for t in toks[max(0, i - 5):i] if t.isalpha() and t not in _NEUTRAL | _LINKS]
+            out.append((value, unit, subject, si, tuple(before[-3:])))
     return out
 
 
 def _quantity_supported(q: tuple, support_text: str) -> bool:
-    value, unit, subject, _ = q
+    value, unit, subject, _, done = q
     sentences = _sentences(_norm(support_text))
-    for sv, su, ss, si in _quantities(support_text):
+    for sv, su, ss, si, _ in _quantities(support_text):
         if sv != value or (unit and su != unit):
             continue
-        if subject is None:
-            return True
         words = {_stem(w) for w in _WORD.findall(sentences[si])}
-        if ss == subject or subject in words:
+        if any(w not in words for w in done):
+            continue  # the number is there, but the source sentence says something else was done with it
+        if subject is None or ss == subject or subject in words:
             return True
     return False
 
@@ -158,7 +164,7 @@ def check_grounding(answer: str, claims: list[dict], sources: dict[int, Evidence
                 problems.append(f"number {num!r} not in cited sources")
         for qty in _quantities(text):
             if not _quantity_supported(qty, support):
-                value, unit, subject, _ = qty
+                value, unit, subject, _, _ = qty
                 what = " ".join(x for x in (value, unit, f"of {subject}" if subject else None) if x)
                 problems.append(f"quantity {what!r} not stated in cited sources")
         known = {_stem(w) for w in _WORD.findall(support)}

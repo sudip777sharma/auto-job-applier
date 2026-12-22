@@ -13,6 +13,7 @@ from enum import StrEnum
 
 from app.browser.snapshot import FormField
 from app.forms.classifier import Classification, FieldKind, classify, normalize_label
+from app.matching.places import same_place
 from app.profile.models import CandidateFact, CandidateProfile, FactKey
 
 # Value types accepted by Playwright MCP's browser_fill_form.
@@ -109,6 +110,9 @@ def _experience_range(text: str) -> tuple[float, float] | None:
     return None
 
 
+_PLACE_KEYS = frozenset({FactKey.CURRENT_CITY, FactKey.PREFERRED_LOCATIONS})
+
+
 def _match_option(fact: CandidateFact, options: tuple[str, ...]) -> tuple[str | None, str]:
     """Pick exactly one option for a fact, or explain why not."""
     real = [o for o in options if normalize_label(o) not in {"", "select", "select one", "choose", "please select", "--"}]
@@ -128,19 +132,39 @@ def _match_option(fact: CandidateFact, options: tuple[str, ...]) -> tuple[str | 
     elif isinstance(value, list):
         # First stated preference that the form offers.
         for preferred in value:
-            hits = [o for o in real if normalize_label(o) == normalize_label(preferred)]
+            hits = [o for o in real if normalize_label(o) == normalize_label(preferred)] or \
+                ([o for o in real if same_place(o, preferred)] if fact.key in _PLACE_KEYS else [])
             if hits:
                 break
         else:
             hits = []
     else:
         hits = [o for o in real if normalize_label(o) == normalize_label(str(value))]
+        if not hits and fact.key in _PLACE_KEYS:
+            hits = [o for o in real if same_place(o, str(value))]  # "Bangalore" for a verified "Bengaluru"
 
     if len(hits) == 1:
         return hits[0], "exact option match"
     if not hits:
         return None, f"no option matches the verified value {value!r}"
     return None, f"value {value!r} matches several options {hits!r}"
+
+
+_UNIT_IN_LABEL = re.compile(r"\b(?:in|no\.? of|number of|#)\s*(days?|weeks?|months?)\b|\((days?|weeks?|months?)\)", re.I)
+_DAYS_PER = {"day": 1, "week": 7, "month": 30}
+
+
+def _notice_text(days: int, field_: FormField) -> str | None:
+    """"30" for "Notice Period (in days)" or a number box, "30 days" for a plain text box.
+
+    A label that asks in weeks or months gets the converted number only when it is exact
+    (28 days -> 4 weeks); otherwise the user is asked rather than given a rounded figure.
+    """
+    unit = _UNIT_IN_LABEL.search(" ".join(x for x in (field_.label, field_.placeholder or "") if x))
+    if unit:
+        per = _DAYS_PER[(unit.group(1) or unit.group(2)).lower().rstrip("s")]
+        return str(days // per) if days % per == 0 else None
+    return str(days) if field_.role == "spinbutton" else f"{days} days"
 
 
 def _format_text(fact: CandidateFact, field_: FormField) -> str | None:
@@ -150,7 +174,7 @@ def _format_text(fact: CandidateFact, field_: FormField) -> str | None:
     if isinstance(value, list):
         return ", ".join(value)
     if fact.key is FactKey.NOTICE_PERIOD_DAYS and isinstance(value, (int, float)):
-        return str(int(value)) if field_.role == "spinbutton" else f"{int(value)} days"
+        return _notice_text(int(value), field_)
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)

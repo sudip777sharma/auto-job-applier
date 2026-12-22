@@ -140,15 +140,44 @@
     return verdict;
   };
 
+  // The nearest heading or bold line above each field, in document order: "Emergency
+  // contact" in bold, with no heading or fieldset, still says whose details follow.
+  // Field labels are not markers, and neither is a line that ends like a question.
+  const CONTROL = "input, select, textarea, button";
+  const isMarker = (el) => {
+    if (el.closest("label") || el.querySelector(CONTROL)) return false;
+    const t = text(visible(el), 120);
+    if (!t || t.length > 60 || t.split(" ").length > 8 || /[*?]\s*$/.test(t)) return false;
+    if (/^H[1-6]$/.test(el.tagName) || el.getAttribute("role") === "heading" || el.tagName === "LEGEND") return true;
+    if (el.tagName === "B" || el.tagName === "STRONG") return true;
+    let weight = 400;
+    try { weight = parseInt(getComputedStyle(el).fontWeight, 10) || 400; } catch (_) { /* detached */ }
+    // Only an element that holds the text itself, so a bold wrapper doesn't count twice.
+    return weight >= 600 && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  };
+  const markersFor = (fields) => {
+    const out = new Map();
+    let current = "";
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
+    const wanted = new Set(fields);
+    for (let el = walker.currentNode; el; el = walker.nextNode()) {
+      if (wanted.has(el)) out.set(el, current);
+      else if (el instanceof HTMLElement && !el.closest(CONTROL) && isMarker(el)) current = text(visible(el), 120);
+    }
+    return out;
+  };
+
   const inventory = () => {
-    const fields = [...document.querySelectorAll("input, select, textarea")]
+    const elements = [...document.querySelectorAll("input, select, textarea")]
       .filter((el) => (el.type || "").toLowerCase() !== "hidden")
-      .slice(0, 200)
+      .slice(0, 200);
+    const markers = markersFor(elements);
+    const fields = elements
       .map((el) => ({
         tag: el.tagName.toLowerCase(), type: (el.type || "").toLowerCase(), id: text(el.id, 80),
         name: text(el.name, 80), autocomplete: text(el.autocomplete, 40), label: labelOf(el),
         role: roleOf(el), required: !!el.required, disabled: !!el.disabled, accept: text(el.accept, 80),
-        group: groupOf(el), form: formOf(el),
+        group: groupOf(el), form: formOf(el), marker: markers.get(el) || "",
         multiple: !!el.multiple,
         files: el.type === "file" && el.files ? [...el.files].map((f) => text(f.name, 120)) : undefined,
       }));

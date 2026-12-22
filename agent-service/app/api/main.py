@@ -5,6 +5,7 @@ Run with the launcher (``python -m app.launcher``) rather than directly.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 import secrets
@@ -30,7 +31,7 @@ from app.core.errors import AgentError
 from app.profile import store as pstore
 from app.profile.models import CandidateFact, FactKey, FactStatus
 from app.rag.extract import ExtractionError
-from app.rag.store import DOCUMENT_KINDS, ingest_document, retrieve
+from app.rag.store import DOCUMENT_KINDS, embed_missing, ingest_document, retrieve
 from app.skills.registry import list_skills, retire
 from app.storage import repository as repo
 
@@ -106,6 +107,21 @@ def _host_only(value: str) -> str:
     return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
 
 
+def index_documents(runtime: Runtime) -> int:
+    """Give documents saved before the embedding model was installed their vectors."""
+    if runtime.embedder is None:
+        return 0
+    try:
+        with runtime.pool.connection() as c:
+            n = embed_missing(c, runtime.embedder)
+        if n:
+            log.info("indexed %d document chunks for meaning search", n)
+        return n
+    except Exception:  # search still works by keywords; the next start tries again
+        log.exception("indexing documents failed")
+        return 0
+
+
 def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str | None = None,
                allowed_hosts: frozenset[str] = LOOPBACK_HOSTS) -> FastAPI:
     """Build the API.
@@ -129,7 +145,10 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
             await pilot.recover()  # a run that was waiting for the user before a restart
         except Exception:  # the home page shows the old state; Details still works
             log.exception("could not restore the last run")
+        # In a thread, so a big backlog doesn't hold up the home page.
+        indexing = asyncio.get_running_loop().run_in_executor(None, index_documents, state["rt"])
         yield
+        await asyncio.wait([indexing], timeout=10)
         await state["rt"].close()
 
     app = FastAPI(title="Auto Job Applier", lifespan=lifespan)

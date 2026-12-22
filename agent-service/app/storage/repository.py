@@ -13,6 +13,8 @@ from datetime import datetime
 from importlib import resources
 from typing import Any
 
+import logging
+
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -20,6 +22,7 @@ from psycopg.types.json import Jsonb
 from app.core.errors import AgentError
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 
+log = logging.getLogger(__name__)
 MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
@@ -121,8 +124,11 @@ def load_profile(conn: psycopg.Connection) -> CandidateProfile:
             key = FactKey(r["key"])
         except ValueError:
             continue  # a key from a newer version of the app; ignore rather than crash
-        facts.append(CandidateFact(key=key, value=r["value"], status=FactStatus(r["status"]), source=r["source"],
-                                   updated_at=r["created_at"]))
+        try:
+            facts.append(CandidateFact(key=key, value=r["value"], status=FactStatus(r["status"]), source=r["source"],
+                                       updated_at=r["created_at"]))
+        except ValueError as exc:  # saved by an older version that didn't check; never filled, asked instead
+            log.warning("ignoring stored %s: %s", key.value, exc)
     return CandidateProfile.from_facts(facts)
 
 
