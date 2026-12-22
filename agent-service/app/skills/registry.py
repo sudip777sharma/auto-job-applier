@@ -14,11 +14,13 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+import re
+
 from app.browser.gateway import BrowserGateway
 from app.browser.policy import looks_like_submit
 from app.browser.snapshot import PageSnapshot
 from app.core.errors import AgentError
-from app.forms.classifier import normalize_label
+from app.forms.classifier import _CREDENTIAL, _DECLARATION, normalize_label
 from app.llm.tasks import ProcedureDraft
 from app.profile.models import CandidateProfile, FactKey
 
@@ -101,6 +103,97 @@ def retire(conn: psycopg.Connection, skill_id: int) -> None:
     conn.commit()
 
 
+# ----------------------------------------------------------------------------- what a skill may do
+
+# A learned skill gets past an obstacle on a site (a cookie wall, a "how did you hear about us" step).
+# It never submits, signs in, or ticks a declaration: those are the user's, every time.
+_SIGN_IN = re.compile(r"\b(sign ?in|log ?in|sign ?up|register|create (an )?account|forgot password|continue with (google|microsoft|apple|linkedin))\b")
+_SAFE_ACTIONS = frozenset({"click", "fill", "select", "check", "uncheck", "wait_for_text"})
+
+
+def unsafe_step(step: Any) -> str | None:
+    """Why a skill may not take this step, or None."""
+    label = normalize_label(step.label)
+    if step.action not in _SAFE_ACTIONS:
+        return f"{step.action} steps are left to you"
+    if step.action == "click" and looks_like_submit(step.label):
+        return f"pressing {step.label!r} may submit"
+    if _SIGN_IN.search(label):
+        return f"{step.label!r} is a sign-in step"
+    if _CREDENTIAL.search(label):
+        return f"{step.label!r} is a password or code"
+    if _DECLARATION.search(label) and step.action in {"check", "click", "select"}:
+        return f"{step.label!r} is a declaration only you may make"
+    return None
+
+
+def unsafe_steps(draft: ProcedureDraft) -> list[str]:
+    return [why for s in draft.steps if (why := unsafe_step(s))]
+
+
+def useful(draft: ProcedureDraft) -> bool:
+    """Something worth keeping: at least one step that does something, none that a skill may not do."""
+    return any(s.action != "wait_for_text" for s in draft.steps) and not unsafe_steps(draft)
+
+
+def describe(draft: ProcedureDraft) -> list[str]:
+    """The steps in plain words, for the user to keep or forget."""
+    out = []
+    for s in draft.steps:
+        what = s.value_key.replace("_", " ")
+        if s.action == "click":
+            out.append(f"Press \u201c{s.label}\u201d")
+        elif s.action == "fill":
+            out.append(f"Type your {what} in \u201c{s.label}\u201d" if s.value_source == "fact"
+                       else f"Type what you give me for {what} in \u201c{s.label}\u201d")
+        elif s.action == "select":
+            out.append(f"Choose \u201c{s.value_key}\u201d in \u201c{s.label}\u201d" if s.value_source == "literal_option"
+                       else f"Choose your {what} in \u201c{s.label}\u201d")
+        elif s.action in {"check", "uncheck"}:
+            out.append(f"{'Tick' if s.action == 'check' else 'Untick'} \u201c{s.label}\u201d")
+        elif s.action == "wait_for_text":
+            out.append(f"Wait for \u201c{s.label}\u201d")
+        else:
+            out.append(f"{s.action} \u201c{s.label}\u201d")
+    return out
+
+
+def keep(conn: psycopg.Connection, skill_id: int, obstacle: dict[str, Any]) -> str:
+    """The user pressed Keep. Usable from now on, if every step is one a skill may take."""
+    skill = get_skill(conn, skill_id)
+    draft = ProcedureDraft.model_validate(skill["procedure"])
+    if problems := unsafe_steps(draft):
+        raise SkillError("This can't be kept: " + "; ".join(problems))
+    with conn.transaction():
+        conn.execute("UPDATE skills SET status = 'validated', obstacle = %s WHERE id = %s AND status = 'draft'",
+                     (Jsonb(obstacle), skill_id))
+        conn.execute("UPDATE skill_versions SET validated_at = now() WHERE skill_id = %s AND version = %s",
+                     (skill_id, skill["current_version"]))
+    return get_skill(conn, skill_id)["status"]
+
+
+def forget(conn: psycopg.Connection, skill_id: int) -> None:
+    """The user pressed Forget: never offered or used again."""
+    retire(conn, skill_id)
+
+
+def find_for(conn: psycopg.Connection, host: str, step: str, labels: list[str]) -> list[dict[str, Any]]:
+    """Kept skills for the same obstacle on the same site: the same step, or one of the same questions.
+    Trusted ones first."""
+    want = {normalize_label(x) for x in labels if x}
+    rows = conn.execute(
+        """SELECT s.id, s.name, s.domain, s.purpose, s.status, s.obstacle, v.procedure FROM skills s
+           JOIN skill_versions v ON v.skill_id = s.id AND v.version = s.current_version
+           WHERE s.domain = %s AND s.status IN ('validated', 'trusted') ORDER BY s.status = 'trusted' DESC, s.id""",
+        (host,)).fetchall()
+    out = []
+    for r in rows:
+        ob = r["obstacle"] or {}
+        if ob.get("step") == step or want & {normalize_label(x) for x in ob.get("labels", [])}:
+            out.append(r)
+    return out
+
+
 # ----------------------------------------------------------------------------- execution
 
 
@@ -134,6 +227,9 @@ async def run_procedure(gateway: BrowserGateway, procedure: ProcedureDraft, prof
             if not ok:
                 break
             continue
+        if why := unsafe_step(step):  # checked again at run time: a stored skill may be older than the rules
+            results.append(StepResult(i, False, f"refused: {why}"))
+            break
         if step.action == "navigate_within_site":
             results.append(StepResult(i, False, "navigation steps are not replayed automatically"))
             break

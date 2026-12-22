@@ -23,7 +23,8 @@ from app.core.errors import AgentError
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 
 log = logging.getLogger(__name__)
-MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql", "004_next_approvals.sql")
+MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql", "004_next_approvals.sql",
+              "005_skill_obstacles.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 
@@ -194,6 +195,10 @@ _STATUS_FROM_WORKFLOW = {
     "awaiting_approval": "ready_for_review", "approved": "ready_for_review", "submitted": "submitted",
     "submitted_unconfirmed": "submitted_unconfirmed", "cancelled": "cancelled", "stuck": "stuck",
     "changed_since_review": "preparing", "step_advanced": "preparing",
+    # Waiting for the user, not failed: a Next the agent wouldn't press, a send the barrier stopped,
+    # a page that didn't load, the user taking control. And work in progress after those.
+    "next_refused": "waiting_user", "send_blocked": "waiting_user", "page_not_loaded": "waiting_user",
+    "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
 }
 TRACKER_STATUSES = frozenset({
     "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",
