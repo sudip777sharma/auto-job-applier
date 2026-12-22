@@ -137,13 +137,17 @@ function Questions({ it, taskId }: { it: Interrupt; taskId: string }) {
             : q.options.length ? <select value={answers[q.ref] ?? q.proposed ?? ""} onChange={(e) => setAnswers({ ...answers, [q.ref]: e.target.value })}>
               <option value="">—</option>{q.options.map((o) => <option key={o}>{o}</option>)}</select>
             : q.outcome === "needs_generation" ? <textarea value={answers[q.ref] ?? ""} onChange={(e) => setAnswers({ ...answers, [q.ref]: e.target.value })} />
+            : q.outcome === "confirm_generated" ? <div>
+                <textarea value={answers[q.ref] ?? q.proposed ?? ""} onChange={(e) => setAnswers({ ...answers, [q.ref]: e.target.value })} />
+                {(q.claims ?? []).map((c, i) => <div key={i} className="muted"><p>{c.text}</p>{c.sources.map((src, j) => <div key={j}><b>{src.citation}</b><pre>{src.text}</pre></div>)}</div>)}
+                <div className="muted">A draft from your documents. Check each sentence against its source; Continue types this text in.</div></div>
             : <input value={answers[q.ref] ?? q.proposed ?? ""} onChange={(e) => setAnswers({ ...answers, [q.ref]: e.target.value })} />}
             {q.outcome === "needs_approval" && <div className="muted">Verified value shown; continuing approves it for this application.</div>}</td>
         </tr>))}</tbody></table>
       <div className="row">
         <button className="act" disabled={busy || !!control} onClick={() => send({
           answers: Object.fromEntries(Object.entries({
-            ...Object.fromEntries((it.questions ?? []).filter((q) => q.outcome === "needs_approval" && q.proposed).map((q) => [q.ref, q.proposed!])),
+            ...Object.fromEntries((it.questions ?? []).filter((q) => (q.outcome === "needs_approval" || q.outcome === "confirm_generated") && q.proposed).map((q) => [q.ref, q.proposed!])),
             ...answers,
           }).filter(([, v]) => v !== "")),
         })}>Continue</button>

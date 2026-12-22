@@ -30,7 +30,8 @@ export const api = {
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
 export interface Question {
-  ref: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
+  ref: string; key?: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
+  claims?: { text: string; sources: { citation: string; text: string }[] }[];
 }
 export interface Filled { ref: string; label: string; value: string; source: string }
 export interface Evidence { chunk_id: number; citation: string; text: string }
