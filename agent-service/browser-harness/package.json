@@ -1,0 +1,6 @@
+{
+  "name": "aja-browser-harness",
+  "private": true,
+  "description": "Init script for the agent browser; jsdom is only for its test",
+  "devDependencies": { "jsdom": "^25.0.0" }
+}

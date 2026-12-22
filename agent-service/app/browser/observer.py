@@ -1,0 +1,78 @@
+"""Read the harness's console lines: field inventory and recorded user actions.
+
+Lines look like ``[INFO] [AJA-REC] {...} @ url:line``. Page scripts can print
+the same prefix, so parsed events are evidence for the user to confirm, never
+instructions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+_LINE = re.compile(r"\[AJA-(FIELDS|REC)\] ")
+_DECODER = json.JSONDecoder()
+SENSITIVE_WORDS = re.compile(r"pass|otp|code|captcha|pin|cvv|card|token|secret", re.I)
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryField:
+    tag: str
+    type: str
+    id: str
+    name: str
+    autocomplete: str
+    label: str
+    role: str
+    required: bool
+    disabled: bool
+    accept: str = ""
+    multiple: bool = False
+    files: tuple[str, ...] | None = None
+
+
+@dataclass(slots=True)
+class HarnessEvents:
+    inventory: list[InventoryField] = field(default_factory=list)
+    actions: list[dict] = field(default_factory=list)
+
+
+def parse_console(text: str) -> HarnessEvents:
+    out = HarnessEvents()
+    for line in text.splitlines():
+        m = _LINE.search(line)
+        if not m:
+            continue
+        try:
+            data, _ = _DECODER.raw_decode(line[m.end():])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if m.group(1) == "FIELDS" and isinstance(data.get("fields"), list):
+            fields = []
+            for f in data["fields"][:200]:
+                if not isinstance(f, dict):
+                    continue
+                files = f.get("files")
+                fields.append(InventoryField(
+                    tag=str(f.get("tag", ""))[:20], type=str(f.get("type", ""))[:20], id=str(f.get("id", ""))[:80],
+                    name=str(f.get("name", ""))[:80], autocomplete=str(f.get("autocomplete", ""))[:40],
+                    label=str(f.get("label", ""))[:200], role=str(f.get("role", ""))[:30],
+                    required=bool(f.get("required")), disabled=bool(f.get("disabled")),
+                    accept=str(f.get("accept", ""))[:80], multiple=bool(f.get("multiple")),
+                    files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None))
+            out.inventory = fields  # the latest inventory wins
+        elif m.group(1) == "REC":
+            event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}
+            # Defence in depth: never keep a value for anything that looks sensitive.
+            if event.get("redacted") or SENSITIVE_WORDS.search(str(event.get("label") or "")):
+                event["redacted"] = True
+                event["value"] = ""
+            out.actions.append(event)
+    return out
+
+
+def actions_between(events: HarnessEvents, start_ms: int, end_ms: int) -> list[dict]:
+    return [a for a in events.actions if isinstance(a.get("t"), (int, float)) and start_ms <= a["t"] <= end_ms]

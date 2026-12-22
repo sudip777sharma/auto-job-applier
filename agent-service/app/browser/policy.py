@@ -24,6 +24,7 @@ HARNESS_TOOLS = frozenset(
         "browser_wait_for",
         "browser_take_screenshot",
         "browser_tabs",
+        "browser_console_messages",
     }
 )
 

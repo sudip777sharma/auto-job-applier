@@ -139,6 +139,16 @@ class BrowserGateway:
         self._last_snapshot = snap
         return snap
 
+    async def console(self) -> str:
+        """All console lines since the session began; the harness reads its own lines from here."""
+        if "browser_console_messages" not in self._tools:
+            return ""
+        return await self._call("browser_console_messages", {"level": "info", "all": True})
+
+    async def screenshot(self, filename: str) -> str:
+        """Save a screenshot on the machine running MCP; returns the tool's text (it names the file)."""
+        return await self._call("browser_take_screenshot", {"filename": filename, "type": "png"})
+
     async def fill_fields(self, fields: list[dict[str, str]]) -> None:
         """One MCP call for the whole batch. Callers must verify afterwards."""
         if not fields:
