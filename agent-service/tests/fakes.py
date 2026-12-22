@@ -34,6 +34,8 @@ class El:
     on_click: Callable[["FakePage"], None] | None = None
     url: str | None = None
     level: int | None = None
+    pointer: bool = False  # rendered as [cursor=pointer] after the ref, like Playwright
+    base_uri: str | None = None  # iframes: rendered as a /baseURI property
 
 
 def _attrs(el: El) -> str:
@@ -50,6 +52,8 @@ def _attrs(el: El) -> str:
         out += f" [level={el.level}]"
     if el.ref:
         out += f" [ref={el.ref}]"
+        if el.pointer:
+            out += " [cursor=pointer]"
     return out
 
 
@@ -98,8 +102,10 @@ class FakePage:
                 lines.append(f"{pad}  - /placeholder: {e.placeholder}")
                 if e.value:
                     lines.append(f"{pad}  - text: {e.value}")
-            elif e.children:
+            elif e.children or e.base_uri is not None:
                 lines.append(f"{pad}- {key}:")
+                if e.base_uri is not None:
+                    lines.append(f"{pad}  - /baseURI: {e.base_uri}")
                 for c in e.children:
                     visit(c, depth + 1)
             elif e.value:

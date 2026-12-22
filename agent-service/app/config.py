@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     upload_root: Path = PROJECT_ROOT / "data" / "private" / "documents"
     screenshot_dir: Path = PROJECT_ROOT / "data" / "private" / "screenshots"
     browser_profile_dir: Path = PROJECT_ROOT / "browser" / "profiles" / "agent"
+    # Durable records that must survive a crash, e.g. "a submit click was attempted".
+    state_dir: Path = PROJECT_ROOT / "data" / "private" / "state"
     harness_script: Path = AGENT_SERVICE_ROOT / "browser-harness" / "aja-harness.js"
     ui_dist: Path = PROJECT_ROOT / "ui" / "dist"
     embedding_model: str = "all-minilm"

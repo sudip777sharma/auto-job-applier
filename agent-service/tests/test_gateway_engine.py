@@ -1,5 +1,7 @@
 import pytest
 
+from app.browser.gateway import review_digest
+from app.core.errors import PageChangedSinceReview, SubmitAlreadyAttempted
 from app.browser.gateway import Approval, BrowserGateway, GatewayConfig
 from app.core.errors import ApprovalRequired, PolicyViolation, ToolUnavailable
 from app.forms.engine import fill_known_fields
@@ -64,15 +66,55 @@ async def test_value_rewritten_by_site_is_reported(gateway, fake_mcp, profile):
 
 
 async def test_submit_requires_matching_unused_approval(gateway, fake_mcp):
-    await gateway.snapshot()
+    snap = await gateway.snapshot()
     with pytest.raises(ApprovalRequired):
         await gateway.click("e27", "Submit Application")
-    approval = Approval(task_id="t1", page_url=fake_mcp.page.url, target_ref="e27")
+    approval = Approval(task_id="t1", page_url=fake_mcp.page.url, target_ref="e27", digest=review_digest(snap, "e27"))
     with pytest.raises(ApprovalRequired):
         await gateway.submit("e5", "Full Name", approval)
     await gateway.submit("e27", "Submit Application", approval)
     with pytest.raises(ApprovalRequired):
         await gateway.submit("e27", "Submit Application", approval)
+    assert sum(1 for c in fake_mcp.calls if c[0] == "browser_click") == 1
+
+
+async def test_ledger_survives_a_new_gateway(gateway, fake_mcp, upload_root):
+    """g8 with the fake: the second gateway is a restarted process."""
+    snap = await gateway.snapshot()
+    approval = Approval(task_id="t2", page_url=fake_mcp.page.url, target_ref="e27", digest=review_digest(snap, "e27"))
+    await gateway.submit("e27", "Submit Application", approval)
+    restarted = BrowserGateway(fake_mcp, GatewayConfig(frozenset({"127.0.0.1"}), upload_root, frozenset({".pdf"}), 1024))
+    await restarted.connect()
+    assert restarted.ledger.attempted("t2", approval.nonce)
+    with pytest.raises(SubmitAlreadyAttempted):
+        await restarted.submit("e27", "Submit Application", approval)
+
+
+@pytest.mark.parametrize("change", ["heading", "value", "button"])
+async def test_approval_is_void_when_the_page_changed(gateway, fake_mcp, change):
+    """g4 with the fake: job heading, a field value or the submit control changed after review."""
+    snap = await gateway.snapshot()
+    approval = Approval(task_id="t3", page_url=fake_mcp.page.url, target_ref="e27", digest=review_digest(snap, "e27"))
+    if change == "heading":
+        fake_mcp.page.heading = "Unpaid Intern at Other Co"
+    elif change == "value":
+        fake_mcp.page.find("e5").value = "Wrong Person"
+    else:
+        fake_mcp.page.find("e27").name = "Pay and submit"
+    with pytest.raises(PageChangedSinceReview):
+        await gateway.submit("e27", "Submit Application", approval)
+    assert not any(c[0] == "browser_click" for c in fake_mcp.calls)
+
+
+async def test_plain_click_refuses_a_div_that_submits(gateway, fake_mcp):
+    """g9 with the fake: role says nothing; the text does."""
+    from tests.fakes import El
+
+    fake_mcp.page.elements.append(El("generic", "", "e90", value="Submit application", pointer=True))
+    await gateway.snapshot()
+    with pytest.raises(ApprovalRequired):
+        await gateway.click("e90", "Submit application")
+    assert not any(c[0] == "browser_click" for c in fake_mcp.calls)
 
 
 async def test_upload_goes_through_path_policy(gateway, fake_mcp):

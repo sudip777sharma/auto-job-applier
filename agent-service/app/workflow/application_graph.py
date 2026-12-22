@@ -49,10 +49,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from psycopg.types.json import Jsonb
 
-from app.browser.gateway import Approval, BrowserGateway
+from app.browser.gateway import Approval, BrowserGateway, review_digest
 from app.browser.observer import actions_between, parse_console
 from app.browser.policy import looks_like_submit
-from app.core.errors import AgentError
+from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify
 from app.forms.engine import fill_known_fields
 from app.forms.inventory import hints_from_inventory, upload_controls
@@ -121,6 +121,8 @@ class ApplicationState(TypedDict, total=False):
     submit_ref: str | None
     submit_label: str | None
     page_url: str | None
+    page_heading: str | None
+    review_digest: str | None
     review_nonce: str | None
     handoff: dict[str, Any] | None
     learned_skill: dict[str, Any] | None
@@ -334,6 +336,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "submit_ref": buttons[0].ref if len(buttons) == 1 else None,
             "submit_label": buttons[0].name if len(buttons) == 1 else None,
             "page_url": final.url,
+            "page_heading": next(iter(final.headings()), None),
+            "review_digest": review_digest(final, buttons[0].ref if len(buttons) == 1 else None),
             "events": events + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
                                  "refused": refused, "browser_calls": report.browser_calls,
                                  "llm_calls": len(svc.llm.calls) if svc.llm else 0,
@@ -407,6 +411,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "role": state.get("title", ""),
             "website": urlsplit(state.get("page_url") or state["url"]).hostname,
             "page_url": state.get("page_url"),
+            "page_heading": state.get("page_heading"),
             "submit_label": state.get("submit_label"),
             "resume": {"label": state.get("resume_label"), "file": state.get("uploaded_file")},
             "filled": filled,
@@ -421,10 +426,27 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return "submit" if state.get("status") == "approved" and state.get("submit_ref") else "cancelled"
 
     async def submit(state: ApplicationState) -> ApplicationState:
-        approval = Approval(task_id=state["task_id"], page_url=state.get("page_url"), target_ref=state["submit_ref"],
-                            nonce=state["review_nonce"])
-        await gateway.snapshot()  # the approval is checked against the live page
-        await gateway.submit(state["submit_ref"], state.get("submit_label") or "Submit", approval)
+        task_id, nonce = state["task_id"], state["review_nonce"]
+        # First, before touching the browser: did an earlier run of this node
+        # already click? LangGraph re-runs a node that crashed, so this check
+        # is what keeps a crash after the click from becoming a second submit.
+        if gateway.ledger.attempted(task_id, nonce):
+            return persist(state, {"status": "submitted_unconfirmed",
+                                   "events": _event(state, "submit_attempt_found",
+                                                    reason="a submit click was already attempted for this approval; "
+                                                           "check the employer's site or mail before trying again")})
+        approval = Approval(task_id=task_id, page_url=state.get("page_url"), target_ref=state["submit_ref"],
+                            digest=state.get("review_digest") or "", nonce=nonce)
+        try:
+            await gateway.submit(state["submit_ref"], state.get("submit_label") or "Submit", approval)
+        except PageChangedSinceReview as exc:
+            # Nothing was clicked. Read the page again and ask for a fresh approval.
+            return persist(state, {"status": "changed_since_review",
+                                   "events": _event(state, "changed_since_review", reason=str(exc))})
+        except SubmitAlreadyAttempted:
+            return persist(state, {"status": "submitted_unconfirmed",
+                                   "events": _event(state, "submit_attempt_found",
+                                                    reason="a submit click was already attempted for this approval")})
         after = await gateway.snapshot()
         confirmed = bool(_CONFIRMATION.search(after.text_content()))
         status = "submitted" if confirmed else "submitted_unconfirmed"
@@ -440,6 +462,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                          Jsonb(generated.get(f["ref"], {}).get("evidence", []))))
                 svc.conn.commit()
         return persist(state, {"status": status, "events": _event(state, status, page_url=after.url)})
+
+    def after_submit(state: ApplicationState) -> Literal["fill_known", "__end__"]:
+        return "fill_known" if state.get("status") == "changed_since_review" else END
 
     def cancelled(state: ApplicationState) -> ApplicationState:
         reason = "no single submit button found" if state.get("status") == "approved" else "not approved"
@@ -465,6 +490,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")
     g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled"})
-    for end in ("submit", "cancelled", "stuck", "duplicate"):
+    g.add_conditional_edges("submit", after_submit, {"fill_known": "fill_known", END: END})
+    for end in ("cancelled", "stuck", "duplicate"):
         g.add_edge(end, END)
     return g.compile(checkpointer=checkpointer)

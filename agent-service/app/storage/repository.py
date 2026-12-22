@@ -187,6 +187,7 @@ _STATUS_FROM_WORKFLOW = {
     "opened": "preparing", "filled": "preparing", "answered": "preparing", "waiting_user": "waiting_user",
     "awaiting_approval": "ready_for_review", "approved": "ready_for_review", "submitted": "submitted",
     "submitted_unconfirmed": "submitted_unconfirmed", "cancelled": "cancelled", "stuck": "stuck",
+    "changed_since_review": "preparing", "step_advanced": "preparing",
 }
 TRACKER_STATUSES = frozenset({
     "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",

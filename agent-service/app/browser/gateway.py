@@ -9,6 +9,9 @@ latency so benchmarks come from real runs, not guesses.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,8 +19,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.browser import policy
-from app.browser.snapshot import PageSnapshot, parse_tool_response
-from app.core.errors import ApprovalRequired, PolicyViolation, ToolCallFailed, ToolUnavailable
+from app.browser.snapshot import FIELD_ROLES, AriaNode, PageSnapshot, parse_tool_response
+from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PolicyViolation, SubmitAlreadyAttempted,
+                             ToolCallFailed, ToolUnavailable)
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,12 +38,79 @@ class McpToolClient(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Approval:
-    """Issued by the workflow only after the user approves one submission."""
+    """Issued by the workflow only after the user approves one submission.
+
+    ``digest`` binds the approval to what the user reviewed: the job heading,
+    every field value and the submit control (see ``review_digest``).
+    """
 
     task_id: str
     page_url: str | None
     target_ref: str
+    digest: str
     nonce: str = field(default_factory=lambda: uuid.uuid4().hex)
+
+
+def review_digest(snap: PageSnapshot, submit_ref: str | None) -> str:
+    """A fingerprint of everything an approval covers.
+
+    Refs of fields are left out on purpose: a re-render that keeps every
+    value gives new refs but the same application. The submit control keeps
+    its ref, because Playwright keeps a ref for as long as the element lives.
+    """
+    submit = snap.by_ref(submit_ref) if submit_ref else None
+    body = {
+        "url": snap.url,
+        "headings": snap.headings(),
+        "fields": [[f.section, f.label, f.role, f.value, f.checked, f.frame_url] for f in snap.form_fields()],
+        "submit": [submit_ref, submit.role, submit.name or submit.value] if submit else None,
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+class SubmitLedger:
+    """Durable write-ahead record of submit clicks.
+
+    An entry is written and fsynced *before* the click. After a crash the
+    workflow finds the entry and never clicks again for that approval; it
+    reports the application as possibly submitted and asks the user. Losing
+    one real submission is recoverable; sending an application twice is not.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self._dir = directory
+
+    def _path(self, task_id: str, nonce: str) -> Path:
+        key = hashlib.sha256(f"{task_id}:{nonce}".encode()).hexdigest()[:32]
+        return self._dir / f"{key}.json"
+
+    def attempted(self, task_id: str, nonce: str) -> bool:
+        return self._path(task_id, nonce).exists()
+
+    def begin(self, task_id: str, nonce: str, detail: dict[str, Any]) -> None:
+        self._dir.mkdir(parents=True, exist_ok=True)
+        path = self._path(task_id, nonce)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError as exc:
+            raise SubmitAlreadyAttempted("A submit was already attempted for this approval",
+                                         detail={"task_id": task_id}) from exc
+        try:
+            os.write(fd, json.dumps({"task_id": task_id, "at": time.time(), **detail}).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _fsync_dir(self._dir)
+
+
+def _fsync_dir(directory: Path) -> None:
+    if os.name == "nt":  # Windows cannot open a directory; NTFS journals the create
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 @dataclass(slots=True)
@@ -56,6 +127,7 @@ class GatewayConfig:
     upload_extensions: frozenset[str]
     upload_max_bytes: int
     timeout_seconds: float = 30.0
+    ledger_dir: Path | None = None  # None: <state_dir>/submits from settings
 
 
 class BrowserGateway:
@@ -66,7 +138,11 @@ class BrowserGateway:
         self._fill_target_key = "target"
         self._click_target_key = "target"
         self._last_snapshot: PageSnapshot | None = None
-        self._used_nonces: set[str] = set()
+        if config.ledger_dir is None:
+            from app.config import get_settings
+
+            config.ledger_dir = get_settings().state_dir / "submits"
+        self.ledger = SubmitLedger(config.ledger_dir)
         self.metrics: list[CallMetric] = []
 
     # ------------------------------------------------------------------ setup
@@ -177,26 +253,69 @@ class BrowserGateway:
         return safe
 
     async def click(self, ref: str, label: str) -> None:
-        self._refuse_submit_like(ref)
+        self._refuse_submit_click(ref)
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
     async def submit(self, ref: str, label: str, approval: Approval) -> None:
-        """Click a submit control. Requires a fresh, unused, matching approval."""
-        if approval.nonce in self._used_nonces:
-            raise ApprovalRequired("Approval was already used")
-        snap = self._last_snapshot
-        if snap is None:
-            raise ApprovalRequired("Take a snapshot before submitting")
-        if approval.target_ref != ref or (approval.page_url and snap.url and approval.page_url != snap.url):
-            raise ApprovalRequired("Approval does not match this page or button", detail={"ref": ref})
-        self._used_nonces.add(approval.nonce)
+        """Click a submit control, at most once per approval, on the page the user approved.
+
+        Order matters: re-read the page, compare it with the approved digest,
+        write the durable ledger entry, then click. A crash after the click
+        leaves the entry behind, so a restart can never click again.
+        """
+        if self.ledger.attempted(approval.task_id, approval.nonce):
+            raise SubmitAlreadyAttempted("Approval was already used", detail={"task_id": approval.task_id})
+        if approval.target_ref != ref:
+            raise ApprovalRequired("Approval is for a different button", detail={"ref": ref})
+        snap = await self.snapshot()
+        if approval.page_url and snap.url and approval.page_url != snap.url:
+            raise PageChangedSinceReview("The page address changed since review", detail={"url": snap.url})
+        if snap.by_ref(ref) is None:
+            raise PageChangedSinceReview("The submit button is gone", detail={"ref": ref})
+        if review_digest(snap, ref) != approval.digest:
+            raise PageChangedSinceReview("The job, a field or the submit button changed since review")
+        self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
 
-    def _refuse_submit_like(self, ref: str) -> None:
+    def _node(self, ref: str) -> AriaNode:
         snap = self._last_snapshot
         node = snap.by_ref(ref) if snap else None
         if node is None:
             raise PolicyViolation("Element ref is not in the latest snapshot", detail={"ref": ref})
+        return node
+
+    def _refuse_submit_like(self, ref: str) -> None:
+        """For fills: a fill target that is itself a submit-like button or link."""
+        node = self._node(ref)
         if node.role in {"button", "link"} and policy.looks_like_submit(node.name):
             raise ApprovalRequired("This control looks like a submit; use submit() with an approval",
                                    detail={"ref": ref, "label": node.name})
+
+    def _refuse_submit_click(self, ref: str) -> None:
+        """For clicks: any element whose text reads like a submit, whatever its role.
+
+        Sites build submit controls from styled divs and spans, so the role
+        says nothing. Form controls (a textbox, a combobox, an option) are
+        exempt: clicking them focuses or opens them and sends nothing.
+        """
+        node = self._node(ref)
+        if node.role in FIELD_ROLES or node.role == "option":
+            return
+        if policy.looks_like_submit(_own_text(node)):
+            raise ApprovalRequired("This control looks like a submit; use submit() with an approval",
+                                   detail={"ref": ref, "label": _own_text(node)[:80]})
+
+
+def _own_text(node: AriaNode, limit: int = 160) -> str:
+    """Name, value and text of a node and its non-interactive descendants, bounded."""
+    parts: list[str] = []
+
+    def visit(n: AriaNode, top: bool) -> None:
+        if not top and n.ref and (n.role in FIELD_ROLES or n.role in {"button", "link"}):
+            return  # a nested control has its own text and its own check
+        parts.extend(x for x in (n.name, n.value, *n.texts) if x)
+        for c in n.children:
+            visit(c, False)
+
+    visit(node, True)
+    return " ".join(parts)[:limit]

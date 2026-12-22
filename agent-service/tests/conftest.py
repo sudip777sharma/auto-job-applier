@@ -31,6 +31,17 @@ def profile() -> CandidateProfile:
     ])
 
 
+@pytest.fixture(autouse=True)
+def isolated_state_dir(tmp_path: Path, monkeypatch):
+    """Keep the submit ledger and other durable state out of the repository during tests."""
+    from app.config import get_settings
+
+    monkeypatch.setenv("AJA_STATE_DIR", str(tmp_path / "state"))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def upload_root(tmp_path: Path) -> Path:
     root = tmp_path / "uploads"

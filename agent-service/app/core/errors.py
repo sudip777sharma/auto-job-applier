@@ -45,6 +45,18 @@ class ApprovalRequired(AgentError):
     code = "approval_required"
 
 
+class PageChangedSinceReview(ApprovalRequired):
+    """The job, a field value or the submit control differs from what the user approved."""
+
+    code = "page_changed_since_review"
+
+
+class SubmitAlreadyAttempted(ApprovalRequired):
+    """A submit click for this approval was already attempted, possibly before a crash."""
+
+    code = "submit_already_attempted"
+
+
 class DomainNotApproved(PolicyViolation):
     """Navigation to a host the user has not approved. The UI asks the user."""
 

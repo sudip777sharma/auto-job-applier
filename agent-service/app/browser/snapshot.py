@@ -56,6 +56,8 @@ class AriaNode:
     invalid: bool | str = False
     expanded: bool = False
     level: int | None = None
+    pointer: bool = False  # [cursor=pointer]: the page made this element clickable
+    base_uri: str | None = None  # iframes only: the framed document's base URI
     children: list["AriaNode"] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
 
@@ -80,6 +82,8 @@ class FormField:
     invalid: bool
     options: tuple[str, ...] = ()
     group: str | None = None  # name of the enclosing radiogroup/group, if any
+    section: str | None = None  # nearest named group/region/form/dialog that is not a radiogroup
+    frame_url: str | None = None  # base URI of the enclosing iframe ("" if unknown); None on the top page
 
     @property
     def is_toggle(self) -> bool:
@@ -104,6 +108,9 @@ class PageSnapshot:
     def by_ref(self, ref: str) -> AriaNode | None:
         return next((n for n in self.nodes() if n.ref == ref), None)
 
+    def headings(self) -> list[str]:
+        return [n.name or n.value or " ".join(n.texts) for n in self.nodes() if n.role == "heading"]
+
     def text_content(self) -> str:
         """All visible names and text, joined; used for job-description analysis."""
         parts: list[str] = []
@@ -118,13 +125,44 @@ class PageSnapshot:
     def form_fields(self) -> list[FormField]:
         fields: list[FormField] = []
         for root in self.roots:
-            _collect_fields(root, None, fields)
+            _collect_fields(root, _Ctx(), fields)
         return fields
 
+    def frame_url_of(self, ref: str) -> tuple[bool, str | None]:
+        """(inside an iframe?, that iframe's base URI). Frame refs look like ``f1e5``."""
+        def find(nodes: list[AriaNode], frame: tuple[bool, str | None]) -> tuple[bool, str | None] | None:
+            for n in nodes:
+                if n.ref == ref:
+                    return frame
+                inner = (True, n.base_uri) if n.role == "iframe" else frame
+                hit = find(n.children, inner)
+                if hit is not None:
+                    return hit
+            return None
 
-def _collect_fields(node: AriaNode, group: str | None, out: list[FormField]) -> None:
+        return find(self.roots, (False, None)) or (bool(re.match(r"^f\d+", ref)), None)
+
+
+_SECTION_ROLES = frozenset({"group", "region", "form", "dialog"})
+
+
+@dataclass(frozen=True, slots=True)
+class _Ctx:
+    group: str | None = None
+    section: str | None = None
+    in_frame: bool = False
+    frame_url: str | None = None
+
+
+def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField]) -> None:
     if node.role in {"radiogroup", "group"} and node.name:
-        group = node.name
+        ctx = _Ctx(node.name, ctx.section, ctx.in_frame, ctx.frame_url)
+    if node.role in _SECTION_ROLES and node.name:
+        ctx = _Ctx(ctx.group, node.name, ctx.in_frame, ctx.frame_url)
+    if node.role == "iframe":
+        # Only the frame's own URI counts; None means "inside a frame we can't place".
+        ctx = _Ctx(None, None, True, node.base_uri)
+    group = ctx.group
     if node.role in FIELD_ROLES and node.ref:
         options = tuple(c.name for c in node.children if c.role == "option" and c.name)
         value = node.value
@@ -145,10 +183,12 @@ def _collect_fields(node: AriaNode, group: str | None, out: list[FormField]) -> 
                 invalid=bool(node.invalid),
                 options=options,
                 group=group,
+                section=ctx.section,
+                frame_url=(ctx.frame_url or "") if ctx.in_frame else None,
             )
         )
     for child in node.children:
-        _collect_fields(child, group, out)
+        _collect_fields(child, ctx, out)
 
 
 def extract_snapshot_yaml(tool_text: str) -> str:
@@ -217,6 +257,8 @@ def parse_aria_yaml(text: str) -> list[AriaNode]:
                 parent.placeholder = value
             elif prop == "url":
                 parent.url = value
+            elif prop == "baseURI":
+                parent.base_uri = value
             continue
 
         node = _parse_key_line(item, line_no)
@@ -344,4 +386,6 @@ def _apply_attribute(node: AriaNode, attr: str, value: str) -> None:
         node.invalid = True if value == "true" else value
     elif attr == "level":
         node.level = int(value) if value.isdigit() else None
-    # cursor, active, pressed, box, aria-hidden: not needed for form filling.
+    elif attr == "cursor":
+        node.pointer = value == "pointer"
+    # active, pressed, box, aria-hidden: not needed for form filling.
