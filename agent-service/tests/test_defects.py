@@ -138,7 +138,7 @@ def test_mirage_telemetry_is_off_before_the_package_loads(monkeypatch):
     (FactKey.EMAIL, "not an email"),                # the defect
     (FactKey.EMAIL, "me@localhost"),                # variation: no domain
     (FactKey.PHONE, "call me"),                     # variation: phone
-    (FactKey.LINKEDIN_URL, "linkedin.com/in/x"),    # variation: no scheme
+    (FactKey.LINKEDIN_URL, "my linkedin profile"),  # variation: not a link (a bare host now gets https://, round 4)
     (FactKey.NOTICE_PERIOD_DAYS, 900),              # variation: out of range
 ])
 def test_a_value_that_does_not_fit_its_fact_is_refused(key, value):

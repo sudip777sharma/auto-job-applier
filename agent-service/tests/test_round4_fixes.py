@@ -7,7 +7,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from app.browser.gateway import BrowserGateway, GatewayConfig
-from app.forms.planner import Outcome, build_plan
+from app.forms.planner import Outcome, build_plan  # noqa: F401
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 from app.workflow.application_graph import build_application_graph
 from tests.fakes import El, FakeMcp, FakePage
@@ -204,3 +204,39 @@ async def test_s5_new_answers_each_time_keep_the_run_going(profile, upload_root)
     for n in range(8):  # more rounds than MAX_FILL_ROUNDS, each with something new
         result = await graph.ainvoke(Command(resume={"answers": {"e3": str(30 + n)}}), cfg("t"))
         assert result["__interrupt__"][0].value["kind"] == "needs_input"
+
+
+# --------------------------------------------------------------------------- small items
+
+
+@pytest.mark.parametrize("typed, stored", [
+    ("linkedin.com/in/demo-candidate", "https://linkedin.com/in/demo-candidate"),
+    ("www.linkedin.com/in/demo", "https://www.linkedin.com/in/demo"),
+    ("//github.com/demo", "https://github.com/demo"),
+    ("http://example.com/me", "http://example.com/me"),
+    ("https://example.com/me", "https://example.com/me"),
+])
+def test_a_link_without_a_scheme_gets_https(typed, stored):
+    from app.autopilot.memory import typed_value
+
+    fact = CandidateFact(key=FactKey.LINKEDIN_URL, value=typed, status=FactStatus.VERIFIED, source="user:t")
+    assert fact.value == stored
+    assert typed_value(FactKey.GITHUB_URL, typed) == stored
+
+
+@pytest.mark.parametrize("typed", ["my linkedin", "ftp://example.com", "linkedin", "in/demo"])
+def test_what_is_not_a_link_is_still_refused(typed):
+    with pytest.raises(ValueError, match="not a web address"):
+        CandidateFact(key=FactKey.LINKEDIN_URL, value=typed, status=FactStatus.VERIFIED, source="user:t")
+
+
+def test_other_facts_are_not_given_a_scheme():
+    fact = CandidateFact(key=FactKey.FULL_NAME, value="example.com", status=FactStatus.VERIFIED, source="user:t")
+    assert fact.value == "example.com"
+
+
+async def test_a_question_only_the_user_can_answer_says_where_the_agent_window_is(profile, upload_root):
+    graph = await graph_on(FakeMcp(consent_page()), upload_root, profile, InMemorySaver())
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    reason = next(q["reason"] for q in ask["questions"] if q["label"].startswith("I agree"))
+    assert "separate Chrome window" in reason and "'Agent browser' at the bottom-left" in reason

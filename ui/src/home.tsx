@@ -124,7 +124,7 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
         const label = q.label || "A field without a name";
         if (q.outcome === "user_only" || q.outcome === "upload")
           return <div className="q" key={q.ref}><label>{label}</label>
-            <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser, then press Continue."}</div></div>;
+            <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser: the separate Chrome window this app opened for applying, not your usual browser. Every page in it shows \"Agent browser\" at the bottom-left. Then press Continue."}</div></div>;
         if (q.outcome === "confirm_next")
           return <div className="q" key={q.ref}><label>{label}</label><div className="warn">{q.reason}</div>
             <select value={values[q.ref]} onChange={(e) => setValues({ ...values, [q.ref]: e.target.value })}>

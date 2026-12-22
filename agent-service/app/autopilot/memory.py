@@ -18,7 +18,7 @@ import psycopg
 from app.browser.snapshot import FormField
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.profile import store as pstore
-from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem
+from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem, with_scheme
 from app.storage import repository as repo
 
 NUMBER_KEYS: dict[FactKey, type] = {FactKey.NOTICE_PERIOD_DAYS: int, FactKey.GRADUATION_YEAR: int,
@@ -68,7 +68,7 @@ def typed_value(key: FactKey, value: str) -> FactValue | None:
         return NUMBER_KEYS[key](float(numbers[0])) if len(numbers) == 1 else None
     if key in LIST_KEYS:
         return [p.strip() for p in value.split(",") if p.strip()] or None
-    return value
+    return with_scheme(key, value)
 
 
 def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers: dict[str, str],

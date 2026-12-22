@@ -61,7 +61,23 @@ FactValue = str | int | float | bool | list[str]
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 _PHONE = re.compile(r"^\+?[\d\s().-]{7,20}$")
 _URL = re.compile(r"^https?://[^\s/]+\.[^\s]+$", re.I)
+_BARE_HOST = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#]\S*)?$", re.I)
 _NUMERIC = {"total_experience_years": (0, 60), "notice_period_days": (0, 365), "graduation_year": (1950, 2100)}
+
+
+def with_scheme(key: "FactKey", value: object) -> object:
+    """``linkedin.com/in/name`` is a web address the user typed without ``https://``: add it.
+
+    Only a bare host (with an optional path) gets the scheme; anything else is left for
+    ``shape_problem`` to refuse, so "my linkedin" or "ftp://x" are still not web addresses.
+    """
+    if key.value.endswith("_url") and isinstance(value, str):
+        text = value.strip()
+        if text.startswith("//"):
+            text = text[2:]
+        if "://" not in text and _BARE_HOST.match(text):
+            return "https://" + text
+    return value
 
 
 def shape_problem(key: "FactKey", value: object) -> str | None:
@@ -98,6 +114,17 @@ class CandidateFact(BaseModel):
         if isinstance(value, list) and not all(isinstance(v, str) and v.strip() for v in value):
             raise ValueError("list facts must contain non-blank strings")
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _add_scheme(cls, data: object) -> object:
+        if isinstance(data, dict) and "key" in data and "value" in data:
+            try:
+                key = FactKey(data["key"])
+            except ValueError:
+                return data
+            return {**data, "value": with_scheme(key, data["value"])}
+        return data
 
     @model_validator(mode="after")
     def _shape(self) -> "CandidateFact":

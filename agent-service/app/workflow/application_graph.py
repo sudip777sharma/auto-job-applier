@@ -67,7 +67,7 @@ from app.forms.inventory import hints_from_inventory, upload_controls, with_mark
 from app.forms.planner import FillAction, Hint, Outcome, build_plan
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
-from app.profile.models import CandidateProfile, FactKey
+from app.profile.models import CandidateProfile, FactKey, with_scheme
 from app.profile.store import find_approved_answer, has_approved_answer
 from app.rag.embed import Embedder
 from app.rag.store import retrieve
@@ -81,6 +81,9 @@ _CONFIRMATION = re.compile(r"\b(thank you for applying|application (was )?(submi
                            r"successfully (applied|submitted))\b", re.I)
 
 MAX_FILL_ROUNDS = 4
+# Where the user does what only they may do. The harness puts the "Agent browser" badge on every page there.
+AGENT_WINDOW = ("the separate Chrome window this app opened for applying (not your usual browser); "
+                "every page in it shows 'Agent browser' at the bottom-left")
 MAX_STEPS = 10  # "Next" pages in one multi-step form
 _NEXT = re.compile(r"^(next|next step|continue|save (and|&) continue|save (and|&) next|proceed)\b", re.I)
 MAX_GENERATED_PER_ROUND = 3
@@ -480,6 +483,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     unreadable[ref] = f"this box only takes a number, and {value!r} isn't one number"
                     continue
                 value = number
+            if isinstance(key := classify(f).key, FactKey):
+                value = with_scheme(key, value)  # "linkedin.com/in/name" goes in as an https address
             extra.append(FillAction(ref, f.label, field_type, value, None, source))
 
         # Open questions: approved or generated, grounded answers.
@@ -577,6 +582,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                     Outcome.NEEDS_GENERATION}
             if waiting and (d.field.required or d.outcome is Outcome.NEEDS_APPROVAL):
                 reason = gen_problems.get(ref, d.reason)
+                if d.outcome is Outcome.USER_ONLY:
+                    reason = f"{reason}. Only you can answer this: do it in {AGENT_WINDOW}, then press Continue"
                 questions.append(Question(ref=ref, key=keys.get(ref, ""), label=d.field.label, role=d.field.role,
                                           options=list(d.field.options),
                                           outcome=d.outcome.value, reason=reason,
@@ -632,8 +639,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                        or (None if approved else f"this is the first time I've seen it on {host}"))
                 if why:
                     if blocked:
-                        why += (". If you're sure it only saves this step, press it yourself in the agent's browser "
-                                "window and tell me when you're done")
+                        why += (". If you're sure it only saves this step, press it yourself in "
+                                f"{AGENT_WINDOW}, and tell me when you're done")
                     questions.append(Question(
                         ref=nxt.ref or "", key=control, label=label, role="button", options=["next", "submit"],
                         outcome="confirm_next", proposed=None,

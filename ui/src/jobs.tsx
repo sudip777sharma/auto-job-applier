@@ -132,7 +132,7 @@ function Questions({ it, taskId }: { it: Interrupt; taskId: string }) {
       <table><tbody>{(it.questions ?? []).map((q) => (
         <tr key={q.ref + q.outcome}>
           <td><b>{q.label || "(unlabelled field)"}</b><div className="muted">{q.reason}</div></td>
-          <td>{q.outcome === "user_only" ? <span className="warn">Only you can do this. Do it in the agent browser, then press Continue.</span>
+          <td>{q.outcome === "user_only" ? <span className="warn">Only you can do this. Do it in the agent's browser (the separate Chrome window this app opened, marked "Agent browser" at the bottom-left), then press Continue.</span>
             : q.outcome === "upload" ? <span className="warn">{q.reason}</span>
             : q.options.length ? <select value={answers[q.ref] ?? q.proposed ?? ""} onChange={(e) => setAnswers({ ...answers, [q.ref]: e.target.value })}>
               <option value="">—</option>{q.options.map((o) => <option key={o}>{o}</option>)}</select>
