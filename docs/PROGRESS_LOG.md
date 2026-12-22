@@ -67,3 +67,13 @@ Done, one commit each: the reviewer's `tests/test_review_gates_round4.py` commit
 | s4 "60 days" | round 4 s4 gate: **not run** | s4 (7 tests: four answer shapes, two unreadable answers, plain refusal text) | passes |
 | s5 stuck | round 4 s5 gate: **not run** | s5 (3 tests: edits and a restart, a round that changes nothing, new answers each time); the first and third fail on the old code | passes |
 | Small items | not run | bare links (5 shapes, 4 refusals, other facts untouched), agent window wording | passes |
+
+## 23 Dec 2026, round 5 (one fix first, then the island and learning)
+
+No real browser and no real window here: everything below ran on the stand-in browser, jsdom, recorders in place of Windows' window calls, a scripted model and PostgreSQL 16.
+
+| Part | Pushed | Real browser or window | Stand-ins | Result here |
+| --- | --- | --- | --- | --- |
+| 1 Barrier keys (ScrollLock, Pause), strict stand-in keys, four Continue tests, a next page that didn't load, the reviewer's round 3 diff | `1481172`, alone | reviewer's run with the same keys: 10 of 10 round 4 gates; **not run here** | `tests/test_round5_fixes.py` (27) | 416 passed; fresh clone the same |
+| 2 Floating island, take control and resume while waiting, agent browser to the front, practice job under Details | `17d358e` | **not run** (no display; not on Windows) | `tests/test_island.py` (18), `ui/test/island_check.mjs` (29 checks) | 434 passed; fresh clone the same |
+| 3 Take control at any time, learn (Keep or Forget), reuse after two good runs, carry on from the page | this push | **not run** | `tests/test_take_control.py` (34), island checks (41 in all) | see the report |
