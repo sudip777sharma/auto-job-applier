@@ -27,3 +27,13 @@ Measured in the cloud (4 vCPU Xeon, PostgreSQL 16 + pgvector 0.6):
 Not measured: Qwen and embedding latency, Mirage latency and accuracy, real browser timings, RAM. These need the laptop.
 
 Bugs found and fixed: migration left an implicit transaction open and blocked the next ALTER TABLE; slotted dataclasses serialized with `__dict__`; magnitude suffixes ("1M") escaped the number check; a job URL with no listings stored nothing.
+
+## 2026-12-22, third session: review gates (cloud; branch `fix/review-gates` from `617fc38`)
+
+An independent review ran `617fc38` in real Chromium: 18 gate tests failed. Features frozen; only the gates.
+
+Committed `docs/REVIEW_GATES.md` and both gate files unchanged (sha256 matches the upload). Before any code change: p5, p6 (2) and p7 failed exactly as the review says; the 15 browser gates could not connect because this machine has no Chromium.
+
+Fixed, one commit per group: A (g8 ledger before the click, g4 digest-bound approval, g9 any submit-like click), B (g5 frame host, g6 sections, p5 Host/Origin/launch token, p6 whole-token numbers and content words), C (p1 model calls off the event loop, p2 MCP cwd = document store, p4 domain check before the tracker row, p7 structural challenge detection), D (g1 per-field isolation and custom dropdowns, g2 multi-step, g3/p3 required markers, full empty-field review, submit choice, file input by group, g7 answers by stable field identity), then the extras (readable upload name, MCP pinned to 0.0.88, fastmcp declared + cross-platform lock, server messages in errors, no Indeed Apply).
+
+Results here: default suite 201 passed with PostgreSQL 16; gates p5, p6, p7 pass; the 15 browser gates are not run. Snapshot shapes for frames (`/baseURI`, `f1e2` refs), `[cursor=pointer]`, file inputs (role button, named by the label) and ref stability were read from Playwright 0.0.88's source, not observed.

@@ -24,9 +24,14 @@ Legend: **built** = implemented and covered by automated tests in the cloud; **b
 | 11 | Regression / safety tests | 172 tests (169 run in the cloud), see TEST_STRATEGY |
 | 12 | One-command start: `start.bat` / `python -m app.launcher` | built, unverified on Windows |
 
+## Review gates first
+
+`docs/REVIEW_GATES.md` (reviewer-owned) overrides the order above: features are frozen until both gate files pass in a real browser. Branch `fix/review-gates` holds the fixes; see TEST_STRATEGY for what has and hasn't run. Indeed Apply is removed from the plan (terms A.3.5); Indeed discovery remains.
+
 ## Next priorities
 
-1. First live run on the laptop (see README acceptance walkthrough); fix what Naukri/Indeed/ATS pages actually look like.
-2. Replay trusted skills automatically when the same blocker appears.
+1. Run both review gate files on the laptop in real Chromium (MCP started by the launcher); fix what fails.
+2. Then Gate 1 of REVIEW_GATES.md: one real Greenhouse form, filled and not submitted.
+3. Replay trusted skills automatically when the same blocker appears (after the gates).
 3. Tailored resume as a separate DOCX built only from existing resume sentences.
 4. Multi-page form navigation ("Next" buttons) as an explicit, verified step.
