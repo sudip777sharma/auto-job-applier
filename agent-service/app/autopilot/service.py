@@ -118,6 +118,8 @@ class Autopilot:
         if self.state["steps"]:
             self.state["steps"][-1].setdefault("ended", time.time())
         self.state.update(phase=phase, message=message, interrupt=None, drafts={}, control=False)
+        if (gw := self.rt.gateway) is not None:
+            gw.hand_back()  # a Take control that never took effect must not stop the next run
         self._save()
 
     def _launch(self, work: Awaitable[None]) -> None:
@@ -264,6 +266,12 @@ class Autopilot:
         return bool(drafts) and len(drafts) == len(questions)
 
     def _show(self, waiting: dict[str, Any]) -> None:
+        for note in waiting.get("notes") or []:  # what the agent did by itself, e.g. a skill it used
+            self._step(note)
+        if waiting.get("paused"):
+            self.state.update(phase="ask", interrupt=waiting, control=True)
+            self._step("You have control of the agent's browser")
+            return
         asks = waiting.get("kind") == "needs_input"
         if asks:
             self._type_drafts(waiting)
@@ -272,14 +280,21 @@ class Autopilot:
                          for q in waiting.get("questions") or [] if q["ref"] not in drafts]
             waiting = {**waiting, "questions": questions}
         self._step("Waiting for your answers" if asks else "Waiting for your approval")
-        self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=False)
+        # A Take control that arrived as the run reached this point still stands.
+        self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
 
     def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
-              approve: bool | None = None, edits: dict[str, str] | None = None) -> None:
+              approve: bool | None = None, edits: dict[str, str] | None = None,
+              confirm_skill: bool | None = None) -> None:
         waiting = self.state.get("interrupt")
         if self.busy or not waiting:
             raise FlowError(409, "Nothing is waiting for an answer right now")
+        if waiting.get("paused"):
+            raise FlowError(409, "You have control. Press Resume to hand it back")
+        if self.state.get("control"):  # answering is handing back too
+            if (gw := self._gateway()) is not None:
+                gw.hand_back()
         if waiting["kind"] == "approve_submit":
             edits = {ref: v.strip() for ref, v in (edits or {}).items() if v.strip()}
             if edits:  # changed drafts are typed in again and reviewed again
@@ -294,6 +309,8 @@ class Autopilot:
             with self.rt.pool.connection() as c:
                 self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []))
             payload = {"answers": {**self.state.get("drafts", {}), **given}}
+            if confirm_skill is not None:
+                payload["confirm_skill"] = confirm_skill
             text = "Typing in the answers and checking the form"
         self.state.update(phase="working", interrupt=None, restored=False, control=False)
         self._step(text)
@@ -307,29 +324,64 @@ class Autopilot:
 
     # ------------------------------------------------------------ the user takes control
 
+    def _gateway(self):
+        return self.rt.gateway  # None until the agent's browser was first used
+
     async def take_control(self) -> None:
-        """The user works in the agent's browser. Allowed while the run waits for them; the agent
-        does nothing in the browser until they press Resume."""
-        if self.busy or self.state["phase"] not in {"ask", "review"} or not self.state.get("interrupt"):
-            raise FlowError(409, "You can take control when I'm waiting for you")
+        """The user works in the agent's browser, at any time.
+
+        While the run waits for them it is immediate. While the agent works, it takes effect between
+        two browser actions: the action under way finishes, and nothing more happens in the browser
+        until they press Resume. What they click and choose is noted (never what they type) so the
+        agent can learn the steps; the island says so.
+        """
         if self.state.get("control"):
             return
-        # The page is the user's now: nothing the agent armed may stop what they do there.
-        try:
+        if self.state["phase"] not in {"working", "ask", "review"}:
+            raise FlowError(409, "Nothing is running")
+        self.state["control"] = True
+        self.state["handoff_started"] = int(time.time() * 1000)
+        self.state["handoff_labels"] = [q.get("label", "") for q in (self.state.get("interrupt") or {}).get("questions") or []]
+        if self.busy:
+            gw = self._gateway() or await self.rt.browser()
+            gw.request_pause()
+            self._step("Stopping at the next step; then you have control")
+            return
+        try:  # waiting: the page is the user's now, nothing the agent armed may stop them
             await (await self.rt.browser()).release_barrier()
         except Exception as exc:
             log.info("couldn't release the send barrier for the user: %s", exc)
-        self.state["control"] = True
         self._step("You have control of the agent's browser")
 
+    def _handoff(self) -> dict[str, Any]:
+        waiting = self.state.get("interrupt") or {}
+        labels = self.state.get("handoff_labels") or []
+        goal = (f"get past this on the form: {', '.join(x for x in labels if x)}" if any(labels)
+                else "carry on with the application from this page")
+        return {"started_ms": self.state.get("handoff_started") or 0, "ended_ms": int(time.time() * 1000),
+                "goal": goal[:300], "labels": [x for x in labels if x][:10],
+                "kind": waiting.get("kind")}
+
     def resume_control(self) -> None:
-        """The user gives control back. The agent reads the page again and carries on from it."""
-        waiting = self.state.get("interrupt")
-        if not self.state.get("control") or not waiting or self.busy:
+        """The user gives control back. The agent reads the page again and carries on from it, and learns
+        from what they did if it is worth learning (the island then asks Keep or Forget)."""
+        if not self.state.get("control"):
             raise FlowError(409, "You don't have control right now")
-        payload: dict[str, Any] = ({"reread": True} if waiting["kind"] == "approve_submit"
-                                   else {"answers": dict(self.state.get("drafts", {})), "after_control": True})
-        self.state.update(phase="working", interrupt=None, restored=False, control=False)
+        gw = self._gateway()
+        handoff = self._handoff()
+        self.state["control"] = False
+        if gw is not None:
+            gw.hand_back()
+        waiting = self.state.get("interrupt")
+        if self.busy or not waiting:
+            # Handed back before the agent reached a stopping point (or while it read the job page):
+            # it simply goes on.
+            self._step("Carrying on")
+            return
+        payload: dict[str, Any] = ({"reread": True, "handoff": handoff} if waiting["kind"] == "approve_submit"
+                                   else {"answers": dict(self.state.get("drafts", {})), "after_control": True,
+                                         "handoff": handoff})
+        self.state.update(phase="working", interrupt=None, restored=False)
         self._step("Reading the page you left and carrying on")
         task_id = self.state["task_id"]
 
@@ -338,4 +390,3 @@ class Autopilot:
             await self._follow()
 
         self._launch(work())
-

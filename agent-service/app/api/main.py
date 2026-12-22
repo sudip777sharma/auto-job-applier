@@ -76,6 +76,7 @@ class AutoReplyIn(BaseModel):
     remember: list[str] = Field(default_factory=list)  # refs whose answers the user ticked to keep
     approve: bool | None = None
     edits: dict[str, str] = Field(default_factory=dict)  # review screen: changed answers, typed in and reviewed again
+    confirm_skill: bool | None = None  # Keep (true) or Forget (false) the steps learned while the user had control
 
 
 class AutoControlIn(BaseModel):
@@ -461,7 +462,8 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
     @app.post("/api/auto/reply")
     async def auto_reply(body: AutoReplyIn) -> dict[str, bool]:
         try:
-            pilot().reply(answers=body.answers, remember_refs=body.remember, approve=body.approve, edits=body.edits)
+            pilot().reply(answers=body.answers, remember_refs=body.remember, approve=body.approve, edits=body.edits,
+                          confirm_skill=body.confirm_skill)
         except FlowError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"accepted": True}

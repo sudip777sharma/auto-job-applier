@@ -53,14 +53,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from psycopg.types.json import Jsonb
 
-from app.browser.gateway import Approval, BrowserGateway, attached_files, review_digest
+from app.browser.gateway import IN_WORKFLOW, Approval, BrowserGateway, attached_files, review_digest
 from app.browser.observer import actions_between, parse_console
 from app.browser import steps
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.steps import step_of
 from app.llm.resume_answers import experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
-from app.core.errors import AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, SubmitAlreadyAttempted
+from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser,
+                             SubmitAlreadyAttempted)
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
 from app.forms.inventory import hints_from_inventory, upload_controls, with_markers
@@ -71,7 +72,8 @@ from app.profile.models import CandidateProfile, FactKey, with_scheme
 from app.profile.store import find_approved_answer, has_approved_answer
 from app.rag.embed import Embedder
 from app.rag.store import retrieve
-from app.skills.registry import confirm_and_validate, run_procedure, save_draft
+from app.skills import registry as skills
+from app.skills.registry import run_procedure, save_draft
 from app.storage import repository as repo
 from app.vision.observer import VisionService
 
@@ -155,6 +157,9 @@ class ApplicationState(TypedDict, total=False):
     review_nonce: str | None
     handoff: dict[str, Any] | None
     after_control: bool  # the user just gave the agent's browser back: keep what they changed
+    current_step: str  # path|heading of the page being filled; a learned skill is tied to it
+    notes: list[str]  # what the agent did by itself since the user last looked (shown with the next question or review)
+    skills_done: list[str]  # "<skill id>@<step>": offered or run on this step already, never twice
     learned_skill: dict[str, Any] | None
     visual: dict[str, Any] | None
     events: list[dict[str, Any]]
@@ -309,8 +314,12 @@ def _values_same(a: Any, b: Any) -> bool:
     return normalize_label(str(a or "")) == normalize_label(str(b or ""))
 
 
+def host_of(snap: Any) -> str:
+    return (urlsplit(getattr(snap, "url", "") or "").hostname or "").lower()
+
+
 def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[str, str],
-                   answers: dict[str, Any]) -> dict[str, str]:
+                   answers: dict[str, Any], planned: dict[str, str] | None = None) -> dict[str, str]:
     """After the user had control of the agent's browser: what they typed or changed on the page.
 
     A value that differs from what the agent typed (or that the agent never typed) is the user's
@@ -327,7 +336,8 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
             continue  # stays on the page as the user left it, never relayed through us
         shown = (f.value or f.display or "").strip()
         key = keys.get(ref)
-        if key and shown and not _values_same(typed_before.get(key), shown) and not _values_same(answers.get(key), shown):
+        if (key and shown and not _values_same(typed_before.get(key), shown) and not _values_same(answers.get(key), shown)
+                and not _values_same((planned or {}).get(ref), shown)):  # the agent's own, from a step cut short
             taken[key] = shown
     return taken
 
@@ -403,6 +413,57 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                "tried_model": [], "generated": {}, "uploaded_file": None, "handoff": None,
                                "learned_skill": None, "events": _event(state, "opened", url=state["url"])})
 
+    async def _use_skill(skill_id: int, host: str, *, auto: bool) -> str:
+        """Run a kept skill with the send barrier armed, and say in plain words what happened."""
+        skill = await asyncio.to_thread(skills.get_skill, svc.conn, skill_id)
+        draft = ProcedureDraft.model_validate(skill["procedure"])
+        what = skill["purpose"] or skill["name"].replace("_", " ")
+        before = len(await gateway.blocked_sends())
+        if not await gateway.arm_barrier():
+            return f"I didn't use what I learned on {host} ({what}): the browser helper couldn't make sure it sends nothing."
+        results = await run_procedure(gateway, draft, profile)
+        stopped = (await gateway.blocked_sends())[before:]
+        ok = bool(results) and all(r.ok for r in results) and not stopped
+        await asyncio.to_thread(skills.record_run, svc.conn, skill_id, ok,
+                                {"auto": auto, "steps": [r.detail for r in results], "blocked": stopped})
+        if stopped:
+            await asyncio.to_thread(skills.forget, svc.conn, skill_id)
+            return (f"What I learned on {host} ({what}) made the page try to send something. The agent's browser "
+                    "stopped it, and I forgot that skill.")
+        if not ok:
+            failed = next((r.detail for r in results if not r.ok), "it didn't finish")
+            return f"I tried what I learned on {host} ({what}), but a step didn't work ({failed})."
+        return (f"I did what I learned on {host} without asking, as it worked twice before: {what}." if auto
+                else f"I did what I learned on {host}: {what}.")
+
+    def pausable(node):
+        """A step the user can pause between two browser actions (Take control on the island). The next
+        browser call raises PausedByUser; the step ends there and the paused step asks the user to hand
+        back. Whatever the step had done is on the page, and fill_known reads the page again after."""
+        async def run(state: ApplicationState) -> ApplicationState:
+            token = IN_WORKFLOW.set(True)
+            try:
+                return await node(state)
+            except PausedByUser:
+                return persist(state, {"status": "paused", "events": _event(state, "paused", step=node.__name__)})
+            finally:
+                IN_WORKFLOW.reset(token)
+        run.__name__ = node.__name__
+        return run
+
+    def unless_paused(route_fn):
+        def route_(state: ApplicationState):
+            return "paused" if state.get("status") == "paused" else route_fn(state)
+        return route_
+
+    async def paused(state: ApplicationState) -> ApplicationState:
+        """The user has the agent's browser. Nothing happens there until they hand it back."""
+        await gateway.release_barrier()  # nothing the agent armed may stop what the user does
+        reply = interrupt({"kind": "needs_input", "task_id": state["task_id"], "paused": True, "questions": [],
+                           "can_take_control": True, "notes": state.get("notes", [])}) or {}
+        return {"status": "resumed", "handoff": reply.get("handoff"), "after_control": True, "notes": [],
+                "events": _event(state, "handed_back")}
+
     def after_open(state: ApplicationState) -> Literal["fill_known", "duplicate"]:
         return "duplicate" if state.get("status") == "duplicate" else "fill_known"
 
@@ -474,7 +535,24 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         step = f"{urlsplit(snap.url or state['url']).path}|{next(iter(snap.headings()), '')}"
         keys = field_keys(usable, step)
         answers = state.get("answers", {})
-        kept_from_user = _users_changes(state, fields, keys, answers) if state.get("after_control") else {}
+        kept_from_user: dict[str, str] = {}
+        if state.get("after_control"):
+            planned = {a.ref: a.value for a in build_plan(list(fields.values()), profile, _hint_objects(
+                {ref: state.get("hints", {})[k] for ref, k in keys.items() if k in state.get("hints", {})})).actions}
+            kept_from_user = _users_changes(state, fields, keys, answers, planned)
+        # A skill the user said yes to ("I learned this last time. Do it?") runs first, then the page is read again.
+        skills_done = list(state.get("skills_done", []))
+        notes = list(state.get("notes", []))
+        for key, said in answers.items():
+            if key.startswith("use_skill:") and f"{key}@{step}" not in skills_done:
+                skills_done.append(f"{key}@{step}")
+                if str(said).strip().lower() == "yes":
+                    notes.append(await _use_skill(int(key.split(":", 1)[1]), host_of(snap), auto=False))
+                    snap = await gateway.snapshot()
+                    usable, foreign = usable_fields(snap, gateway.allowed_hosts)
+                    usable = with_markers(usable, inventory)
+                    fields = {f.ref: f for f in usable}
+                    keys = field_keys(usable, step)
         answers = {**answers, **kept_from_user}
         stored_hints = dict(state.get("hints", {}))
         stored_generated = dict(state.get("generated", {}))
@@ -618,8 +696,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 continue
             if d.outcome is Outcome.NEEDS_GENERATION and ref not in gen_problems:
                 continue  # answered by an approved answer this round
-            if d.outcome in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_GENERATION} and \
-                    (d.field.checked is True or (d.field.value or "").strip() or d.field.display):
+            done_on_page = (d.field.checked is True if d.field.role in {"checkbox", "switch", "radio"}
+                            else not _is_empty(d.field))  # a dropdown still on "Choose" is not answered
+            if d.outcome in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_GENERATION} and done_on_page:
                 continue  # already answered on the page (by the user in the browser); shown at review
             waiting = d.outcome in {Outcome.NEEDS_USER, Outcome.USER_ONLY, Outcome.NEEDS_APPROVAL,
                                     Outcome.NEEDS_GENERATION}
@@ -697,6 +776,30 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                       outcome="no_submit", proposed=None,
                                       reason="I can't find this form's submit button or a Next button; finish this "
                                              "step in the browser, then hand back"))
+        if questions and svc.conn is not None:
+            # The same obstacle as last time on this site: a kept skill can get past it. A trusted one
+            # (two good runs) runs without asking; otherwise the user is asked first.
+            host = host_of(snap)
+            labels = [q["label"] for q in questions if q.get("label")]
+            for skill in await asyncio.to_thread(skills.find_for, svc.conn, host, step, labels):
+                mark = f"offered:{skill['id']}@{step}"
+                if mark in skills_done or f"use_skill:{skill['id']}@{step}" in skills_done:
+                    continue  # offered or used on this step already: never twice
+                draft = ProcedureDraft.model_validate(skill["procedure"])
+                dry = await run_procedure(gateway, draft, profile, dry_run=True)
+                if not dry or not all(r.ok for r in dry):
+                    continue  # its buttons aren't on this page
+                skills_done.append(mark)
+                if skill["status"] == "trusted":
+                    notes.append(await _use_skill(skill["id"], host, auto=True))
+                    return persist(state, {"status": "skill_ran", "skills_done": skills_done, "notes": notes,
+                                           "current_step": step,
+                                           "events": _event(state, "skill_used", skill=skill["name"], auto=True)})
+                questions.insert(0, Question(
+                    ref="", key=f"use_skill:{skill['id']}", label="I learned this last time. Do it?", role="",
+                    options=["yes", "no"], outcome="use_skill", proposed=None,
+                    reason=f"On {host} you did this: " + "; ".join(skills.describe(draft)) + "."))
+                break
         if questions:
             await gateway.release_barrier()  # the user may need to act in the agent's browser
         filled_now = {a.ref for a in report.filled}
@@ -732,6 +835,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "rounds": 0 if moved else state.get("rounds", 0) + 1,
             "after_control": False,
             "answers": answers,
+            "current_step": step,
+            "skills_done": skills_done,
+            "notes": notes,
             "round_mark": mark,
             "fill_round": state.get("fill_round", 0) + 1,
             "questions": questions,
@@ -769,7 +875,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         }
         return persist(state, update)
 
-    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "next_step", "stuck"]:
+    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "next_step", "stuck", "fill_known"]:
+        if state.get("status") == "skill_ran":
+            return "fill_known"  # read the page the skill left
         skill = state.get("learned_skill")
         if state.get("questions") or (skill and not skill.get("decided")):
             return "stuck" if state.get("rounds", 0) >= MAX_FILL_ROUNDS else "ask_user"
@@ -791,23 +899,26 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         blocked_before = len(events0.blocked)
         visited = [*state.get("visited_steps", []), state.get("step_signature") or ""]
         host, step = state.get("next_step_key") or [None, None]
-        try:
-            await gateway.press_next(state["next_ref"], state.get("next_label") or "Next")
-        except ApprovalRequired as exc:  # the barrier didn't start: ask instead of pressing
-            reason = "the browser helper didn't confirm it could stop a send, so I didn't press it"
-            return persist(state, {"status": "next_refused",
-                                   "next_blocked": {**state.get("next_blocked", {}), state.get("step_signature") or "": reason},
-                                   "events": _event(state, "next_refused", reason=str(exc))})
-        await gateway.settle()  # a transition or a timer can send a moment after the click
-        try:
-            after = await gateway.snapshot()
-        except PageDidNotLoad:
-            # The browser shows its own error page. Nothing more is pressed: the user takes over,
-            # and on Continue the agent reads whatever page they leave it on.
-            return persist(state, {"status": "page_not_loaded", "visited_steps": visited,
-                                   "questions": [_did_not_load(after_next=True)],
-                                   "events": _event(state, "page_not_loaded", button=state.get("next_label"))})
-        events1 = parse_console(await gateway.console())
+        # Once Next is pressed, the agent reads what it did before the user can take over: a pause asked
+        # for meanwhile takes effect at the next step's first browser call.
+        async with gateway.no_pause():
+            try:
+                await gateway.press_next(state["next_ref"], state.get("next_label") or "Next")
+            except ApprovalRequired as exc:  # the barrier didn't start: ask instead of pressing
+                reason = "the browser helper didn't confirm it could stop a send, so I didn't press it"
+                return persist(state, {"status": "next_refused",
+                                       "next_blocked": {**state.get("next_blocked", {}), state.get("step_signature") or "": reason},
+                                       "events": _event(state, "next_refused", reason=str(exc))})
+            await gateway.settle()  # a transition or a timer can send a moment after the click
+            try:
+                after = await gateway.snapshot()
+            except PageDidNotLoad:
+                # The browser shows its own error page. Nothing more is pressed: the user takes over,
+                # and on Continue the agent reads whatever page they leave it on.
+                return persist(state, {"status": "page_not_loaded", "visited_steps": visited,
+                                       "questions": [_did_not_load(after_next=True)],
+                                       "events": _event(state, "page_not_loaded", button=state.get("next_label"))})
+            events1 = parse_console(await gateway.console())
         submitted = sum(1 for a in events1.actions if a.get("type") == "submit")
         stopped = events1.blocked[blocked_before:]
         if stopped:
@@ -841,6 +952,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         reply = interrupt({
             "kind": "needs_input", "task_id": state["task_id"], "questions": state.get("questions", []),
             "can_take_control": True, "learned_skill": state.get("learned_skill"), "visual": state.get("visual"),
+            "notes": state.get("notes", []),
         }) or {}
         skill = state.get("learned_skill")
         if skill and not skill.get("decided"):
@@ -851,47 +963,59 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         approved_next = [q for q in state.get("questions", []) if q.get("outcome") == "confirm_next"
                          and str(given.get(q.get("key") or "", "")).strip().lower() == "next"]
         return {"answers": {**state.get("answers", {}), **given}, "approved_next": approved_next,
-                "handoff": reply.get("handoff"), "learned_skill": skill,
+                "handoff": reply.get("handoff"), "learned_skill": skill, "notes": [],
                 "after_control": bool(reply.get("after_control"))}
 
     async def learn(state: ApplicationState) -> ApplicationState:
-        """Turn a demonstration into a draft skill; validate a confirmed one with a dry run."""
+        """Turn what the user did while they had control into steps to keep or forget; act on Keep or Forget."""
         events = list(state.get("events", []))
         if svc.conn is not None and state.get("approved_next") and state.get("next_step_key"):
             host, step = state["next_step_key"]
             await asyncio.to_thread(steps.approve, svc.conn, host, step)  # asked once per site and step
             events.append({"kind": "next_approved", "host": host})
         skill = state.get("learned_skill")
-        if skill and skill.get("decided") and skill.get("confirm") and "validated" not in skill and svc.conn:
-            draft = ProcedureDraft.model_validate(skill["procedure"])
-            dry = await run_procedure(gateway, draft, profile, dry_run=True)
-            ok = bool(dry) and all(r.ok for r in dry)
-            try:
-                status = confirm_and_validate(svc.conn, skill["id"], ok)
-            except AgentError:
-                status = "draft"
-            skill = {**skill, "validated": ok, "status": status}
-            events.append({"kind": "skill_validation", "skill": skill["name"], "ok": ok,
-                           "steps": [r.detail for r in dry]})
+        notes = list(state.get("notes", []))
+        if skill and skill.get("decided") and svc.conn is not None:
+            # Keep or Forget, from the island. A kept skill is offered again only for the same obstacle on
+            # the same site; it is checked again before every use (its buttons must be on the page).
+            if skill.get("confirm"):
+                try:
+                    status = await asyncio.to_thread(skills.keep, svc.conn, skill["id"], skill.get("obstacle") or {})
+                    events.append({"kind": "skill_kept", "skill": skill["name"], "status": status})
+                except AgentError as exc:
+                    notes.append(f"I couldn't keep those steps: {exc}")
+                    events.append({"kind": "skill_refused", "skill": skill["name"], "reason": str(exc)})
+            else:
+                await asyncio.to_thread(skills.forget, svc.conn, skill["id"])
+                events.append({"kind": "skill_forgotten", "skill": skill["name"]})
+            skill = None
         handoff = state.get("handoff")
         if handoff and svc.llm is not None and svc.conn is not None:
+            # What the user did while they had control. Typed text, passwords and codes were never recorded
+            # (the harness keeps only that a box was typed in); a submit is never part of a skill.
             actions = actions_between(parse_console(await gateway.console()), int(handoff.get("started_ms", 0)),
                                       int(handoff.get("ended_ms", 2**53)))
-            actions = [a for a in actions if a.get("type") != "submit"]
+            actions = [a for a in actions if a.get("type") in {"click", "check", "uncheck", "select", "fill"}]
             if actions:
                 host = urlsplit(state.get("page_url") or state["url"]).hostname or ""
                 try:
                     draft = await asyncio.to_thread(extract_procedure, svc.llm, host,
                                                     str(handoff.get("goal", "complete the form"))[:300], actions)
-                    sid, version = save_draft(svc.conn, host, draft)
-                    skill = {"id": sid, "version": version, "name": draft.name, "purpose": draft.purpose,
-                             "procedure": draft.model_dump(), "decided": False}
-                    events.append({"kind": "skill_drafted", "skill": draft.name, "actions": len(actions)})
+                    if skills.useful(draft):
+                        sid, version = save_draft(svc.conn, host, draft)
+                        labels = handoff.get("labels") or [q.get("label", "") for q in state.get("questions", [])]
+                        skill = {"id": sid, "version": version, "name": draft.name, "purpose": draft.purpose,
+                                 "procedure": draft.model_dump(), "plain": skills.describe(draft), "host": host,
+                                 "obstacle": {"step": state.get("current_step") or "", "labels": [x for x in labels if x]},
+                                 "decided": False}
+                        events.append({"kind": "skill_drafted", "skill": draft.name, "actions": len(actions)})
+                    else:  # nothing worth keeping, or a step a skill may never take: don't ask
+                        events.append({"kind": "skill_not_kept", "reasons": skills.unsafe_steps(draft)})
                 except AgentError as exc:
                     events.append({"kind": "model_error", "task": "extract_procedure", "error": str(exc)})
             else:
                 events.append({"kind": "handoff_no_actions"})
-        return persist(state, {"learned_skill": skill, "handoff": None, "events": events})
+        return persist(state, {"learned_skill": skill, "handoff": None, "notes": notes, "events": events})
 
     async def prepare_review(state: ApplicationState) -> ApplicationState:
         # The review's resume line says what the page shows attached, not what the state remembers.
@@ -921,11 +1045,12 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "generated": {r: g for r, g in state.get("generated", {}).items() if g.get("answer")},
             "uncertain": [f for f in filled if f.get("key") in model_keys or f["source"] == "generated"],
             "nonce": state.get("review_nonce"),
+            "notes": state.get("notes", []),
         })
         if isinstance(reply, dict) and reply.get("approve") is None and reply.get("reread"):
             # The user had control of the agent's browser at the review. The page may have changed:
             # read it again and show a fresh review. This approval is used up.
-            return {"status": "editing", "after_control": True,
+            return {"status": "editing", "after_control": True, "handoff": reply.get("handoff"), "notes": [],
                     "events": _event(state, "review_reread")}
         edits = (reply or {}).get("answers") if isinstance(reply, dict) and reply.get("approve") is None else None
         if edits:
@@ -938,9 +1063,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         approved = bool(reply and reply.get("approve") is True and reply.get("nonce") == state.get("review_nonce"))
         return {"status": "approved" if approved else "cancelled", "events": _event(state, "review", approved=approved)}
 
-    def after_review(state: ApplicationState) -> Literal["submit", "cancelled", "fill_known"]:
+    def after_review(state: ApplicationState) -> Literal["submit", "cancelled", "learn"]:
         if state.get("status") == "editing":
-            return "fill_known"
+            return "learn"  # learns from a handoff, if there was one, then reads the page again
         return "submit" if state.get("status") == "approved" and state.get("submit_ref") else "cancelled"
 
     async def submit(state: ApplicationState) -> ApplicationState:
@@ -996,22 +1121,25 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return {"status": "duplicate"}
 
     g = StateGraph(ApplicationState)
-    for name, fn in [("open_page", open_page), ("fill_known", fill_known), ("ask_user", ask_user), ("learn", learn),
-                     ("next_step", next_step),
-                     ("prepare_review", prepare_review), ("review", review), ("submit", submit),
+    for name, fn in [("open_page", pausable(open_page)), ("fill_known", pausable(fill_known)), ("ask_user", ask_user),
+                     ("learn", learn), ("next_step", pausable(next_step)), ("paused", paused),
+                     ("prepare_review", pausable(prepare_review)), ("review", review), ("submit", pausable(submit)),
                      ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
         g.add_node(name, fn)
     g.add_edge(START, "open_page")
-    g.add_conditional_edges("open_page", after_open, {"fill_known": "fill_known", "duplicate": "duplicate"})
-    g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "prepare_review": "prepare_review",
-                                                  "next_step": "next_step", "stuck": "stuck"})
-    g.add_conditional_edges("next_step", after_next, {"fill_known": "fill_known", "ask_user": "ask_user", END: END})
+    g.add_conditional_edges("open_page", unless_paused(after_open),
+                            {"fill_known": "fill_known", "duplicate": "duplicate", "paused": "paused"})
+    g.add_conditional_edges("fill_known", unless_paused(route),
+                            {"ask_user": "ask_user", "prepare_review": "prepare_review", "next_step": "next_step",
+                             "stuck": "stuck", "fill_known": "fill_known", "paused": "paused"})
+    g.add_conditional_edges("next_step", unless_paused(after_next),
+                            {"fill_known": "fill_known", "ask_user": "ask_user", END: END, "paused": "paused"})
     g.add_edge("ask_user", "learn")
+    g.add_edge("paused", "learn")
     g.add_edge("learn", "fill_known")
-    g.add_edge("prepare_review", "review")
-    g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled",
-                                                     "fill_known": "fill_known"})
-    g.add_conditional_edges("submit", after_submit, {"fill_known": "fill_known", END: END})
+    g.add_conditional_edges("prepare_review", unless_paused(lambda s: "review"), {"review": "review", "paused": "paused"})
+    g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled", "learn": "learn"})
+    g.add_conditional_edges("submit", unless_paused(after_submit), {"fill_known": "fill_known", END: END, "paused": "paused"})
     for end in ("cancelled", "stuck", "duplicate"):
         g.add_edge(end, END)
     return g.compile(checkpointer=checkpointer)
