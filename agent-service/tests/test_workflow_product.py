@@ -104,11 +104,14 @@ async def test_full_journey(pg, setup, profile):
     result = await graph.ainvoke(start_state(setup, task), cfg(task))
 
     ask = result["__interrupt__"][0].value
-    assert [q["label"] for q in ask["questions"]] == [DECL], ask["questions"]
+    assert [q["label"] for q in ask["questions"]] == [QUESTION, DECL], ask["questions"]
+    draft = ask["questions"][0]
+    assert draft["outcome"] == "confirm_generated" and draft["proposed"] == claim         # a draft, not typed
+    assert draft["claims"][0]["sources"][0]["citation"].startswith("Backend resume v1")  # sentence beside source
     p = mcp.page
     assert p.find("e30").value == "9000000001" or p.find("e30").value == "+91 90000 00001"  # inventory hint: tel
     assert p.find("e31").value == "candidate@example.com"                                  # model-mapped
-    assert p.find("e32").value == claim                                                    # grounded answer
+    assert not p.find("e32").value                                                         # nothing typed yet
     sent = Path(mcp.last_upload[0])                                                        # right file, by id,
     assert sent.read_bytes() == Path(setup["resume_path"]).read_bytes()                   # under a human name
     assert sent.name == "Backend resume v1.pdf" and "outgoing" in sent.parts
@@ -118,7 +121,7 @@ async def test_full_journey(pg, setup, profile):
     t0 = int(time.time() * 1000)
     p.find("e50").checked = True
     p.recorded.append({"type": "check", "role": "checkbox", "label": DECL, "t": t0 + 5, "redacted": False})
-    result = await graph.ainvoke(Command(resume={"answers": {}, "handoff": {
+    result = await graph.ainvoke(Command(resume={"answers": {"e32": claim}, "handoff": {  # user confirms the draft
         "started_ms": t0, "ended_ms": t0 + 10_000, "goal": "Tick the declaration"}}), cfg(task))
     ask = result["__interrupt__"][0].value
     assert ask["learned_skill"]["name"] == "acme_declaration" and ask["questions"] == []
@@ -127,7 +130,8 @@ async def test_full_journey(pg, setup, profile):
     review = result["__interrupt__"][0].value
     assert review["kind"] == "approve_submit" and review["company"] == "Acme" and review["role"] == "Java Developer"
     assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
-    assert {u["label"] for u in review["uncertain"]} == {"Contact handle", QUESTION}
+    assert p.find("e32").value == claim
+    assert {u["label"] for u in review["uncertain"]} == {"Contact handle"}
     assert review["generated"]["e32"]["evidence"][0]["citation"].startswith("Backend resume v1")
 
     result = await graph.ainvoke(Command(resume={"approve": True, "nonce": review["nonce"]}), cfg(task))
@@ -137,7 +141,7 @@ async def test_full_journey(pg, setup, profile):
                      (task,)).fetchone()
     assert app["status"] == "submitted" and app["submitted_at"] and app["resume_document_id"] == setup["resume_id"]
     answers = pg.execute("SELECT field_label, source FROM application_answers").fetchall()
-    assert {a["source"] for a in answers} >= {"generated", "user:synthetic-test"}
+    assert {a["source"] for a in answers} >= {"generated:confirmed", "user:synthetic-test"}
     skill = pg.execute("SELECT status FROM skills WHERE name = 'acme_declaration'").fetchone()
     assert skill["status"] == "validated"
     kinds = [e["kind"] for e in repo.events(pg, task)]

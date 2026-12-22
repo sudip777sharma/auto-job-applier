@@ -489,3 +489,50 @@ async def test_r1_a_next_that_submits_anyway_stops_the_run(profile, upload_root)
     assert ask is None and result["status"] == "submitted_unconfirmed"
     assert result["events"][-1]["kind"] == "unexpected_submission"
     assert sum(1 for c in mcp.calls if c[0] == "browser_click") == 1
+
+
+@pytest.mark.parametrize("question, answer, source, ok", [
+    ("Do you know Java?", "I know Java.", "Built REST services in JavaScript at Acme.", False),   # substring
+    ("Do you use Docker?", "I use Docker daily.", "Built REST services in Java at Acme.", False),  # question only
+    ("Java experience?", "I have 3 years of Java experience.", "Three years of Java at Acme.", True),
+    ("Team size?", "I led 5 engineers.", "Led the team for 5 years at Acme.", False),            # unit differs
+    ("Impact?", "Reduced latency by 30%.", "Reduced latency by 30% at Acme.", True),
+    ("Python?", "I have 2 years of Python.", "Two years of Java. Python scripts.", False),         # subject differs
+])
+def test_r11_variations(question, answer, source, ok):
+    from types import SimpleNamespace
+
+    from app.llm.grounding import check_grounding
+
+    report = check_grounding(answer, [{"text": answer, "evidence_ids": [1]}],
+                             {1: SimpleNamespace(text=source, section="")}, question=question)
+    assert report.ok is ok, report.problems
+
+
+async def test_r11_generated_answers_wait_for_the_users_confirmation(pg, profile, upload_root):
+    """A draft that passes the grounding filter is shown, not typed."""
+    import json as _json
+
+    from app.llm.client import ScriptedLlm
+    from app.rag.embed import HashingEmbedder
+    from app.rag.store import ingest_document
+    from app.workflow.application_graph import Services
+    from tests.docs_fixtures import RESUME_LINES, write_pdf
+
+    pdf = write_pdf(upload_root / "r.pdf", RESUME_LINES)
+    ingest_document(pg, pdf, kind="resume", title="Backend resume", store_root=upload_root / "store",
+                    embedder=HashingEmbedder())
+    chunk = pg.execute("SELECT id FROM chunks WHERE text LIKE '%%Kafka%%'").fetchone()["id"]
+    text = pg.execute("SELECT text FROM chunks WHERE id = %s", (chunk,)).fetchone()["text"]
+    claim = "I built " + text.split("\n")[0].split(":")[0].strip() + "."
+    llm = ScriptedLlm({"generate_answer": [_json.dumps({"answer": claim, "claims": [{"text": claim,
+                                                                                  "evidence_ids": [chunk]}]})]})
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Why do you want this job?", "e2", required=True),
+                                                  El("button", "Submit application", "e3")])
+    mcp, saver = FakeMcp(page), InMemorySaver()
+    graph = build_application_graph(await gateway_for(mcp, upload_root), profile, saver,
+                                    Services(llm=llm, conn=pg, embedder=HashingEmbedder()))
+    result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
+    q = result["__interrupt__"][0].value["questions"][0]
+    assert q["outcome"] in {"confirm_generated", "needs_generation"}
+    assert not page.find("e2").value

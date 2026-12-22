@@ -104,6 +104,7 @@ class Question(TypedDict, total=False):
     outcome: str
     reason: str
     proposed: str | None
+    claims: list[dict[str, Any]]  # confirm_generated: each sentence with its sources
 
 
 class ApplicationState(TypedDict, total=False):
@@ -349,20 +350,27 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 continue
             field_type = {"spinbutton": "textbox", "searchbox": "textbox", "listbox": "combobox",
                           "switch": "checkbox"}.get(f.role, f.role)
-            extra.append(FillAction(ref, f.label, field_type, value, None, "user:this_application"))
+            draft = state.get("generated", {}).get(ref, {})
+            source = ("generated:confirmed" if draft.get("source") == "generated" and draft.get("answer") == value
+                      else "user:this_application")  # an edited draft is the user's own answer
+            extra.append(FillAction(ref, f.label, field_type, value, None, source))
 
         # Open questions: approved or generated, grounded answers.
         generated = dict(state.get("generated", {}))
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
         gen_problems: dict[str, str] = {}
+        gen_confirm: dict[str, dict[str, Any]] = {}  # drafts the user must confirm before anything is typed
         budget = MAX_GENERATED_PER_ROUND
         for d in plan.by_outcome(Outcome.NEEDS_GENERATION):
             ref = d.field.ref
             if keys.get(ref) in answers or not d.field.label:
                 continue
             if ref in generated and generated[ref].get("answer"):
-                extra.append(FillAction(ref, d.field.label, "textbox", generated[ref]["answer"], None,
-                                        generated[ref].get("source", "generated")))
+                if generated[ref].get("source") == "approved":  # approved by the user earlier
+                    extra.append(FillAction(ref, d.field.label, "textbox", generated[ref]["answer"], None,
+                                            generated[ref].get("source", "approved")))
+                else:
+                    gen_confirm[ref] = generated[ref]
                 continue
             if ref in generated or budget == 0:
                 gen_problems[ref] = "; ".join(generated.get(ref, {}).get("problems", [])) or "needs a written answer"
@@ -373,8 +381,12 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             except AgentError as exc:
                 action, record, problem = None, {"problems": [str(exc)]}, str(exc)
             generated[ref] = record
-            if action:
+            if action and record.get("source") == "approved":
                 extra.append(action)
+            elif action:
+                # The grounding check is a filter, not a proof: a draft is shown with its
+                # sources and typed only after the user confirms or edits it.
+                gen_confirm[ref] = record
             else:
                 gen_problems[ref] = problem
 
@@ -408,8 +420,16 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             ref = d.field.ref
             if ref in answered and ref not in refused:
                 continue
+            if ref in gen_confirm:
+                draft = gen_confirm[ref]
+                questions.append(Question(ref=ref, key=keys.get(ref, ""), label=d.field.label, role=d.field.role,
+                                          options=[], outcome="confirm_generated", proposed=draft["answer"],
+                                          claims=draft.get("claims", []),
+                                          reason="a draft from your documents; check each sentence against its "
+                                                 "source, edit it if needed and send it back to have it typed in"))
+                continue
             if d.outcome is Outcome.NEEDS_GENERATION and ref not in gen_problems:
-                continue  # answered by generation this round
+                continue  # answered by an approved answer this round
             if d.outcome in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_GENERATION} and \
                     (d.field.checked is True or (d.field.value or "").strip()):
                 continue  # already answered on the page (by the user in the browser); shown at review

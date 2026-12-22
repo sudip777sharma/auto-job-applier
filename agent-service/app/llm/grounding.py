@@ -5,13 +5,19 @@ we check, without the model:
 
 1. Every claim cites at least one provided source id.
 2. Every sentence of the answer appears in some claim.
-3. Every number, year and percentage in a claim occurs in its cited sources
-   as a whole token ("5" is not supported by "2015").
-4. Every capitalised term or known technology in a claim occurs in its cited
-   sources or in the question (company names, products, skills).
-5. Every other content word is supported by the cited sources or the
-   question, apart from a short list of neutral authoring verbs ("built",
-   "worked"). "Led a large team" needs a source that says so.
+3. Every number in a claim occurs in its cited sources as a whole token
+   ("5" is not supported by "2015"), together with its unit and subject:
+   "5 years of Python" needs a source sentence with 5 years and Python, not
+   "Fixed 5 bugs" and "Two years of Java".
+4. Every capitalised term or known technology in a claim occurs, as a whole
+   word, in its cited sources (company names, products, skills).
+5. Every other content word is supported by the cited sources, apart from a
+   short list of neutral authoring verbs ("built", "worked"). "Led a large
+   team" needs a source that says so.
+
+The question is never evidence: a question that names Kafka says nothing
+about whether the candidate used it. This check is a filter, not a proof;
+the workflow still asks the user to confirm every generated answer.
 
 The check is deliberately strict: a false rejection costs one question to the
 user; a false acceptance puts an invented fact on an application.
@@ -51,6 +57,60 @@ _NEUTRAL = {
 }
 
 
+_NUMBER_WORDS = {w: str(i) for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty".split())}
+_TOKEN = re.compile(r"\d+(?:[.,]\d+)?(?:%|[kmbx]\b|\+)?|[a-z][a-z0-9+#]*")
+_LINKS = {"of", "in", "with", "on", "at", "using", "for"}
+
+
+def _number_value(token: str) -> str | None:
+    if token in _NUMBER_WORDS:
+        return _NUMBER_WORDS[token]
+    if token[0].isdigit():
+        return token.replace(",", "").rstrip("+")
+    return None
+
+
+def _quantities(text: str) -> list[tuple[str, str | None, str | None, int]]:
+    """(value, unit stem, subject stem, sentence index) for every number in ``text``."""
+    out = []
+    for si, sentence in enumerate(_sentences(_norm(text))):
+        toks = _TOKEN.findall(sentence)
+        for i, tok in enumerate(toks):
+            value = _number_value(tok)
+            if value is None:
+                continue
+            unit = subject = None
+            if value.endswith("%"):
+                unit, value = "%", value[:-1]
+            elif i + 1 < len(toks) and toks[i + 1].isalpha() and toks[i + 1] not in _NEUTRAL | _LINKS:
+                unit = _stem(toks[i + 1])
+            j = i + 2 if unit and unit != "%" else i + 1
+            if j + 1 < len(toks) and toks[j] in _LINKS and toks[j + 1].isalpha():
+                subject = _stem(toks[j + 1])
+            out.append((value, unit, subject, si))
+    return out
+
+
+def _quantity_supported(q: tuple, support_text: str) -> bool:
+    value, unit, subject, _ = q
+    sentences = _sentences(_norm(support_text))
+    for sv, su, ss, si in _quantities(support_text):
+        if sv != value or (unit and su != unit):
+            continue
+        if subject is None:
+            return True
+        words = {_stem(w) for w in _WORD.findall(sentences[si])}
+        if ss == subject or subject in words:
+            return True
+    return False
+
+
+def _has_word(word: str, text: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(word.lower())}(?![a-z0-9])", text) is not None
+
+
 def _stem(word: str) -> str:
     for suffix, repl in (("ies", "y"), ("ments", ""), ("ment", ""), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")):
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
@@ -74,6 +134,7 @@ def _norm(text: str) -> str:
 
 
 def check_grounding(answer: str, claims: list[dict], sources: dict[int, Evidence], *, question: str = "") -> GroundingReport:
+    """``question`` is accepted for callers' convenience and deliberately unused: it is not evidence."""
     problems: list[str] = []
     if not claims:
         return GroundingReport(False, ["answer has no claims with citations"])
@@ -84,19 +145,23 @@ def check_grounding(answer: str, claims: list[dict], sources: dict[int, Evidence
         if not any(s in c or c.rstrip(".!?") in s for c in claim_texts):
             problems.append(f"sentence not backed by a cited claim: {sentence[:120]!r}")
 
-    q = _norm(question)
     for claim in claims:
         ids = [i for i in claim.get("evidence_ids", []) if i in sources]
         if not ids:
             problems.append(f"claim cites no provided source: {claim['text'][:120]!r}")
             continue
-        support = _norm(" ".join(sources[i].text + " " + sources[i].section for i in ids))
+        support = _norm(" ".join(f"{sources[i].text}. {sources[i].section}." for i in ids))
         text = claim["text"]
-        support_numbers = {n.lower() for n in _NUMBER.findall(support)}
+        support_numbers = {n.lower() for n in _NUMBER.findall(support)} | {q[0] for q in _quantities(support)}
         for num in _NUMBER.findall(text):
             if num.lower() not in support_numbers:
                 problems.append(f"number {num!r} not in cited sources")
-        known = {_stem(w) for w in _WORD.findall(support + " " + q)}
+        for qty in _quantities(text):
+            if not _quantity_supported(qty, support):
+                value, unit, subject, _ = qty
+                what = " ".join(x for x in (value, unit, f"of {subject}" if subject else None) if x)
+                problems.append(f"quantity {what!r} not stated in cited sources")
+        known = {_stem(w) for w in _WORD.findall(support)}
         for word in _WORD.findall(_norm(text)):
             if word in _NEUTRAL or word.isdigit() or _stem(word) in known:
                 continue
@@ -105,11 +170,11 @@ def check_grounding(answer: str, claims: list[dict], sources: dict[int, Evidence
             for word in phrase.split():
                 if word in _STOP_CAPS or len(word) < 2:
                     continue
-                if word.lower() not in support and word.lower() not in q:
+                if not _has_word(word, support):
                     problems.append(f"term {word!r} not in cited sources")
         lowered = _norm(text)
         for tech in _TECH:
-            if re.search(rf"(?<![a-z0-9]){re.escape(tech)}(?![a-z0-9])", lowered) and tech not in support and tech not in q:
+            if _has_word(tech, lowered) and not _has_word(tech, support):
                 problems.append(f"technology {tech!r} not in cited sources")
     # de-duplicate while keeping order
     seen: set[str] = set()
