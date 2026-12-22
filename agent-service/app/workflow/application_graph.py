@@ -5,7 +5,7 @@ Graph (every arrow is an explicit state transition)::
     open_page -> fill_known -> route
         route -> ask_user  -> learn -> fill_known     (questions left, or the user took control)
         route -> prepare_review -> review -> submit | cancelled
-        route -> stuck                                 (no progress after MAX_FILL_ROUNDS)
+        route -> stuck                                 (MAX_FILL_ROUNDS rounds in a row that changed nothing)
     open_page -> duplicate                             (the tracker already has this job)
 
 What happens in ``fill_known`` each round, cheapest first:
@@ -121,7 +121,9 @@ class ApplicationState(TypedDict, total=False):
     resume_label: str | None
     resume_filename: str | None  # what the employer sees; the store keeps files under content hashes
     status: str
-    rounds: int
+    rounds: int  # fill rounds in a row that changed nothing
+    round_mark: str
+    fill_round: int
     questions: list[Question]
     answers: dict[str, str]  # keyed by stable field identity, not by ref: refs change when a page re-renders
     steps: int
@@ -301,6 +303,13 @@ def number_in(text: str) -> str | None:
 
 def _values_same(a: Any, b: Any) -> bool:
     return normalize_label(str(a or "")) == normalize_label(str(b or ""))
+
+
+def _round_mark(questions: list[dict], answers: dict) -> str:
+    """What a fill round left open, and what it had to go on; equal marks mean no progress."""
+    open_ = sorted((q.get("ref", ""), q.get("label", ""), q.get("outcome", ""), q.get("reason", "")) for q in questions)
+    given = sorted((str(k), json.dumps(v, sort_keys=True, default=str)) for k, v in answers.items())
+    return hashlib.sha256(json.dumps([open_, given]).encode()).hexdigest()[:16]
 
 
 def _is_empty(f) -> bool:
@@ -591,7 +600,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         visual = state.get("visual")
         unlabeled_unknown = [q for q in questions if not q["label"]]
         if svc.vision is not None and svc.screenshot_dir is not None and unlabeled_unknown and not visual:
-            path = svc.screenshot_dir / f"{state['task_id']}-{state.get('rounds', 0)}.png"
+            path = svc.screenshot_dir / f"{state['task_id']}-{state.get('fill_round', 0)}.png"
             await gateway.screenshot(str(path))
             v = await asyncio.to_thread(svc.vision.observe, path, report.snapshot or snap)
             visual = {"agreement": v.agreement, "only_visual": v.only_visual, "seconds": round(v.seconds, 2),
@@ -662,9 +671,17 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                    and f.role not in {"checkbox", "radio", "switch"} and not _is_empty(f)
                    and not (keys.get(f.ref) in typed_before
                             and _values_same(typed_before[keys.get(f.ref)], f.value or f.display))]
+        # Only a round that changes nothing counts toward giving up: a field filled with a new value, a new set of
+        # questions, new answers from the user or a reopened page is progress (s5).
+        mark = _round_mark(questions, state.get("answers", {}))
+        before = {(f.get("key"), str(f.get("value"))) for f in state.get("filled", [])}
+        newly = {(keys.get(a.ref, a.ref), str(a.value)) for a in report.filled} - before
+        moved = bool(newly) or reopened or mark != state.get("round_mark")
         update: ApplicationState = {
             "status": "waiting_user" if questions else "filled",
-            "rounds": state.get("rounds", 0) + 1,
+            "rounds": 0 if moved else state.get("rounds", 0) + 1,
+            "round_mark": mark,
+            "fill_round": state.get("fill_round", 0) + 1,
             "questions": questions,
             "hints": {**stored_hints, **{keys[r]: v for r, v in hints_raw.items() if r in keys}},
             "hinted_by_model": sorted(stored_hinted | {keys[r] for r in hinted_by_model if r in keys}),

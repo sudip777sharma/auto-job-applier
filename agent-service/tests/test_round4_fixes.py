@@ -155,3 +155,52 @@ def test_s4_a_page_refusal_is_put_in_plain_words():
     assert plain_refusal(raw, "60 days") == "the page refused '60 days': the box only takes a number"
     assert plain_refusal("Error: Malformed value", "31/02") == "the page refused '31/02': the page didn't accept this format"
     assert plain_refusal("something odd \x1b[2m happened", "x") == "the page refused 'x'"
+
+
+# --------------------------------------------------------------------------- s5
+
+
+def consent_page() -> FakePage:
+    return FakePage(url=URL, title="t", heading="Engineer", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("spinbutton", "Notice Period (in days)", "e3", required=True),
+        El("checkbox", "I agree to the privacy notice", "e4", required=True),
+        El("button", "Submit application", "e9")])
+
+
+async def test_s5_edits_and_a_restart_do_not_use_up_the_run(profile, upload_root):
+    saver = InMemorySaver()
+    page = consent_page()
+    graph = await graph_on(FakeMcp(page), upload_root, without_notice(profile), saver)
+    ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
+    page.find("e4").checked = True  # the user ticks it in the agent's browser
+    for days in ("30", "45", "60"):  # the answer, then two changes from the review screen
+        ask = (await graph.ainvoke(Command(resume={"answers": {"e3": days}}), cfg("t")))["__interrupt__"][0].value
+        assert ask["kind"] == "approve_submit"
+    # Restart: the page comes back fresh, so the tick is gone and has to be asked for again.
+    fresh = consent_page()
+    graph = await graph_on(FakeMcp(FakePage(url="about:blank", title="", heading=None, elements=[]),
+                                   pages={URL: fresh}), upload_root, without_notice(profile), saver)
+    ask = (await graph.ainvoke(Command(resume={"approve": True, "nonce": ask["nonce"]}), cfg("t")))
+    ask = ask["__interrupt__"][0].value
+    assert ask["kind"] == "needs_input" and any(q["label"].startswith("I agree") for q in ask["questions"])
+    fresh.find("e4").checked = True
+    ask = (await graph.ainvoke(Command(resume={"answers": {"continue": "yes"}}), cfg("t")))["__interrupt__"][0].value
+    assert ask["kind"] == "approve_submit"
+
+
+async def test_s5_a_round_that_changes_nothing_still_counts(profile, upload_root):
+    graph = await graph_on(FakeMcp(consent_page()), upload_root, without_notice(profile), InMemorySaver())
+    result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
+    asked = 0
+    while "__interrupt__" in result and asked < 10:
+        asked += 1
+        result = await graph.ainvoke(Command(resume={"answers": {"e3": "60"}}), cfg("t"))  # never ticks the box
+    assert result["status"] == "stuck" and asked <= 6
+
+
+async def test_s5_new_answers_each_time_keep_the_run_going(profile, upload_root):
+    graph = await graph_on(FakeMcp(consent_page()), upload_root, without_notice(profile), InMemorySaver())
+    result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
+    for n in range(8):  # more rounds than MAX_FILL_ROUNDS, each with something new
+        result = await graph.ainvoke(Command(resume={"answers": {"e3": str(30 + n)}}), cfg("t"))
+        assert result["__interrupt__"][0].value["kind"] == "needs_input"
