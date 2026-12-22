@@ -131,6 +131,7 @@ class ApplicationState(TypedDict, total=False):
     next_step_key: list[str] | None  # [host, step] of this round's Next control (see app/browser/steps.py)
     next_blocked: dict[str, str]  # step signature -> what the barrier stopped when Next was pressed there
     approved_next: list[dict]  # confirm_next questions the user just answered "next"
+    attached_now: list[str] | None  # file names the page shows attached when the review was prepared
     next_label: str | None
     empty: list[dict[str, Any]]
     on_page: list[dict[str, Any]]
@@ -384,6 +385,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         snap = await gateway.snapshot()
+        reopened = False
         if urlsplit(snap.url or "").scheme not in {"http", "https"}:
             # The browser lost the form: the app restarted while the user was answering or
             # reviewing. Open it again; the answers are stored by field key, not by ref, and
@@ -393,6 +395,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             check_url(reopen, gateway.allowed_hosts)
             await gateway.navigate(reopen)
             snap = await gateway.snapshot()
+            reopened = True
         check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
         harness = parse_console(await gateway.console())
         inventory = harness.inventory
@@ -497,6 +500,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         uploaded = state.get("uploaded_file")
         upload_problem = None
         controls = upload_controls(snap, inventory)
+        if uploaded and (reopened or (controls and not any(c.chosen for c in controls))):
+            # A reopened page (after a restart) or a re-rendered form has no file attached any
+            # more, whatever the state says: attach it again rather than review a resume that isn't there.
+            events.append({"kind": "upload_lost", "file": uploaded, "reopened": reopened})
+            uploaded = None
         if state.get("resume_path") and not uploaded and controls:
             if len(controls) > 1:
                 upload_problem = "several file upload fields; tell me which one takes the resume"
@@ -781,9 +789,12 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 events.append({"kind": "handoff_no_actions"})
         return persist(state, {"learned_skill": skill, "handoff": None, "events": events})
 
-    def prepare_review(state: ApplicationState) -> ApplicationState:
+    async def prepare_review(state: ApplicationState) -> ApplicationState:
+        # The review's resume line says what the page shows attached, not what the state remembers.
+        console = await gateway.console()
+        attached = attached_files(console) if console.strip() else None  # None: no helper, nothing to read
         return persist(state, {"review_nonce": uuid.uuid4().hex, "status": "awaiting_approval",
-                               "events": _event(state, "ready_for_review")})
+                               "attached_now": attached, "events": _event(state, "ready_for_review")})
 
     def review(state: ApplicationState) -> ApplicationState:
         model_keys = set(state.get("hinted_by_model", []))
@@ -797,7 +808,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "page_url": state.get("page_url"),
             "page_heading": state.get("page_heading"),
             "submit_label": state.get("submit_label"),
-            "resume": {"label": state.get("resume_label"), "file": state.get("uploaded_file")},
+            "resume": {"label": state.get("resume_label"),
+                       "file": state.get("uploaded_file") if state.get("attached_now") is None
+                       else ", ".join(state["attached_now"]) or None},
             "empty": state.get("empty", []),  # every field left empty or skipped, required or not
             "on_page": state.get("on_page", []),  # values already on the page that the agent didn't type
             "filled": filled,
