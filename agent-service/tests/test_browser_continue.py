@@ -94,11 +94,20 @@ SENDING = ["listener_submit", "listener_fetch", "delegated", "hover_arms", "clic
            "obfuscated", "added_late"]
 
 
+# Pages where the harness itself sees a way to submit: its reason is shown instead of "first time"
+# (round 5, reviewer's run in Chromium). Either way the Continue is asked about.
+HARNESS_SEES_SUBMIT = {"listener_submit", "listener_fetch", "delegated", "clicks_hidden_submit"}
+
+
 @pytest.mark.parametrize("page", SENDING + ["page_with_value", "safe_show", "safe_page"])
 async def test_the_first_continue_on_a_site_is_asked_about(run_page, page):
     ask, sent, first = await run_page(page)
     assert not sent, f"the form was sent without approval: {sent}"
-    assert first is not None and "first time" in first["reason"]
+    assert first is not None, "the Continue was pressed without asking"
+    if page in HARNESS_SEES_SUBMIT:
+        assert "browser helper" in first["reason"], first["reason"]
+    else:
+        assert "first time" in first["reason"] or "browser helper" in first["reason"], first["reason"]
 
 
 @pytest.mark.parametrize("page", SENDING)
