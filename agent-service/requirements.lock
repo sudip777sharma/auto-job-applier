@@ -27,6 +27,8 @@ beartype==0.23.1
     # via
     #   fastmcp-slim
     #   py-key-value-aio
+bottle==0.13.5
+    # via pywebview
 cachetools==8.0.5
     # via py-key-value-aio
 caio==1.0.0
@@ -38,12 +40,16 @@ certifi==2026.11.20
     #   httpx
     #   langchain-core
     #   requests
-cffi==2.1.1 ; platform_python_implementation != 'PyPy'
-    # via cryptography
+cffi==2.1.1 ; platform_python_implementation != 'PyPy' or sys_platform == 'win32'
+    # via
+    #   clr-loader
+    #   cryptography
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via uvicorn
+clr-loader==0.3.1 ; sys_platform == 'win32'
+    # via pythonnet
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 cryptography==51.0.1
@@ -190,12 +196,15 @@ packaging==26.4
     #   langchain-core
     #   langsmith
     #   pytest
+    #   qtpy
 pathable==0.6.0
     # via jsonschema-path
 platformdirs==4.16.0
     # via fastmcp-slim
 pluggy==1.7.0
     # via pytest
+proxy-tools==0.1.0
+    # via pywebview
 psycopg==3.3.10
     # via
     #   -r requirements.txt
@@ -208,7 +217,7 @@ psycopg-pool==3.3.4
     #   langgraph-checkpoint-postgres
 py-key-value-aio==0.5.0
     # via fastmcp-slim
-pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+pycparser==3.12 ; (implementation_name != 'PyPy' and platform_python_implementation != 'PyPy') or (implementation_name != 'PyPy' and sys_platform == 'win32')
     # via cffi
 pydantic==2.14.4
     # via
@@ -236,6 +245,29 @@ pygments==2.21.1
     #   rich-rst
 pyjwt==2.15.1
     # via mcp
+pyobjc-core==13.1 ; sys_platform == 'darwin'
+    # via
+    #   pyobjc-framework-cocoa
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-security
+    #   pyobjc-framework-uniformtypeidentifiers
+    #   pyobjc-framework-webkit
+    #   pywebview
+pyobjc-framework-cocoa==13.1 ; sys_platform == 'darwin'
+    # via
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-security
+    #   pyobjc-framework-uniformtypeidentifiers
+    #   pyobjc-framework-webkit
+    #   pywebview
+pyobjc-framework-quartz==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyobjc-framework-security==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyobjc-framework-uniformtypeidentifiers==13.1 ; sys_platform == 'darwin'
+    # via pywebview
+pyobjc-framework-webkit==13.1 ; sys_platform == 'darwin'
+    # via pywebview
 pypdf==6.21.4
     # via -r requirements.txt
 pyperclip==1.11.0
@@ -258,6 +290,10 @@ python-multipart==0.0.37
     # via
     #   fastmcp-slim
     #   mcp
+pythonnet==3.2.1 ; sys_platform == 'win32'
+    # via pywebview
+pywebview==6.2.1
+    # via -r requirements.txt
 pywin32==312 ; sys_platform == 'win32'
     # via mcp
 pyyaml==6.0.5
@@ -266,6 +302,8 @@ pyyaml==6.0.5
     #   jsonschema-path
     #   langchain-core
     #   uvicorn
+qtpy==2.4.3 ; sys_platform == 'openbsd6'
+    # via pywebview
 referencing==0.37.0
     # via
     #   jsonschema
@@ -322,6 +360,7 @@ typing-extensions==4.16.0
     #   pydantic-core
     #   pydantic-settings
     #   python-docx
+    #   pywebview
     #   typing-inspection
 typing-inspection==0.4.5
     # via

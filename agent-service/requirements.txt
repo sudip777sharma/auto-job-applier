@@ -15,3 +15,6 @@ pypdf>=5,<7
 python-docx>=1.1,<2
 langgraph-checkpoint-postgres>=2,<4
 psycopg-pool>=3.2,<4
+# The floating island (app/island.py): a small always-on-top window. On Windows it uses the
+# WebView2 that comes with Windows 11; elsewhere a GTK or Qt webview if one is installed.
+pywebview==6.2.1

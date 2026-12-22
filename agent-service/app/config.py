@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # serves from test-pages/practice on this port, so the whole flow can run without
     # sending anything to a company.
     practice_port: int = 8766
+    # The floating island (app/island.py): a small always-on-top window for the one-screen flow.
+    # AJA_ISLAND=0 keeps the panel in the browser page only.
+    island: bool = True
     # Off until the user turns it on: real job sites are read and scored, not filled.
     fill_real_sites: bool = False
 

@@ -208,6 +208,57 @@ def wait_for_mcp(s: Settings, *, first_wait: float = 180.0, retries: int = 1) ->
     return None
 
 
+def island_command() -> list[str]:
+    return [sys.executable, "-m", "app.island"]
+
+
+def start_island(s: Settings, token: str, *, popen=subprocess.Popen, find_spec=importlib.util.find_spec,
+                 env: dict[str, str] | None = None) -> subprocess.Popen | None:
+    """Open the floating island in a process of its own. Without it, the panel stays in the browser page.
+
+    The address holds this launch's key, so it goes through the environment, never the command line
+    (other programs on the computer can read a command line).
+    """
+    if not s.island:
+        return None
+    if find_spec("webview") is None:
+        log.warning("the floating island needs pywebview (in requirements.txt); the panel stays in the browser page")
+        return None
+    import os  # noqa: PLC0415
+
+    s.log_dir.mkdir(parents=True, exist_ok=True)
+    child_env = {**(os.environ if env is None else env),
+                 "AJA_ISLAND_URL": f"http://{s.api_host}:{s.api_port}/?k={token}#island"}
+    try:
+        with (s.log_dir / "island.log").open("a", encoding="utf-8") as out:
+            out.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(island_command())}\n")
+            out.flush()
+            return popen(island_command(), cwd=Path(__file__).resolve().parents[1], env=child_env,
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+    except OSError as exc:
+        log.warning("the floating island didn't start (%s); the panel stays in the browser page", exc)
+        return None
+
+
+def island_when_ready(s: Settings, token: str, started: list, *, timeout: float = 60.0) -> None:
+    """Wait for the API to answer, then open the island (it loads the API's page at once)."""
+    import socket  # noqa: PLC0415
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((s.api_host, s.api_port), timeout=1):
+                break
+        except OSError:
+            time.sleep(0.5)
+    else:
+        log.warning("the API didn't answer, so the floating island wasn't opened")
+        return
+    proc = start_island(s, token)
+    if proc is not None:
+        started.append(proc)
+
+
 def offer_embedding_model(s: Settings, health: dict[str, Any], *, ask=input) -> bool:
     """Without the embedding model, search is by keywords only. Say so, and offer to download it."""
     ollama = health.get("ollama", {})
@@ -316,11 +367,16 @@ def main() -> int:
     start_practice_site(s)
     if not args.no_open:
         webbrowser.open(url)
+    islands: list[subprocess.Popen] = []
+    if s.island and not args.no_open:
+        threading.Thread(target=island_when_ready, args=(s, token, islands), daemon=True).start()
     print(f"\nAuto Job Applier: open {url}  (this link changes every launch; Ctrl+C to stop)")
     try:
         uvicorn.run(create_app(make_runtime, api_token=token), host=s.api_host, port=s.api_port, log_level="info",
                     loop=EVENT_LOOP)
     finally:
+        for proc in islands:
+            proc.terminate()
         if mcp_proc:
             mcp_proc.terminate()
     return 0
