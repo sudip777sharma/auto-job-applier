@@ -820,3 +820,42 @@ async def test_r8_options_that_arrive_but_do_not_match_are_not_guessed(profile, 
                                                   El("button", "Submit application", "e40")])
     _, ask = await run(SlowMenuMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "needs_input" and shown.value == "Select..."
+
+
+
+def sends(text):
+    return lambda page: page.texts.append(text)
+
+
+async def test_r9_footer_newsletter_neither_hides_submit_nor_gets_the_email(profile, upload_root):
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("textbox", "Email", "e3", required=True),
+        El("button", "Submit application", "e4", on_click=sends("Sent count 1")),
+        El("contentinfo", "", "e5", children=[El("textbox", "Email", "e6"), El("button", "Subscribe", "e7")])])
+    _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit" and ask["submit_label"] == "Submit application"
+    assert not page.find("e6").value  # the footer's email box is not the application's
+    assert any("outside the application" in e["reason"] for e in ask["empty"])
+
+
+async def test_r9_a_second_form_below_does_not_steal_the_submit(profile, upload_root):
+    """No landmark, no harness: a feedback form after the application form."""
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("textbox", "Email", "e3", required=True),
+        El("button", "Submit application", "e4"), El("textbox", "Comments", "e5"),
+        El("button", "Submit feedback", "e6")])
+    _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit" and ask["submit_label"] == "Submit application"
+
+
+async def test_r9_harness_form_membership_decides_between_two_submits(profile, upload_root):
+    page = FakePage(url=URL, title="t", inventory=[
+        {"tag": "input", "type": "text", "id": "n", "name": "", "autocomplete": "", "label": "Full Name", "role": "textbox",
+         "required": True, "disabled": False, "form": 0},
+        {"tag": "input", "type": "email", "id": "e", "name": "", "autocomplete": "", "label": "Email", "role": "textbox",
+         "required": True, "disabled": False, "form": 0}],
+        elements=[El("textbox", "Full Name", "e2", required=True), El("textbox", "Email", "e3", required=True),
+                  El("button", "Submit", "e6"), El("button", "Submit application", "e4")])
+    page.controls = [dict(button_report("Submit", "submit"), form=1), dict(button_report("Submit application", "submit"), form=0)]
+    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["submit_label"] == "Submit application"

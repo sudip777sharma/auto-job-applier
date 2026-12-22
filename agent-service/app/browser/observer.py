@@ -31,6 +31,7 @@ class InventoryField:
     multiple: bool = False
     files: tuple[str, ...] | None = None
     group: str = ""  # enclosing fieldset legend or named group
+    form: int = -1  # index in document.forms; -1 when outside any form
 
 
 @dataclass(slots=True)
@@ -50,6 +51,7 @@ class InventoryControl:
     label: str
     in_form: bool
     inline_submit: bool
+    form: int = -1
 
     @property
     def cannot_submit(self) -> bool:
@@ -86,7 +88,8 @@ def parse_console(text: str) -> HarnessEvents:
                     required=bool(f.get("required")), disabled=bool(f.get("disabled")),
                     accept=str(f.get("accept", ""))[:80], multiple=bool(f.get("multiple")),
                     files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None,
-                    group=str(f.get("group", ""))[:120]))
+                    group=str(f.get("group", ""))[:120],
+                    form=int(f["form"]) if isinstance(f.get("form"), int) else -1))
             out.inventory = fields  # the latest inventory wins
             out.inventory_path = str(data.get("path", ""))[:300] or None
             controls = []
@@ -95,7 +98,8 @@ def parse_console(text: str) -> HarnessEvents:
                     controls.append(InventoryControl(
                         tag=str(c.get("tag", ""))[:20], type=str(c.get("type", ""))[:20],
                         label=str(c.get("label", ""))[:120], in_form=bool(c.get("in_form", True)),
-                        inline_submit=bool(c.get("inline_submit", True))))
+                        inline_submit=bool(c.get("inline_submit", True)),
+                        form=int(c["form"]) if isinstance(c.get("form"), int) else -1))
             out.controls = controls
         elif m.group(1) == "REC":
             event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}

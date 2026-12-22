@@ -180,25 +180,74 @@ def _clickable(node) -> bool:
     return bool(node.ref) and (node.role in {"button", "link"} or node.pointer)
 
 
-def _choose_submit(snap: PageSnapshot):
-    """The one control that submits this form, or None.
+_LANDMARK_ROLES = frozenset({"contentinfo", "banner", "navigation", "complementary", "search"})
 
-    Sites put an "Apply" button above the form that only scrolls to it. The
-    submit control is the submit-like control after the form's last field;
-    if several qualify, the one that says "submit"; if still several, none.
+
+def _landmark_refs(snap: PageSnapshot) -> set[str]:
+    """Refs inside the page's footer, header, navigation, sidebars and search: not the application form."""
+    out: set[str] = set()
+
+    def visit(node, inside: bool) -> None:
+        inside = inside or node.role in _LANDMARK_ROLES
+        if inside and node.ref:
+            out.add(node.ref)
+        for c in node.children:
+            visit(c, inside)
+
+    for root in snap.roots:
+        visit(root, False)
+    return out
+
+
+def _application_form(harness) -> int | None:
+    """The form (document.forms index) holding most of the page's fields, per the harness."""
+    if harness is None:
+        return None
+    counts: dict[int, int] = {}
+    for f in harness.inventory:
+        if f.form >= 0 and f.type not in {"hidden", "submit", "button"}:
+            counts[f.form] = counts.get(f.form, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def _choose_submit(snap: PageSnapshot, harness=None, relevant: set[str] | None = None):
+    """The one control that submits the form the agent filled, or None.
+
+    - Sites put an "Apply" button above the form that only scrolls to it, and a
+      newsletter box or feedback form below it. So the submit control is a
+      submit-like control after the last field that belongs to the application
+      (one the agent filled, a required one, or one with a value) and before
+      the next field after that; footers, headers, navigation and sidebars
+      don't count.
+    - With the harness, only a control in the same <form> as most fields counts.
+    - If several still qualify, the one that says "submit"; if still several, none.
     """
     nodes = list(snap.nodes())
-    field_pos = [i for i, n in enumerate(nodes) if n.role in FIELD_ROLES and n.ref]
-    last_field = field_pos[-1] if field_pos else -1
-    candidates = [n for i, n in enumerate(nodes) if i > last_field and _clickable(n) and looks_like_submit(_text_of(n))]
+    outside = _landmark_refs(snap)
+    fields = [i for i, n in enumerate(nodes) if n.role in FIELD_ROLES and n.ref and n.ref not in outside]
+    anchors = [i for i in fields if relevant is None or nodes[i].ref in relevant] or fields
+    anchor = anchors[-1] if anchors else -1
+    after = next((i for i, n in enumerate(nodes) if i > anchor and n.role in FIELD_ROLES and n.ref), len(nodes))
+
+    def submits(lo: int, hi: int):
+        return [n for i, n in enumerate(nodes) if lo < i < hi and _clickable(n) and n.ref not in outside
+                and looks_like_submit(_text_of(n))]
+
+    candidates = submits(anchor, after) or submits(anchor, len(nodes))
+    form = _application_form(harness)
+    if form is not None and harness.controls:
+        same_form = [n for n in candidates if any(c.form == form and normalize_label(c.label) == normalize_label(_text_of(n))
+                                                  for c in harness.controls)]
+        candidates = same_form or candidates
     if len(candidates) > 1:
         candidates = [n for n in candidates if re.search(r"\bsubmit\b", _text_of(n), re.I)] or candidates
     return candidates[0] if len(candidates) == 1 else None
 
 
 def _choose_next(snap: PageSnapshot):
+    outside = _landmark_refs(snap)
     hits = [n for n in snap.nodes() if _clickable(n) and n.role != "link" and _NEXT.match(_text_of(n))
-            and not looks_like_submit(_text_of(n))]
+            and not looks_like_submit(_text_of(n)) and n.ref not in outside]
     return hits[-1] if len(hits) == 1 or (hits and all(_text_of(h) == _text_of(hits[0]) for h in hits)) else None
 
 
@@ -474,7 +523,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                       "error": v.error}
 
         final = report.snapshot or snap
-        submit = _choose_submit(final)
+        relevant = {a.ref for a in report.filled} | {f.ref for f in final.form_fields()
+                                                     if f.required or not _is_empty(f) or f.checked is True}
+        submit = _choose_submit(final, harness, relevant)
         nxt = None if submit else _choose_next(final)
         signature = step_signature(final)
         if nxt is not None and not questions:
@@ -506,8 +557,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                  for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now and f.ref not in asked
                  and not f.disabled and _is_empty(f)]
         empty += [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
-                   "reason": f"inside a frame from {urlsplit(f.frame_url or '').hostname or 'an unknown site'}, "
-                             "which you haven't approved; not filled"} for f in foreign]
+                   "reason": (f"inside a frame from {urlsplit(f.frame_url or '').hostname or 'an unknown site'}, "
+                              "which you haven't approved; not filled") if f.frame_url is not None else
+                             "in the page's header, footer, navigation or sidebar, outside the application; not filled"}
+                  for f in foreign]
         if controls and not uploaded and not any(q["outcome"] == "upload" for q in questions):
             empty.append({"label": controls[0].label, "role": "button", "required": False, "section": None,
                           "reason": "no file attached"})

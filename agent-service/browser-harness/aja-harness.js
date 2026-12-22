@@ -39,6 +39,12 @@
     }
     return text(box.getAttribute("aria-label") || visible(document.getElementById(box.getAttribute("aria-labelledby") || "")), 120);
   };
+  // Which form an element belongs to (index in document.forms, -1 for none), so the
+  // agent picks the submit button of the form it filled, not a newsletter's.
+  const formOf = (el) => {
+    const f = el.form || el.closest("form");
+    return f ? [...document.forms].indexOf(f) : -1;
+  };
   const roleOf = (el) => {
     const r = el.getAttribute("role");
     if (r) return r;
@@ -67,7 +73,7 @@
         tag: el.tagName.toLowerCase(), type: (el.type || "").toLowerCase(), id: text(el.id, 80),
         name: text(el.name, 80), autocomplete: text(el.autocomplete, 40), label: labelOf(el),
         role: roleOf(el), required: !!el.required, disabled: !!el.disabled, accept: text(el.accept, 80),
-        group: groupOf(el),
+        group: groupOf(el), form: formOf(el),
         multiple: !!el.multiple,
         files: el.type === "file" && el.files ? [...el.files].map((f) => text(f.name, 120)) : undefined,
       }));
@@ -82,7 +88,7 @@
         const type = tag === "button" || tag === "input" ? (el.type || "").toLowerCase() : "";
         const label = tag === "input" ? text(el.value || el.getAttribute("aria-label") || "", 120) : labelOf(el);
         const inline = [el.getAttribute("onclick"), el.getAttribute("formaction")].join(" ");
-        return { tag, type, label, in_form: !!(el.form || el.closest("form")),
+        return { tag, type, label, in_form: !!(el.form || el.closest("form")), form: formOf(el),
                  inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline) };
       });
     emit("FIELDS", { path: location.pathname, fields, controls });

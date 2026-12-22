@@ -51,6 +51,11 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
             ok.append(f)
         else:
             foreign.append(f)
+    # A newsletter box in the footer or a search box in the header is not part of
+    # the application: never put candidate details there (unless it's all there is).
+    if any(f.landmark is None for f in ok):
+        foreign += [f for f in ok if f.landmark is not None]
+        ok = [f for f in ok if f.landmark is None]
     if foreign and not ok:
         host = next((frame_host(f) for f in foreign if frame_host(f)), None)
         if host:
