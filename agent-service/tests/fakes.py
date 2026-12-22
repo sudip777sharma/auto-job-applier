@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app.browser.gateway import ToolSpec
+from app.browser.policy import ARM_KEY, RELEASE_KEY
 
 
 @dataclass
@@ -67,7 +68,7 @@ class FakePage:
     inventory: list[dict] | None = None  # what the harness init script would report
     controls: list[dict] | None = None  # buttons as the harness reports them (tag, type, label, in_form, inline_submit)
     recorded: list[dict] = field(default_factory=list)  # harness [AJA-REC] events
-    armed: bool = False  # the harness's send barrier (F24 arms, F23 releases)
+    armed: bool = False  # the harness's send barrier (ScrollLock arms, Pause releases)
     barrier_log: list[str] = field(default_factory=list)  # [AJA-BARRIER] / [AJA-BLOCKED] console lines
 
     def send(self, how: str = "form.submit()") -> bool:
@@ -214,8 +215,11 @@ class FakeMcp:
             lines += [f"[INFO] {line} @ :1" for line in self.page.barrier_log]
             return "### Result\nTotal messages: %d\n\n" % len(lines) + "\n".join(lines)
         if name == "browser_press_key":
-            if arguments.get("key") in {"F24", "F23"}:
-                self.page.armed = arguments["key"] == "F24"
+            key = arguments.get("key", "")
+            if not playwright_knows(key):  # as strict as the real browser: F23 is "Unknown key"
+                return f'### Error\nError: keyboard.press: Unknown key: "{key}"'
+            if key in {ARM_KEY, RELEASE_KEY}:
+                self.page.armed = key == ARM_KEY
                 self.page.barrier_log.append("[AJA-BARRIER] " + json.dumps({"armed": self.page.armed, "path": "/", "t": 0}))
             return "### Result\nPressed"
         if name == "browser_wait_for":
@@ -223,6 +227,29 @@ class FakeMcp:
         if name == "browser_take_screenshot":
             return "### Result\nScreenshot saved"
         raise AssertionError(f"unexpected tool {name}")
+
+
+# Every key name Playwright 1.57's US keyboard accepts (playwright-core lib/server/input.js,
+# buildLayoutClosure over usKeyboardLayout.js): codes, the four modifier aliases and Enter's,
+# and the character each key types with and without Shift. Anything else is "Unknown key".
+_NAMED_KEYS = frozenset("""
+Alt AltGraph AltLeft AltRight ArrowDown ArrowLeft ArrowRight ArrowUp Backquote Backslash Backspace BracketLeft
+BracketRight CapsLock Comma ContextMenu Control ControlLeft ControlRight Delete Digit0 Digit1 Digit2 Digit3 Digit4
+Digit5 Digit6 Digit7 Digit8 Digit9 End Enter Equal Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Home Insert KeyA
+KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX
+KeyY KeyZ Meta MetaLeft MetaRight Minus NumLock Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7
+Numpad8 Numpad9 NumpadAdd NumpadDecimal NumpadDivide NumpadEnter NumpadMultiply NumpadSubtract PageDown PageUp
+Pause Period PrintScreen Quote ScrollLock Semicolon Shift ShiftLeft ShiftRight Slash Space Tab ControlOrMeta
+""".split())
+_TYPED = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789`~!@#$%^&*()-_=+[]{}\\|;:'\",.<>/? \n\r")
+
+
+def playwright_knows(key: str) -> bool:
+    """Whether Playwright's keyboard.press accepts ``key``, including combinations like Shift+A."""
+    if not key:
+        return False
+    parts = [key] if key == "+" else key.split("+")
+    return all(p in _NAMED_KEYS or (len(p) == 1 and p in _TYPED) for p in parts)
 
 
 def _same_group(page: FakePage, a: El, b: El) -> bool:

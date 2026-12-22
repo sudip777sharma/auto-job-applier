@@ -41,7 +41,7 @@ class HarnessEvents:
     actions: list[dict] = field(default_factory=list)
     controls: list["InventoryControl"] = field(default_factory=list)
     inventory_path: str | None = None  # location.pathname the latest inventory was taken on
-    barrier: list[dict] = field(default_factory=list)  # {"armed", "path", "t"} each time F24/F23 was seen
+    barrier: list[dict] = field(default_factory=list)  # {"armed", "path", "t"} each time ScrollLock/Pause was seen
     blocked: list[dict] = field(default_factory=list)  # {"how", "detail", "path", "t"} sends the barrier stopped
 
 

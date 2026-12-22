@@ -46,12 +46,15 @@
   } catch (_) { /* a frozen prototype: every handler then counts as unknown below */ }
   const wrapped = EventTarget.prototype.addEventListener !== addListener;
 
-  // Send barrier. Before pressing a Next button the agent presses F24 (a real key press,
+  // Send barrier. Before pressing a Next button the agent presses ScrollLock (a real key press,
   // which page scripts can't fake: their events are untrusted), and from then on this
   // document can't send anything: no form submission by any route, no fetch, XHR or beacon
-  // that isn't a plain read. F23 releases it, just before an approved submit. The user is
+  // that isn't a plain read. Pause releases it, just before an approved submit. The user is
   // told whenever it stops something. A page that sets out to defeat it can (it runs in
   // the same world); this is a second line behind asking the user, not a guarantee.
+  // Keys Playwright can press (it knows F1 to F12 only) that type nothing and that pages
+  // rarely use. They must match ARM_KEY and RELEASE_KEY in app/browser/gateway.py.
+  const ARM = "ScrollLock", RELEASE = "Pause";
   let armed = false;
   const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
   const block = (how, detail) => {
@@ -62,8 +65,8 @@
     try { console.info("[AJA-BARRIER] " + JSON.stringify({ armed, path: location.pathname, t: Date.now() })); } catch (_) { /* */ }
   };
   addListener.call(window, "keydown", (e) => {
-    if (!e.isTrusted || (e.key !== "F24" && e.key !== "F23")) return;
-    armed = e.key === "F24";
+    if (!e.isTrusted || (e.key !== ARM && e.key !== RELEASE)) return;
+    armed = e.key === ARM;
     e.stopImmediatePropagation();
     e.preventDefault();
     announce();

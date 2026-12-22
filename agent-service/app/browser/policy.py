@@ -25,10 +25,16 @@ HARNESS_TOOLS = frozenset(
         "browser_take_screenshot",
         "browser_tabs",
         "browser_console_messages",
-        # Only ever F24 and F23, to arm and release the harness's send barrier (gateway.py).
+        # Only ever ScrollLock and Pause, to arm and release the harness's send barrier (gateway.py).
         "browser_press_key",
     }
 )
+
+# The send barrier's keys (browser-harness/aja-harness.js). Playwright knows F1 to F12 only, so
+# keys like F23 fail with "Unknown key"; these two exist on every Playwright keyboard and type nothing.
+ARM_KEY = "ScrollLock"
+RELEASE_KEY = "Pause"
+BARRIER_KEYS = frozenset({ARM_KEY, RELEASE_KEY})
 
 # The subset a language model may ever request: observation only. Anything
 # that changes the page goes through the planner and the gateway.

@@ -940,12 +940,12 @@ async def test_s2_after_next_the_barrier_is_armed_before_the_click(profile, uplo
     _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {ask["questions"][0]["ref"]: "next"}}))
     assert ask["kind"] == "approve_submit"
     names = [(c[0], c[1].get("key")) for c in mcp.calls if c[0] in {"browser_press_key", "browser_click"}]
-    assert names.index(("browser_press_key", "F24")) < names.index(("browser_click", None))
+    assert names.index(("browser_press_key", "ScrollLock")) < names.index(("browser_click", None))
     # One-page form: still armed on the review; the approved submit releases it first, then sends.
     await run(mcp, upload_root, profile, saver, Command(resume={"approve": True, "nonce": ask["nonce"]}))
-    assert names[-1] != ("browser_press_key", "F23")
+    assert names[-1] != ("browser_press_key", "Pause")
     tail = [(c[0], c[1].get("key")) for c in mcp.calls if c[0] in {"browser_press_key", "browser_click"}][-2:]
-    assert tail == [("browser_press_key", "F23"), ("browser_click", None)] and "Sent count 1" in page.texts
+    assert tail == [("browser_press_key", "Pause"), ("browser_click", None)] and "Sent count 1" in page.texts
 
 
 async def test_s2_the_answer_is_remembered_for_the_site_and_step(pg, profile, upload_root):
@@ -964,7 +964,7 @@ async def test_s2_the_answer_is_remembered_for_the_site_and_step(pg, profile, up
     assert ask["kind"] == "approve_submit"
     ask, mcp = await once("b")  # another application on the same site: not asked again
     assert ask["kind"] == "approve_submit"
-    assert ("browser_press_key", {"key": "F24"}) in mcp.calls
+    assert ("browser_press_key", {"key": "ScrollLock"}) in mcp.calls
 
 
 @pytest.mark.parametrize("report, why", [

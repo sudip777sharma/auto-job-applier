@@ -1,5 +1,5 @@
 // Loads the harness before the page's scripts (as --init-script does), optionally arms the send
-// barrier with a trusted F24 key press (what the agent does through Playwright), presses #c,
+// barrier with a trusted ScrollLock key press (what the agent does through Playwright), presses #c,
 // waits, and prints what was sent and what the harness blocked. Usage:
 //   node barrier_check.cjs <page.html> <aja-harness.js> <arm: 0|1>
 // jsdom runs real JavaScript but is not a browser: no layout, so CSS transitions never end.
@@ -37,13 +37,13 @@ const dom = new JSDOM(fs.readFileSync(page, "utf8"), {
 });
 setTimeout(() => {
   const w = dom.window;
-  if (arm === "1") fireAnEvent("keydown", idl.implForWrapper(w.document.body), KeyboardEvent, { key: "F24", bubbles: true });
+  if (arm === "1") fireAnEvent("keydown", idl.implForWrapper(w.document.body), KeyboardEvent, { key: "ScrollLock", bubbles: true });
   // A page script trying to release (or arm) the barrier itself: its events are untrusted.
   if (arm === "fake-release") {
-    fireAnEvent("keydown", idl.implForWrapper(w.document.body), KeyboardEvent, { key: "F24", bubbles: true });
-    w.eval('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "F23", bubbles: true}))');
+    fireAnEvent("keydown", idl.implForWrapper(w.document.body), KeyboardEvent, { key: "ScrollLock", bubbles: true });
+    w.eval('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Pause", bubbles: true}))');
   }
-  if (arm === "fake-arm") w.eval('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "F24", bubbles: true}))');
+  if (arm === "fake-arm") w.eval('document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "ScrollLock", bubbles: true}))');
   w.document.getElementById("c").click();
   setTimeout(() => { process.stdout.write(JSON.stringify({ sent, blocked, barrier })); process.exit(0); }, 400);
 }, 100);

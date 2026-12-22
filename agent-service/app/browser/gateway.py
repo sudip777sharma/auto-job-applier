@@ -20,8 +20,10 @@ from typing import Any, Protocol
 
 from app.browser import policy
 from app.browser.snapshot import FIELD_ROLES, AriaNode, PageSnapshot, parse_tool_response
-from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PolicyViolation, SubmitAlreadyAttempted,
-                             ToolCallFailed, ToolUnavailable)
+from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PolicyViolation,
+                             SubmitAlreadyAttempted, ToolCallFailed, ToolUnavailable)
+
+ARM_KEY, RELEASE_KEY = policy.ARM_KEY, policy.RELEASE_KEY
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +201,8 @@ class BrowserGateway:
 
     async def _call(self, name: str, arguments: dict[str, Any]) -> str:
         policy.check_tool(name)
+        if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS:
+            raise PolicyViolation("the agent only presses the send barrier's two keys")
         if name not in self._tools:
             raise ToolUnavailable(f"Tool {name} was not offered by the MCP server")
         started = time.perf_counter()
@@ -223,6 +227,11 @@ class BrowserGateway:
     async def snapshot(self) -> PageSnapshot:
         text = await self._call("browser_snapshot", {})
         snap = parse_tool_response(text)
+        if (snap.url or "").startswith(("chrome-error:", "about:neterror")):
+            # The browser's own "This site can't be reached" page: the site's page didn't load.
+            # Not a site, so the URL policy doesn't apply; the caller tells the user in plain words.
+            self._last_snapshot = None
+            raise PageDidNotLoad("the site's page didn't load", detail={"url": snap.url})
         if snap.url and snap.url != "about:blank":
             # The page may have redirected somewhere we never approved. A blank page is
             # where a fresh browser starts (after a restart); it is no site.
@@ -280,19 +289,19 @@ class BrowserGateway:
         return len(events), (events[-1]["armed"] if events else None)
 
     async def arm_barrier(self) -> bool:
-        """Press F24, which only a real key press can send, so the harness stops this page from
+        """Press ScrollLock, which only a real key press can send, so the harness stops this page from
         sending anything until it is released. True only when the harness answered."""
         if "browser_press_key" not in self._tools or "browser_console_messages" not in self._tools:
             return False
         before, _ = await self._barrier_events()
-        await self._call("browser_press_key", {"key": "F24"})
+        await self._call("browser_press_key", {"key": ARM_KEY})
         after, armed = await self._barrier_events()
         return after > before and armed is True
 
     async def release_barrier(self) -> None:
-        """Press F23: an approved submit may send. A page that was never armed ignores it."""
+        """Press Pause: an approved submit may send. A page that was never armed ignores it."""
         if "browser_press_key" in self._tools:
-            await self._call("browser_press_key", {"key": "F23"})
+            await self._call("browser_press_key", {"key": RELEASE_KEY})
 
     async def blocked_sends(self) -> list[dict[str, Any]]:
         from app.browser.observer import parse_console
