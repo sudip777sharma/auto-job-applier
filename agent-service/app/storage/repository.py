@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from app.core.errors import AgentError
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 
-MIGRATIONS = ("001_core.sql",)
+MIGRATIONS = ("001_core.sql", "002_product.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 
@@ -59,7 +59,32 @@ def migrate(conn: psycopg.Connection) -> list[str]:
             conn.execute(sql)
             conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
             applied.append(name)
+    _enable_pgvector(conn)
     return applied
+
+
+def _enable_pgvector(conn: psycopg.Connection) -> bool:
+    """Add a pgvector column when the extension is available; keep going without it.
+
+    Creating the extension needs privileges the app role may not have, so
+    failure here is expected on some installs. Retrieval then falls back to
+    cosine similarity over the portable REAL[] column.
+    """
+    try:
+        with conn.transaction():
+            conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    except psycopg.Error:
+        pass
+    if not has_pgvector(conn):
+        return False
+    with conn.transaction():
+        conn.execute("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_vec vector")
+    return True
+
+
+def has_pgvector(conn: psycopg.Connection) -> bool:
+    row = conn.execute("SELECT to_regtype('vector') IS NOT NULL AS ok").fetchone()
+    return bool(row and row["ok"])
 
 
 # ----------------------------------------------------------------------------- facts
@@ -132,7 +157,7 @@ def start_application(conn: psycopg.Connection, *, task_id: str, job_id: int) ->
             """
             SELECT a.task_id, j.source, a.status FROM applications a JOIN jobs j ON j.id = a.job_id
             WHERE j.canonical_key = (SELECT canonical_key FROM jobs WHERE id = %s)
-              AND a.job_id <> %s AND a.status NOT IN ('cancelled', 'failed')
+              AND a.job_id <> %s AND a.status NOT IN ('cancelled', 'failed', 'withdrawn')
             LIMIT 1
             """,
             (job_id, job_id),
@@ -141,7 +166,7 @@ def start_application(conn: psycopg.Connection, *, task_id: str, job_id: int) ->
             raise DuplicateApplication("Same role already has an application from another source", detail=dict(twin))
         try:
             row = conn.execute(
-                "INSERT INTO applications (task_id, job_id, status) VALUES (%s, %s, 'started') RETURNING id",
+                "INSERT INTO applications (task_id, job_id, status) VALUES (%s, %s, 'preparing') RETURNING id",
                 (task_id, job_id),
             ).fetchone()
         except psycopg.errors.UniqueViolation as exc:
@@ -151,14 +176,19 @@ def start_application(conn: psycopg.Connection, *, task_id: str, job_id: int) ->
 
 
 _STATUS_FROM_WORKFLOW = {
-    "waiting_user": "waiting_user", "answered": "waiting_user", "filled": "started", "opened": "started",
-    "awaiting_approval": "awaiting_approval", "approved": "awaiting_approval", "submitted": "submitted",
+    "opened": "preparing", "filled": "preparing", "answered": "preparing", "waiting_user": "waiting_user",
+    "awaiting_approval": "ready_for_review", "approved": "ready_for_review", "submitted": "submitted",
     "submitted_unconfirmed": "submitted_unconfirmed", "cancelled": "cancelled", "stuck": "stuck",
 }
+TRACKER_STATUSES = frozenset({
+    "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",
+    "interview", "offer", "rejected", "withdrawn", "cancelled", "stuck", "failed",
+})
 
 
 def set_status(conn: psycopg.Connection, task_id: str, workflow_status: str) -> None:
-    status = _STATUS_FROM_WORKFLOW.get(workflow_status, "failed")
+    """Map a workflow status (or a tracker status set by the user) onto the tracker."""
+    status = workflow_status if workflow_status in TRACKER_STATUSES else _STATUS_FROM_WORKFLOW.get(workflow_status, "failed")
     conn.execute(
         """
         UPDATE applications SET status = %s, updated_at = now(),

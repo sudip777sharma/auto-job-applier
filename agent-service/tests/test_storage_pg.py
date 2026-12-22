@@ -23,9 +23,9 @@ def conn():
     admin = psycopg.connect(DSN, autocommit=True)
     admin.execute(f"CREATE SCHEMA {schema}")
     c = repo.connect(DSN)
-    c.execute(f"SET search_path TO {schema}")
+    c.execute(f"SET search_path TO {schema}, public")
     c.commit()
-    assert repo.migrate(c) == ["001_core.sql"]
+    assert repo.migrate(c) == ["001_core.sql", "002_product.sql"]
     yield c
     c.close()
     admin.execute(f"DROP SCHEMA {schema} CASCADE")
