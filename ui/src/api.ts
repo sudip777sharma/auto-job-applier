@@ -41,10 +41,13 @@ export interface Interrupt {
   can_take_control?: boolean;
   learned_skill?: { id: number; name: string; purpose: string; procedure: { steps: { action: string; role: string; label: string }[] }; decided?: boolean } | null;
   visual?: { agreement: number | null; only_visual: string[]; error: string | null } | null;
-  company?: string; role?: string; website?: string; page_url?: string; submit_label?: string;
+  company?: string; role?: string; website?: string; page_url?: string; page_heading?: string | null; submit_label?: string;
+  empty?: { label: string; role: string; required: boolean; section: string | null; reason: string }[];
+  on_page?: { label: string; role: string; value: string | null; section: string | null }[];
   resume?: { label: string | null; file: string | null };
   filled?: Filled[];
-  generated?: Record<string, { answer: string; evidence: Evidence[]; source: string }>;
+  generated?: Record<string, { answer: string; evidence: Evidence[]; source: string;
+    claims?: { text: string; sources: { citation: string; text: string }[] }[] }>;
   uncertain?: Filled[];
   nonce?: string;
 }

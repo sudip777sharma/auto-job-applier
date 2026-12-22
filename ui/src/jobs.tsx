@@ -166,6 +166,7 @@ function Review({ it, taskId }: { it: Interrupt; taskId: string }) {
       <table><tbody>
         <tr><th>Company</th><td>{it.company}</td></tr><tr><th>Role</th><td>{it.role}</td></tr>
         <tr><th>Website</th><td>{it.website} <span className="muted">{it.page_url}</span></td></tr>
+        <tr><th>Job on the page</th><td>{it.page_heading ?? <span className="muted">no heading</span>}</td></tr>
         <tr><th>Resume</th><td>{it.resume?.label ?? "none"} {it.resume?.file ? <span className="ok">uploaded</span> : <span className="warn">not uploaded by the agent</span>}</td></tr>
       </tbody></table>
       <h3>What the agent filled</h3>
@@ -173,8 +174,20 @@ function Review({ it, taskId }: { it: Interrupt; taskId: string }) {
         <tr key={f.ref}><td>{f.label || f.ref}</td><td>{f.value}</td>
           <td className={uncertain.has(f.ref) ? "warn" : "muted"}>{uncertain.has(f.ref) ? "check this: " : ""}{f.source}</td></tr>))}</tbody></table>
       {Object.entries(it.generated ?? {}).map(([ref, g]) => (
-        <details key={ref}><summary>Sources for generated answer ({ref})</summary>
-          {g.evidence.map((e) => <div key={e.chunk_id}><b>{e.citation}</b><pre>{e.text}</pre></div>)}</details>))}
+        <details key={ref} open><summary>Each sentence of the generated answer, with its source ({ref})</summary>
+          {(g.claims?.length ? g.claims : [{ text: g.answer, sources: g.evidence }]).map((c, i) => (
+            <div key={i}><p>{c.text}</p>{c.sources.map((e, j) => <div key={j} className="muted"><b>{e.citation}</b><pre>{e.text}</pre></div>)}</div>))}
+        </details>))}
+      {(it.empty ?? []).length > 0 && <>
+        <h3>Left empty or skipped</h3>
+        <table><tbody>{(it.empty ?? []).map((f, i) => (
+          <tr key={i}><td>{f.label || f.role}{f.required ? " (required)" : ""}</td><td className="warn">{f.reason}</td></tr>))}</tbody></table>
+      </>}
+      {(it.on_page ?? []).length > 0 && <>
+        <h3>Already on the page (not typed by the agent)</h3>
+        <table><tbody>{(it.on_page ?? []).map((f, i) => (
+          <tr key={i}><td>{f.label || f.role}</td><td>{f.value}</td></tr>))}</tbody></table>
+      </>}
       <div className="row">
         <button className="danger" disabled={busy} onClick={() => send(true)}>Submit “{it.submit_label}”</button>
         <button className="ghost" disabled={busy} onClick={() => send(false)}>Cancel</button>
