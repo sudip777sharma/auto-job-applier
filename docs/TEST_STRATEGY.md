@@ -1,28 +1,22 @@
 # Test strategy
 
-## Layers
+| Layer | Files | Needs |
+| --- | --- | --- |
+| Parser, classifier corpus, planner, verifier, policy | `test_snapshot`, `test_classifier`, `test_planner`, `test_policy` | nothing |
+| Gateway + engine on a fake MCP | `test_gateway_engine` | nothing |
+| Reasoning tasks with a scripted model, including adversarial invention attempts | `test_llm_tasks` | nothing |
+| Matching and resume selection | `test_matching` | nothing |
+| Harness script in jsdom, console parsing | `test_observer` | node + `npm install` in `browser-harness` |
+| Inventory hints, upload detection, vision cross-check | `test_inventory_vision` | nothing |
+| Storage, RAG, discovery, skills, full workflow journey, restart from Postgres checkpoint, API | `test_storage_pg`, `test_rag`, `test_discovery`, `test_skills`, `test_workflow_product`, `test_api` | `AJA_TEST_DATABASE_URL` (PostgreSQL 16, pgvector optional) |
+| Live services | `test_integration_live` (`-m integration`) | MCP, Ollama, Mirage on the laptop |
 
-| Layer | Where | Needs | Runs by default |
-| --- | --- | --- | --- |
-| Unit: parser, classifier corpus, planner, verifier, policy | `tests/test_snapshot.py`, `test_classifier.py`, `test_planner.py`, `test_policy.py` | nothing | yes |
-| Gateway + engine against a fake MCP | `tests/test_gateway_engine.py` | nothing | yes |
-| LangGraph workflow: pause, handoff, approval nonce, checkpoint resume, bounded rounds | `tests/test_workflow.py` | nothing | yes |
-| PostgreSQL: migrations, fact history, dedup, append-only audit | `tests/test_storage_pg.py` | `AJA_TEST_DATABASE_URL` | when set |
-| Live services: real MCP fill on the test page, Qwen JSON round trip, Mirage load | `tests/test_integration_live.py` | laptop services | `-m integration` |
-
-## Rules
-
-- Synthetic candidate data only. The fixtures use `Demo Candidate` / `candidate@example.com`.
-- No test needs a live job portal or account.
-- The fake MCP is a double, not a browser: it does not run page JavaScript. Anything that depends on site scripts belongs in the integration layer.
-- Adversarial cases live next to the feature they attack: injected instructions in page text, forged YAML in text nodes, URL tricks, path traversal and symlink escape, replayed approval nonce, relayed declaration answers.
+Synthetic candidate data only. No test touches a live job site or account.
 
 ## Commands
 
 ```
 cd agent-service
-python -m pytest                     # unit + fake-browser + workflow
-AJA_TEST_DATABASE_URL=postgresql://USER:PASS@localhost:5432/aja_test python -m pytest
-python -m pytest -m integration      # on the laptop, with MCP, Ollama, test page running
-python ../benchmark/plan_benchmark.py
+python -m pytest                                   # everything except live services
+python -m pytest -m integration                    # on the laptop
 ```

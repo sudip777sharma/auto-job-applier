@@ -1,0 +1,22 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; color: #1f2328; background: #f6f7f9; }
+header { display: flex; gap: 4px; padding: 8px 16px; background: #1f2937; flex-wrap: wrap; }
+header button { background: transparent; color: #d1d5db; border: 0; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+header button.on { background: #374151; color: #fff; }
+main { padding: 16px; max-width: 1200px; margin: 0 auto; }
+section { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; }
+h2 { font-size: 16px; margin: 4px 0 10px; } h3 { font-size: 14px; margin: 10px 0 6px; }
+table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 6px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
+input, select, textarea { font: inherit; padding: 5px 7px; border: 1px solid #cbd2d9; border-radius: 6px; }
+textarea { width: 100%; min-height: 60px; }
+button.act { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button.act:disabled { opacity: .5; cursor: default; }
+button.ghost { background: #fff; border: 1px solid #cbd2d9; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button.danger { background: #b91c1c; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.muted { color: #6b7280; } .ok { color: #047857; } .bad { color: #b91c1c; } .warn { color: #b45309; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2ff; font-size: 12px; }
+.banner { background: #fef3c7; border: 1px solid #f59e0b; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }
+.err { background: #fee2e2; border: 1px solid #fca5a5; padding: 8px 12px; border-radius: 8px; margin: 8px 0; }
+details summary { cursor: pointer; } pre { white-space: pre-wrap; font-size: 12px; margin: 4px 0; }
+.score { font-weight: 600; font-variant-numeric: tabular-nums; }

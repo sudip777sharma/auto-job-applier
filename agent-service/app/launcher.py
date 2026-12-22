@@ -84,6 +84,23 @@ async def check_services(s: Settings, runtime: Any = None) -> dict[str, Any]:
     return out
 
 
+def build_ui(s: Settings) -> bool:
+    """Build the React UI once if it isn't built yet (needs Node.js/npm)."""
+    if (s.ui_dist / "index.html").exists():
+        return True
+    npm = shutil.which("npm")
+    ui_dir = s.ui_dist.parent
+    if npm is None or not (ui_dir / "package.json").exists():
+        log.warning("UI not built and npm not found; the API still works at /docs")
+        return False
+    log.info("building the UI (first run only)")
+    for cmd in ([npm, "ci"] if (ui_dir / "package-lock.json").exists() else [npm, "install"]), [npm, "run", "build"]:
+        if subprocess.run(cmd, cwd=ui_dir).returncode != 0:
+            log.error("UI build failed: %s", " ".join(cmd))
+            return False
+    return True
+
+
 def start_mcp(s: Settings) -> subprocess.Popen | None:
     npx = shutil.which("npx")
     if npx is None:
@@ -144,6 +161,8 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     s = get_settings()
 
+    if not args.check:
+        build_ui(s)
     health = asyncio.run(check_services(s))
     if args.check:
         _print(health)

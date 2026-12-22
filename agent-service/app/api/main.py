@@ -425,6 +425,8 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]]) -> FastAPI:
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str) -> FileResponse:
+            if path.startswith("api/"):
+                raise HTTPException(404, "no such API route")
             return FileResponse(dist / "index.html")
 
     return app

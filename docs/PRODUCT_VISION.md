@@ -20,4 +20,4 @@ A local-first assistant that does the repetitive part of job applications and le
 
 ## Status
 
-See `IMPLEMENTATION_PLAN.md` for what exists today. This file describes intent, not capability.
+See `IMPLEMENTATION_PLAN.md` and `COMPATIBILITY.md` for what exists today and what has been verified. This file describes intent, not capability.

@@ -14,3 +14,16 @@ Measured (cloud VM, 4 vCPU Xeon 2.1 GHz):
 Not measured: anything involving a real browser, Qwen3 4B or Mirage. The cloud network blocked browser downloads, the Ollama registry and Hugging Face.
 
 Bugs found by tests and fixed: `-` stripped from experience ranges before parsing; an empty resume dict made LangGraph resume nothing; the review only listed the last round's fields.
+
+## 2026-12-22, second session (cloud; same branch)
+
+Built: product schema (migration 002), document ingestion and hybrid RAG, Qwen reasoning service with grounding check, matching and resume selection, discovery adapters and service, domain approvals, browser harness + console observer, skill registry and executor, Mirage observer, full workflow wiring (model hints, grounded answers, upload, handoff learning, tracker, Postgres checkpoints), FastAPI API, React UI, launcher, `start.bat`.
+
+Measured in the cloud (4 vCPU Xeon, PostgreSQL 16 + pgvector 0.6):
+- 172 tests: 169 pass, 3 live-service tests deselected.
+- Retrieval over 320 chunks: keyword median 3.1 ms, hybrid with pgvector 4.0 ms (embedding time excluded).
+- Full synthetic application journey: 3 model calls (field mapping, one answer, one procedure).
+
+Not measured: Qwen and embedding latency, Mirage latency and accuracy, real browser timings, RAM. These need the laptop.
+
+Bugs found and fixed: migration left an implicit transaction open and blocked the next ALTER TABLE; slotted dataclasses serialized with `__dict__`; magnitude suffixes ("1M") escaped the number check; a job URL with no listings stored nothing.
