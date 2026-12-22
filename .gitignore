@@ -1,0 +1,79 @@
+﻿# Java
+backend/target/
+
+# Python
+**/.venv/
+**/__pycache__/
+*.pyc
+
+# Node
+**/node_modules/
+**/dist/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Browser data and authentication
+browser/profiles/
+browser/downloads/
+**/.auth/
+
+# Private user data
+data/private/
+storage/private/
+
+# Logs and generated files
+*.log
+logs/
+playwright-report/
+test-results/
+
+# IDE
+.idea/
+.vscode/
+
+browser/outputs/
+
+# Whole browser working dir (profiles hold cookies, saved logins, history)
+browser/
+
+# Personal screenshots
+agent-service/sample-screen.png
+**/screenshots/
+**/*screen*.png
+
+# Resumes and personal documents
+*.pdf
+*.docx
+*.doc
+**/*resume*
+**/*Resume*
+**/*cv.*
+!agent-service/test-pages/job-application.html
+
+# Keys and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials*.json
+secrets*.json
+service-account*.json
+*.secret
+.npmrc
+.pypirc
+
+# Local databases and benchmark outputs
+*.db
+*.sqlite
+*.sqlite3
+benchmark/results*/
+benchmark/*.json
+benchmark/*.csv
+
+# Claude Code local settings
+.claude/settings.local.json

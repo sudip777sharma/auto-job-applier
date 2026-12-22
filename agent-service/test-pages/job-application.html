@@ -1,0 +1,67 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+    <title>Auto Job Applier Test Form</title>
+    <meta charset="UTF-8">
+</head>
+<body>
+    <h1>Job Application Form</h1>
+
+    <form id="application">
+
+        <label for="name">Full Name</label>
+        <input id="name" name="name" type="text">
+        <br><br>
+
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email">
+        <br><br>
+
+        <label for="experience">Years of Experience</label>
+        <input id="experience" name="experience" type="number">
+        <br><br>
+
+        <label for="location">Preferred Location</label>
+        <select id="location" name="location">
+            <option value="">Select</option>
+            <option value="Pune">Pune</option>
+            <option value="Bengaluru">Bengaluru</option>
+        </select>
+        <br><br>
+
+        <label for="java">Java</label>
+        <input id="java" type="checkbox">
+        <br>
+
+        <label for="spring">Spring Boot</label>
+        <input id="spring" type="checkbox">
+        <br><br>
+
+        <label for="notice">Notice Period</label>
+        <input id="notice" type="text">
+        <br><br>
+
+        <label for="resume">Upload Resume</label>
+        <input id="resume" type="file">
+        <br><br>
+
+        <label for="reason">Why are you interested?</label>
+        <textarea id="reason"></textarea>
+        <br><br>
+
+        <button type="submit">Submit Application</button>
+
+    </form>
+
+    <p id="result"></p>
+
+    <script>
+        document.getElementById("application")
+            .addEventListener("submit", function(event) {
+                event.preventDefault();
+                document.getElementById("result").textContent =
+                    "Test submission successful";
+            });
+    </script>
+</body>
+</html>
