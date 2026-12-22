@@ -1,0 +1,148 @@
+// Renders the floating island (src/island.tsx) in jsdom against a scripted /api/auto/state, and
+// checks what it shows and what it sends. Not a real window: island.py's sizing and staying on top
+// are tested in agent-service/tests/test_island.py. Run by agent-service/tests/test_island_ui.py:
+//   node ui/test/island_check.mjs <path to jsdom>
+import { build } from "esbuild";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const { JSDOM } = require(process.argv[2]);
+
+const bundle = await build({
+  stdin: { contents: 'import { createRoot } from "react-dom/client"; import { act } from "react"; import { Island } from "./src/island";' +
+    'import { createElement } from "react"; globalThis.__mount = (el) => act(() => createRoot(el).render(createElement(Island)));' +
+    'globalThis.__act = act;', resolveDir: path.join(here, ".."), loader: "tsx" },
+  bundle: true, write: false, format: "iife", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' },
+  loader: { ".css": "empty" },
+});
+
+const results = [];
+const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: ok ? "" : String(detail).slice(0, 300) });
+
+function world(states) {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: "http://127.0.0.1:8000/#island", runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window;
+  const sent = [], fits = [];
+  let i = 0, quit = 0, down = false;
+  w.IS_REACT_ACT_ENVIRONMENT = true;
+  w.MessageChannel = MessageChannel;  // jsdom has none; React's act() needs one
+  w.pywebview = { api: { fit: (a, b) => fits.push([a, b]), quit: () => { quit += 1; } } };
+  w.fetch = async (url, init = {}) => {
+    if (down) throw new TypeError("Failed to fetch");
+    if ((init.method ?? "GET") === "POST") { sent.push({ url, body: JSON.parse(init.body) }); i = Math.min(i + 1, states.length - 1); }
+    const body = url.startsWith("/api/auto/state") ? states[i] : { ok: true };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  w.eval(bundle.outputFiles[0].text);
+  return { w, sent, fits, get quit() { return quit; }, goDown() { down = true; }, advance() { i = Math.min(i + 1, states.length - 1); } };
+}
+
+const base = { url: "", steps: [{ text: "Picking your resume and filling the form", started: 100 }], message: "", saved: [], restored: false,
+  busy: false, now: 125, job: { title: "Java Developer", company: "Acme", score: 80, reasons: [], missing: [], errors: [] }, interrupt: null, control: false };
+const ask = { ...base, phase: "ask", steps: [...base.steps, { text: "Waiting for your answers", started: 130 }], interrupt: { kind: "needs_input", task_id: "t", questions: [
+  { ref: "e6", label: "Notice period (in days)", role: "textbox", options: [], outcome: "needs_user", reason: "not in your profile", proposed: null,
+    memory: { kind: "fact", key: "notice_period_days", default: true, sensitive: false } },
+  { ref: "e7", label: "I agree to the privacy notice", role: "checkbox", options: [], outcome: "user_only", reason: "a declaration", proposed: null }] } };
+const review = { ...base, phase: "review", interrupt: { kind: "approve_submit", task_id: "t", nonce: "n1", submit_label: "Submit application",
+  filled: [{ ref: "e5", label: "Full Name", value: "Demo Candidate", source: "profile" },
+           { ref: "e8", label: "Why us?", value: "I built REST APIs.", source: "generated:confirmed" }],
+  resume: { label: "Backend resume v1", file: "cv.pdf" }, empty: [], uncertain: [] } };
+const tick = async (w, ms = 1100) => { await w.__act(async () => { await new Promise((r) => w.setTimeout(r, ms)); }); };
+const text = (w) => w.document.body.textContent;
+const button = (w, label) => [...w.document.querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+const click = async (w, label) => { const b = button(w, label); if (!b) throw new Error(`no button ${label}: ${text(w)}`); await w.__act(async () => { b.click(); }); await tick(w, 50); };
+const type = async (w, el, value) => {
+  await w.__act(async () => {
+    const set = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value").set;
+    set.call(el, value); el.dispatchEvent(new w.Event("input", { bubbles: true }));
+  });
+};
+
+// 1. Small while working: one line, blue, with a clock; no question, no submit button.
+{
+  const t = world([{ ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  const pill = t.w.document.querySelector(".pill");
+  check("working: a one-line pill", pill && !t.w.document.querySelector(".panel"), text(t.w));
+  check("working: blue", pill?.dataset.tone === "work", pill?.dataset.tone);
+  check("working: says what it does", text(t.w).includes("Filling the form"), text(t.w));
+  check("working: shows the time on the step", pill?.querySelector("time")?.textContent === "0:25", pill?.querySelector("time")?.textContent);
+  check("working: the window is sized to the pill", t.fits.length > 0, JSON.stringify(t.fits));
+  check("the island is a drag region", pill?.classList.contains("pywebview-drag-region"));
+}
+
+// 2. Opens by itself when it needs an answer; one question at a time; remember box; closes when work goes on.
+{
+  const t = world([{ ...base, phase: "working" }, ask, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  t.advance(); await tick(t.w);
+  const head = t.w.document.querySelector(".state");
+  check("ask: opened by itself", t.w.document.querySelector(".panel"), text(t.w));
+  check("ask: yellow", head?.dataset.tone === "you", head?.dataset.tone);
+  check("ask: one question at a time", text(t.w).includes("Question 1 of 2") && !text(t.w).includes("privacy notice"), text(t.w));
+  check("ask: remember box, ticked by default", t.w.document.querySelector(".keep input")?.checked === true);
+  await type(t.w, t.w.document.querySelector("#a-e6"), "60 days");
+  await click(t.w, "Next");
+  check("ask: second question says to take control", text(t.w).includes("I agree to the privacy notice") && text(t.w).includes("Take control"), text(t.w));
+  check("ask: nothing sent before the last question", t.sent.length === 0, JSON.stringify(t.sent));
+  await click(t.w, "Continue");
+  const reply = t.sent.at(-1);
+  check("ask: answers and the remember choice are sent together", reply?.url === "/api/auto/reply" && reply.body.answers.e6 === "60 days" && reply.body.remember.includes("e6"), JSON.stringify(reply));
+  await tick(t.w);
+  check("ask: closes again when work goes on", t.w.document.querySelector(".pill") && !t.w.document.querySelector(".panel"), text(t.w));
+}
+
+// 3. Take control: shrinks to "You have control" with Resume; Resume sends resume.
+{
+  const t = world([ask, { ...ask, control: true }, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  await click(t.w, "Take control");
+  check("take control: asks the app", t.sent.at(-1)?.url === "/api/auto/control" && t.sent.at(-1)?.body.action === "take", JSON.stringify(t.sent));
+  check("take control: shrinks to You have control", text(t.w).includes("You have control") && t.w.document.querySelector(".pill") && !t.w.document.querySelector(".panel"), text(t.w));
+  check("take control: a Resume button", !!button(t.w, "Resume"), text(t.w));
+  await click(t.w, "Resume");
+  check("resume: asks the app to carry on", t.sent.at(-1)?.body.action === "resume", JSON.stringify(t.sent.at(-1)));
+}
+
+// 4. Review: every value, drafts editable, nothing sent until the submit button; an edit is typed in first.
+{
+  const t = world([review, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("review: opened by itself", t.w.document.querySelector(".panel"), text(t.w));
+  check("review: every value and the resume", text(t.w).includes("Demo Candidate") && text(t.w).includes("cv.pdf"), text(t.w));
+  check("review: nothing sent yet", t.sent.length === 0);
+  const area = t.w.document.querySelector("textarea");
+  check("review: a drafted answer is editable", area?.value === "I built REST APIs.", area?.value);
+  await t.w.__act(async () => {
+    Object.getOwnPropertyDescriptor(t.w.HTMLTextAreaElement.prototype, "value").set.call(area, "I build payment services.");
+    area.dispatchEvent(new t.w.Event("input", { bubbles: true }));
+  });
+  check("review: after an edit there is no submit button", !button(t.w, "Submit application") && !!button(t.w, "Type my changes"), text(t.w));
+  await click(t.w, "Type my changes");
+  check("review: the edit is sent to be typed in, not an approval", t.sent.at(-1)?.body.edits?.e8 === "I build payment services." && t.sent.at(-1)?.body.approve === undefined, JSON.stringify(t.sent.at(-1)));
+}
+{
+  const t = world([review, { ...base, phase: "done", message: "Submitted. The page confirmed it." }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  await click(t.w, "Submit application");
+  check("review: the submit button approves", t.sent.at(-1)?.body.approve === true, JSON.stringify(t.sent));
+  await tick(t.w);
+  const head = t.w.document.querySelector(".state");
+  check("done: green and open", head?.dataset.tone === "done" && text(t.w).includes("Submitted"), text(t.w));
+}
+
+// 5. Stopped is red; the practice job is not in the island; the island closes when the app is gone.
+{
+  const t = world([{ ...base, phase: "failed", message: "The job page couldn't be read." }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("failed: red", t.w.document.querySelector(".state")?.dataset.tone === "bad", text(t.w));
+  check("no practice job in the island", !/practice/i.test(text(t.w)), text(t.w));
+  t.goDown(); await tick(t.w, 9000);
+  check("the island closes when the app is gone", t.quit >= 1, t.quit);
+}
+
+for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);
+process.exit(results.every((r) => r.ok) ? 0 : 1);

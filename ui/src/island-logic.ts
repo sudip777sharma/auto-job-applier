@@ -1,0 +1,63 @@
+// What the floating island shows and when it opens, kept apart from React so it can be tested alone
+// (ui/test/island_check.mjs). The island itself is ui/src/island.tsx, in its own window (app/island.py).
+
+export type Phase = "idle" | "working" | "ask" | "review" | "done" | "failed" | "scored";
+// Blue is working, yellow needs the user, green finished, red stopped.
+export type Tone = "work" | "you" | "done" | "bad";
+
+export interface Step { text: string; started: number; ended?: number }
+
+// The steps the app writes, said in a few words for the one-line island.
+const SHORT: Record<string, string> = {
+  "Reading the job and scoring it against your profile": "Reading the job",
+  "Picking your resume and filling the form": "Filling the form",
+  "Writing the answers from your resume": "Writing your answers",
+  "Typing in the answers and checking the form": "Typing your answers",
+  "Typing in your changes": "Typing your changes",
+  "Reading the page you left and carrying on": "Carrying on",
+  "Waiting for your answers": "I need you",
+  "Waiting for your approval": "Check, then send",
+};
+
+export function short(text: string | undefined): string {
+  return text ? SHORT[text] ?? text : "Working";
+}
+
+export function tone(phase: Phase, control: boolean): Tone {
+  if (control || phase === "ask" || phase === "review") return "you";
+  if (phase === "failed") return "bad";
+  if (phase === "done" || phase === "scored") return "done";
+  return "work";
+}
+
+export function title(phase: Phase, message: string, steps: Step[], control: boolean): string {
+  if (control) return "You have control";
+  switch (phase) {
+    case "idle": return "Ready";
+    case "working": return short(steps.at(-1)?.text);
+    case "ask": return "I need you";
+    case "review": return "Check, then send";
+    case "failed": return "Stopped";
+    case "scored": return "Scored";
+    case "done":
+      return /^Submitted/.test(message) ? "Submitted" : /^Cancelled/.test(message) ? "Not sent" : "Finished";
+  }
+}
+
+// The island opens by itself when it needs the user or has a result, and closes again when the work
+// goes on. Between phase changes it keeps whatever the user chose (open or small). null means "keep".
+export function openOnChange(before: Phase | null, now: Phase): boolean | null {
+  if (before === now) return null;
+  if (now === "working" || now === "idle") return false;
+  return true;
+}
+
+// The clock on the one-line island: time spent on the current step.
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+// The island is the product's own window; if the app stops answering this many polls in a row
+// (one a second), the island closes itself.
+export const GONE_AFTER = 8;

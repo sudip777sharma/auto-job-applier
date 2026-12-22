@@ -5,16 +5,17 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
 
 interface Step { text: string; started: number; ended?: number }
-interface AutoState {
+export interface AutoState {
   phase: "idle" | "working" | "ask" | "review" | "done" | "failed" | "scored";
   url: string; steps: Step[]; message: string; saved: string[]; restored: boolean; busy: boolean; now: number;
   job: { title: string; company: string; score: number | null; reasons: string[]; missing: string[]; errors: string[]; resume?: string } | null;
   interrupt: Interrupt | null;
+  control?: boolean; island?: boolean;
 }
 
 const secs = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 const ENDED = new Set(["done", "failed", "scored"]);
-const NEXT_CHOICES: Record<string, string> = {
+export const NEXT_CHOICES: Record<string, string> = {
   next: "It only moves to the next step: press it, and remember that for this site",
   submit: "It sends the application: show me the review first",
 };
@@ -46,6 +47,7 @@ export function Home({ onDetails }: { onDetails: () => void }) {
   return (
     <div className="home">
       {notice && <section className="bad">{notice}</section>}
+      {s.island && <section className="soft">The panel is floating at the top of your screen. You can answer there or here.</section>}
       {s.restored && <section className="warn">The app restarted while this was waiting for you. The form is opened again before anything is typed or sent.</section>}
       {s.phase === "idle" && <Start label="Start" send={send} />}
       {ENDED.has(s.phase) && <section><h2 className={s.phase === "failed" ? "bad" : ""}>{s.message}</h2></section>}
@@ -67,8 +69,6 @@ function Start({ label, send }: { label: string; send: (p: string, b: unknown) =
   return (
     <section>
       <h2>{label}</h2>
-      <div className="row"><button className="primary" onClick={() => send("/api/auto/start", { url: "" })}>Run the practice job</button></div>
-      <p className="soft">Runs the whole flow on a made-up job on this computer. Nothing goes to a company.</p>
       <div className="row">
         <input ref={ref} type="text" placeholder="Paste a job link" aria-label="Job link" value={url} onChange={(e) => setUrl(e.target.value)} />
         <button onClick={() => (url.trim() ? send("/api/auto/start", { url }) : ref.current?.focus())}>Score this job</button>
@@ -101,7 +101,7 @@ function Steps({ steps, now }: { steps: Step[]; now: number }) {
   );
 }
 
-function Sources({ claims }: { claims?: Question["claims"] }) {
+export function Sources({ claims }: { claims?: Question["claims"] }) {
   if (!claims?.length) return null;
   return (
     <details><summary>Where this came from in your resume</summary>
@@ -197,3 +197,20 @@ function Review({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (
     </section>
   );
 }
+
+// For tests only: a made-up job on this computer, shown under Details, never in the island.
+export function PracticeJob() {
+  const [notice, setNotice] = useState("");
+  return (
+    <section>
+      <h2>Practice job (for tests)</h2>
+      <p className="muted">Runs the whole flow on a made-up job on this computer. Nothing goes to a company. Follow it on Home or in the island.</p>
+      <button onClick={async () => {
+        try { await api.post("/api/auto/start", { url: "" }); setNotice("Started."); }
+        catch (e) { setNotice(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "That didn't work."); }
+      }}>Run the practice job</button>
+      {notice && <p className="muted">{notice}</p>}
+    </section>
+  );
+}
+

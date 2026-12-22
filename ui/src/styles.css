@@ -44,3 +44,42 @@ details summary { cursor: pointer; } pre { white-space: pre-wrap; font-size: 12p
 .home pre { white-space: pre-wrap; font: inherit; color: #5d6a62; }
 .home button.primary { background: #0f6b4a; border-color: #0f6b4a; color: #fff; }
 .home button.link { background: none; border: 0; color: #0f6b4a; text-decoration: underline; padding: 0; cursor: pointer; }
+
+/* The floating island (island.tsx), in its own always-on-top window (app/island.py). A solid block of
+   colour says the state at a glance: blue working, marigold needs you, green finished, red stopped. */
+body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+.pill, .isle-body .state { --tone: #28358f; --ink: #fff; background: var(--tone); color: var(--ink); }
+[data-tone=you] { --tone: #ffc23d; --ink: #171b3a; }
+[data-tone=done] { --tone: #1d7a52; --ink: #fff; }
+[data-tone=bad] { --tone: #b3372b; --ink: #fff; }
+.pill { display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px 0 18px; font-weight: 600;
+  white-space: nowrap; user-select: none; }
+.pill time { min-width: 4.2ch; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; opacity: .85; }
+.pill button { border: 0; border-radius: 15px; height: 30px; padding: 0 13px; background: #fff; color: #171b3a; font-weight: 600; cursor: pointer; }
+.pill .grow, .isle-body .shrink { background: none; color: inherit; border: 0; width: 30px; height: 30px; padding: 0; cursor: pointer; }
+.isle-body .panel { width: 344px; max-height: 470px; display: flex; flex-direction: column; background: #fff; color: #171b3a; }
+.isle-body .state { padding: 12px 14px 11px 18px; user-select: none; }
+.isle-body .state .now { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.isle-body .state h2 { font-size: 19px; margin: 0; }
+.isle-body .state .job { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.isle-body .body { flex: 1; overflow: auto; padding: 12px 16px; }
+.isle-body .foot { padding: 10px 16px; border-top: 1px solid #d3d8ea; display: flex; gap: 8px; }
+.isle-body .row { display: flex; gap: 8px; margin-top: 12px; }
+.isle-body .go { flex: 1; background: #28358f; color: #fff; border: 0; border-radius: 4px; padding: 9px 14px; font-weight: 600; cursor: pointer; }
+.isle-body .other { background: none; border: 1px solid #aab1d3; border-radius: 4px; padding: 8px 14px; cursor: pointer; }
+.isle-body button:disabled { opacity: .55; cursor: default; }
+.isle-body .what { display: block; font-weight: 600; font-size: 17px; margin-bottom: 8px; }
+.isle-body input[type=text], .isle-body select, .isle-body textarea { width: 100%; box-sizing: border-box; padding: 9px 10px;
+  border: 1px solid #8f98c4; border-radius: 4px; font: inherit; }
+.isle-body textarea { min-height: 110px; resize: vertical; }
+.isle-body .keep { display: flex; gap: 8px; margin-top: 10px; font-size: 14px; }
+.isle-body .soft { color: #5a6082; font-size: 14px; }
+.isle-body .warn { color: #7a4a00; font-size: 14px; display: block; }
+.isle-body .bad { color: #b3372b; }
+.isle-body .slip { margin: 0; }
+.isle-body .slip div { padding: 7px 0; border-bottom: 1px solid #d3d8ea; }
+.isle-body .slip dt { font-size: 13px; color: #5a6082; }
+.isle-body .slip dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+.isle-body .start { display: grid; gap: 8px; }
+.isle-body pre { white-space: pre-wrap; font: inherit; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

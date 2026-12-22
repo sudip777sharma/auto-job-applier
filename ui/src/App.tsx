@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Home } from "./home";
+import { Home, PracticeJob } from "./home";
+import { Island } from "./island";
 import { Documents, Profile } from "./profile";
 import { ApplicationPanel, Jobs } from "./jobs";
 import { Domains, Health, Skills, Tracker } from "./admin";
@@ -8,6 +9,12 @@ const TABS = ["Status", "Profile", "Documents", "Jobs", "Application", "Tracker"
 type Tab = (typeof TABS)[number];
 
 export default function App() {
+  // The floating island loads this same page with #island, in a window of its own (app/island.py).
+  if (location.hash === "#island") return <Island />;
+  return <Tabs />;
+}
+
+function Tabs() {
   const [tab, setTab] = useState<Tab | "Home">("Home");
   const [taskId, setTaskId] = useState<string | null>(() => localStorage.getItem("aja.task"));
 
@@ -27,7 +34,7 @@ export default function App() {
       </header>
       <main>
         {tab === "Home" && <Home onDetails={() => setTab("Status")} />}
-        {tab === "Status" && <Health />}
+        {tab === "Status" && <><Health /><PracticeJob /></>}
         {tab === "Profile" && <Profile />}
         {tab === "Documents" && <Documents />}
         {tab === "Jobs" && <Jobs onApply={openTask} />}
