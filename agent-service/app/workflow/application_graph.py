@@ -490,7 +490,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             skill = {**skill, "decided": True, "confirm": bool(reply.get("confirm_skill"))}
         # Clients answer by ref (the ref they were shown); store by the field's stable key.
         by_ref = {q["ref"]: q.get("key") for q in state.get("questions", []) if q.get("ref")}
-        given = {by_ref.get(k) or k: str(v) for k, v in (reply.get("answers") or {}).items() if v is not None}
+        given = {by_ref.get(k) or k: v for k, v in (reply.get("answers") or {}).items() if v is not None}
         return {"answers": {**state.get("answers", {}), **given},
                 "handoff": reply.get("handoff"), "learned_skill": skill}
 
