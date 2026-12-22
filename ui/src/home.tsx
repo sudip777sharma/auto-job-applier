@@ -3,6 +3,7 @@
 // All text from job pages is rendered as text by React, never as markup.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
+import { USE_CHOICES } from "./island-logic";
 
 interface Step { text: string; started: number; ended?: number }
 export interface AutoState {
@@ -51,8 +52,9 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.restored && <section className="warn">The app restarted while this was waiting for you. The form is opened again before anything is typed or sent.</section>}
       {s.phase === "idle" && <Start label="Start" send={send} />}
       {ENDED.has(s.phase) && <section><h2 className={s.phase === "failed" ? "bad" : ""}>{s.message}</h2></section>}
-      {s.phase === "ask" && s.interrupt && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
+      {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
       {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} />}
+      <Control s={s} send={send} />
       {s.phase === "working" && <section><h2>Working</h2><p className="soft">The model runs on your laptop, so this can take a few minutes. You can leave this page open.</p></section>}
       {s.saved.length > 0 && <section><h2>Saved for next time</h2><p>{s.saved.join(", ")}</p></section>}
       {s.job && <JobCard job={s.job} />}
@@ -117,19 +119,25 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.ref, q.proposed ?? ""])));
   const [keep, setKeep] = useState<Record<string, boolean>>(() => Object.fromEntries(questions.map((q) => [q.ref, !!q.memory?.default])));
   const [busy, setBusy] = useState(false);
+  const learned = it.learned_skill && !it.learned_skill.decided ? it.learned_skill : null;
+  const [keepSkill, setKeepSkill] = useState(false);
   return (
     <section>
       <h2>I need you for these</h2>
+      {learned && <div className="q"><label>I learned these steps{learned.host ? ` on ${learned.host}` : ""}</label>
+        <ol>{(learned.plain ?? []).map((x, i) => <li key={i}>{x}</li>)}</ol>
+        <label className="keep"><input type="checkbox" checked={keepSkill} onChange={(e) => setKeepSkill(e.target.checked)} />
+          Keep these steps and offer them the next time this comes up there (they never submit, sign in or tick a declaration)</label></div>}
       {questions.map((q) => {
         const label = q.label || "A field without a name";
         if (q.outcome === "user_only" || q.outcome === "upload")
           return <div className="q" key={q.ref}><label>{label}</label>
             <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser: the separate Chrome window this app opened for applying, not your usual browser. Every page in it shows \"Agent browser\" at the bottom-left. Then press Continue."}</div></div>;
-        if (q.outcome === "confirm_next")
+        if (q.outcome === "confirm_next" || q.outcome === "use_skill")
           return <div className="q" key={q.ref}><label>{label}</label><div className="warn">{q.reason}</div>
             <select value={values[q.ref]} onChange={(e) => setValues({ ...values, [q.ref]: e.target.value })}>
               <option value="">Choose</option>
-              {q.options.map((o) => <option key={o} value={o}>{NEXT_CHOICES[o] ?? o}</option>)}
+              {q.options.map((o) => <option key={o} value={o}>{(q.outcome === "use_skill" ? USE_CHOICES : NEXT_CHOICES)[o] ?? o}</option>)}
             </select></div>;
         const set = (v: string) => setValues({ ...values, [q.ref]: v });
         return (
@@ -153,7 +161,8 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
       })}
       <div className="row"><button className="primary" disabled={busy} onClick={() => {
         setBusy(true);
-        void send("/api/auto/reply", { answers: values, remember: Object.keys(keep).filter((k) => keep[k]) });
+        void send("/api/auto/reply", { answers: values, remember: Object.keys(keep).filter((k) => keep[k]),
+          ...(learned ? { confirm_skill: keepSkill } : {}) });
       }}>Continue</button></div>
     </section>
   );
@@ -212,5 +221,17 @@ export function PracticeJob() {
       {notice && <p className="muted">{notice}</p>}
     </section>
   );
+}
+
+// Take control and Resume, here too, for when the island isn't running.
+function Control({ s, send }: { s: AutoState; send: (p: string, b: unknown) => Promise<void> }) {
+  if (!["working", "ask", "review"].includes(s.phase)) return null;
+  if (s.control)
+    return <section className="warn"><h2>{s.phase === "working" ? "Stopping after this action" : "You have control"}</h2>
+      <p>Use the agent's browser. I note what you click and choose, never what you type, passwords or codes, so I can learn the steps; you decide whether I keep them.</p>
+      <button className="primary" onClick={() => send("/api/auto/control", { action: "resume" })}>Resume</button></section>;
+  if (s.interrupt?.paused) return null;
+  return <p><button onClick={() => send("/api/auto/control", { action: "take" })}>Take control</button>{" "}
+    <span className="soft">Use the agent's browser yourself; I stop between two actions until you press Resume.</span></p>;
 }
 

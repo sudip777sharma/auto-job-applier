@@ -83,3 +83,7 @@ body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.
 .isle-body .start { display: grid; gap: 8px; }
 .isle-body pre { white-space: pre-wrap; font: inherit; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.pill .watching { font-weight: 500; opacity: .8; font-size: 12px; }
+.isle-body .note { background: #eef1fb; border-radius: 4px; padding: 6px 9px; font-size: 14px; margin: 0 0 8px; }
+.isle-body .learned { border: 1px solid #d3d8ea; border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; }
+.isle-body .learned ol { margin: 4px 0; padding-left: 20px; }

@@ -43,7 +43,10 @@ export interface Interrupt {
   task_id: string;
   questions?: Question[];
   can_take_control?: boolean;
-  learned_skill?: { id: number; name: string; purpose: string; procedure: { steps: { action: string; role: string; label: string }[] }; decided?: boolean } | null;
+  learned_skill?: { id: number; name: string; purpose: string; procedure: { steps: { action: string; role: string; label: string }[] };
+    decided?: boolean; plain?: string[]; host?: string } | null;
+  paused?: boolean;
+  notes?: string[];
   visual?: { agreement: number | null; only_visual: string[]; error: string | null } | null;
   company?: string; role?: string; website?: string; page_url?: string; page_heading?: string | null; submit_label?: string;
   empty?: { label: string; role: string; required: boolean; section: string | null; reason: string }[];

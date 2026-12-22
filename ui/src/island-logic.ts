@@ -31,7 +31,7 @@ export function tone(phase: Phase, control: boolean): Tone {
 }
 
 export function title(phase: Phase, message: string, steps: Step[], control: boolean): string {
-  if (control) return "You have control";
+  if (control) return phase === "working" ? "Stopping after this action" : "You have control";
   switch (phase) {
     case "idle": return "Ready";
     case "working": return short(steps.at(-1)?.text);
@@ -57,6 +57,9 @@ export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// Answers to "I learned this last time. Do it?"
+export const USE_CHOICES: Record<string, string> = { yes: "Yes, do it", no: "No, I'll do it myself" };
 
 // The island is the product's own window; if the app stops answering this many polls in a row
 // (one a second), the island closes itself.

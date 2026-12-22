@@ -7,13 +7,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
 import { AutoState, NEXT_CHOICES, Sources } from "./home";
-import { clock, GONE_AFTER, openOnChange, Phase, title, tone } from "./island-logic";
+import { clock, GONE_AFTER, openOnChange, Phase, title, tone, USE_CHOICES } from "./island-logic";
 
 declare global {
   interface Window { pywebview?: { api?: { fit?: (w: number, h: number) => void; quit?: () => void } } }
 }
 
 type Send = (path: string, body: unknown) => Promise<boolean>;
+
+const TAKE = "Use the agent's browser yourself. The agent stops between two actions and does nothing there until you press Resume.";
+// Observation is on while the user has control, and they're told so (the agent's browser also shows it).
+const WATCHING = "While you have control I note what you click and choose, never what you type, passwords or codes, so I can learn the steps. You decide whether I keep them.";
 
 export function Island() {
   const [s, setS] = useState<AutoState | null>(null);
@@ -74,11 +78,15 @@ export function Island() {
   const name = title(s.phase, s.message, s.steps, control);
   const last = s.steps.at(-1);
 
+  const take = () => send("/api/auto/control", { action: "take" });
   if (!open) {
     return (
-      <div ref={root} className="pill pywebview-drag-region" data-tone={t} role="status">
+      <div ref={root} className="pill pywebview-drag-region" data-tone={t} role="status"
+        title={control ? WATCHING : undefined}>
         <span>{name}</span>
-        {s.phase === "working" && last && <time>{clock(s.now - last.started)}</time>}
+        {control && <small className="watching">noting clicks</small>}
+        {s.phase === "working" && !control && last && <time>{clock(s.now - last.started)}</time>}
+        {s.phase === "working" && !control && <button disabled={busy} title={TAKE} onClick={take}>Take control</button>}
         {control
           ? <button disabled={busy} onClick={() => send("/api/auto/control", { action: "resume" })}>Resume</button>
           : <button className="grow" aria-label="Open" title="Open" onClick={() => setOpen(true)}>▾</button>}
@@ -96,17 +104,17 @@ export function Island() {
       </div>
       <div className="body">
         {notice && <p className="bad">{notice}</p>}
-        {s.phase === "ask" && s.interrupt && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} busy={busy} />}
+        {(s.interrupt?.notes ?? []).map((n) => <p key={n} className="note">{n}</p>)}
+        {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "working" && <p>{last?.text ?? "Working"}</p>}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
         {(s.phase === "idle" || s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <Start send={send} busy={busy} />}
         {s.saved.length > 0 && s.phase !== "ask" && <p className="soft">Saved for next time: {s.saved.join(", ")}</p>}
       </div>
-      {waiting && (
+      {(waiting || s.phase === "working") && (
         <div className="foot">
-          <button className="other" disabled={busy} title="Use the agent's browser yourself, then press Resume"
-            onClick={() => send("/api/auto/control", { action: "take" })}>Take control</button>
+          <button className="other" disabled={busy} title={TAKE} onClick={take}>Take control</button>
         </div>
       )}
     </div>
@@ -129,12 +137,31 @@ function Start({ send, busy }: { send: Send; busy: boolean }) {
 // One question at a time.
 function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
   const questions = it.questions ?? [];
+  const learned = it.learned_skill && !it.learned_skill.decided ? it.learned_skill : null;
+  const [skillChoice, setSkillChoice] = useState<boolean | null>(null);
   const [at, setAt] = useState(0);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.ref, q.proposed ?? ""])));
   const [keep, setKeep] = useState<Record<string, boolean>>(() => Object.fromEntries(questions.map((q) => [q.ref, !!q.memory?.default])));
   const q: Question | undefined = questions[Math.min(at, questions.length - 1)];
   const more = at < questions.length - 1;
-  const finish = () => send("/api/auto/reply", { answers: values, remember: Object.keys(keep).filter((k) => keep[k]) });
+  const finish = (confirm_skill: boolean | null = skillChoice) => send("/api/auto/reply", {
+    answers: values, remember: Object.keys(keep).filter((k) => keep[k]), ...(confirm_skill === null ? {} : { confirm_skill }) });
+  const skillBox = learned && (
+    <div className="learned">
+      <p className="what">I learned these steps{learned.host ? ` on ${learned.host}` : ""}:</p>
+      <ol>{(learned.plain ?? learned.procedure.steps.map((x) => `${x.action} ${x.label}`)).map((x, i) => <li key={i}>{x}</li>)}</ol>
+      <p className="soft">Keep them and I'll offer them the next time this comes up there. They never submit, sign in or tick a declaration.</p>
+      {questions.length === 0
+        ? <div className="row">
+            <button className="other" disabled={busy} onClick={() => void finish(false)}>Forget</button>
+            <button className="go" disabled={busy} onClick={() => void finish(true)}>Keep</button>
+          </div>
+        : <div className="row">
+            <button className={skillChoice === false ? "go" : "other"} onClick={() => setSkillChoice(false)}>Forget</button>
+            <button className={skillChoice === true ? "go" : "other"} onClick={() => setSkillChoice(true)}>Keep</button>
+          </div>}
+    </div>
+  );
   const next = () => (more ? setAt(at + 1) : void finish());
   const foot = (
     <div className="row">
@@ -142,22 +169,24 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
       <button className="go" disabled={busy} onClick={next}>{more ? "Next" : "Continue"}</button>
     </div>
   );
-  if (!q) return <div className="ask">{foot}</div>;
+  if (!q) return <div className="ask">{skillBox}{!learned && foot}</div>;
   const label = q.label || "A box without a name";
   const count = questions.length > 1 && <p className="soft">Question {at + 1} of {questions.length}</p>;
   if (q.outcome === "user_only" || q.outcome === "upload")
-    return <div className="ask">{count}<label className="what">{label}</label>
+    return <div className="ask">{at === 0 && skillBox}{count}<label className="what">{label}</label>
       <p>{q.outcome === "upload" ? q.reason : `${q.reason}. Take control to do it in the agent's browser, then press Resume, or do it there and press Continue.`}</p>{foot}</div>;
   const set = (v: string) => setValues({ ...values, [q.ref]: v });
   return (
     <div className="ask">
+      {at === 0 && skillBox}
       {count}
       <label className="what" htmlFor={`a-${q.ref}`}>{label}</label>
-      {q.outcome === "confirm_next" && <p className="warn">{q.reason}</p>}
+      {(q.outcome === "confirm_next" || q.outcome === "use_skill") && <p className="warn">{q.reason}</p>}
       {q.options.length > 0
         ? <select id={`a-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)}>
             <option value="">Choose</option>
-            {q.options.map((o) => <option key={o} value={o}>{q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : o}</option>)}
+            {q.options.map((o) => <option key={o} value={o}>
+              {q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : q.outcome === "use_skill" ? USE_CHOICES[o] ?? o : o}</option>)}
           </select>
         : q.outcome === "needs_generation"
           ? <textarea id={`a-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)} />
