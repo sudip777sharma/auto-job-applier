@@ -170,7 +170,7 @@ def test_the_island_page_in_jsdom():
     lines = [ln for ln in out.stdout.splitlines() if ln.startswith(("ok  ", "FAIL"))]
     assert out.returncode == 0 and lines and all(ln.startswith("ok") for ln in lines), \
         "\n".join(lines) or out.stderr[-2000:]
-    assert len(lines) >= 29
+    assert len(lines) >= 41
 
 
 # --------------------------------------------------------------------------- take control and resume (API, stand-in browser)
@@ -200,7 +200,7 @@ def test_take_control_only_while_waiting(env):
     make = env[0]
     with make(practice_page()) as c:
         r = c.post("/api/auto/control", json={"action": "take"})
-        assert r.status_code == 409 and "waiting for you" in r.json()["detail"]
+        assert r.status_code == 409 and "Nothing is running" in r.json()["detail"]
         assert c.post("/api/auto/control", json={"action": "resume"}).status_code == 409
         assert c.post("/api/auto/control", json={"action": "submit"}).status_code == 422
 

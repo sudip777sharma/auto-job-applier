@@ -125,10 +125,7 @@ async def test_full_journey(pg, setup, profile):
     p.recorded.append({"type": "check", "role": "checkbox", "label": DECL, "t": t0 + 5, "redacted": False})
     result = await graph.ainvoke(Command(resume={"answers": {"e32": claim}, "handoff": {  # user confirms the draft
         "started_ms": t0, "ended_ms": t0 + 10_000, "goal": "Tick the declaration"}}), cfg(task))
-    ask = result["__interrupt__"][0].value
-    assert ask["learned_skill"]["name"] == "acme_declaration" and ask["questions"] == []
-
-    result = await graph.ainvoke(Command(resume={"answers": {}, "confirm_skill": True}), cfg(task))
+    # Ticking a declaration is the user's, every time (round 5): it is never offered as a skill to keep.
     review = result["__interrupt__"][0].value
     assert review["kind"] == "approve_submit" and review["company"] == "Acme" and review["role"] == "Java Developer"
     assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
@@ -145,9 +142,9 @@ async def test_full_journey(pg, setup, profile):
     assert app["status"] == "submitted" and app["submitted_at"] and app["resume_document_id"] == setup["resume_id"]
     answers = pg.execute("SELECT field_label, source FROM application_answers").fetchall()
     assert {a["source"] for a in answers} >= {"generated:confirmed", "user:synthetic-test"}
-    skill = pg.execute("SELECT status FROM skills WHERE name = 'acme_declaration'").fetchone()
-    assert skill["status"] == "validated"
+    assert pg.execute("SELECT count(*) AS n FROM skills").fetchone()["n"] == 0
     kinds = [e["kind"] for e in repo.events(pg, task)]
+    assert "skill_not_kept" in kinds
     assert "uploaded" in kinds[0:3] or "filled" in kinds and kinds[-1] == "submitted"
     assert len(llm.calls) == 3  # classify once, answer once, procedure once
 

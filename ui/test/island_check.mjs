@@ -144,5 +144,45 @@ const type = async (w, el, value) => {
   check("the island closes when the app is gone", t.quit >= 1, t.quit);
 }
 
+// 6. Take control at any time: from the one-line island while working; it says it notes clicks.
+{
+  const t = world([{ ...base, phase: "working" }, { ...base, phase: "working", control: true },
+    { ...base, phase: "ask", control: true, interrupt: { kind: "needs_input", task_id: "t", paused: true, questions: [] } }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("working: Take control on the one-line island", !!button(t.w, "Take control"), text(t.w));
+  await click(t.w, "Take control");
+  check("working: take control asks the app", t.sent.at(-1)?.body.action === "take", JSON.stringify(t.sent));
+  check("working: says it stops after this action", text(t.w).includes("Stopping after this action"), text(t.w));
+  t.advance(); await tick(t.w);
+  const pill = t.w.document.querySelector(".pill");
+  check("paused: You have control, small", text(t.w).includes("You have control") && pill && !t.w.document.querySelector(".panel"), text(t.w));
+  check("paused: tells the user that clicks are noted", text(t.w).includes("noting clicks") && /never what you type/.test(pill?.title ?? ""), pill?.title);
+  check("paused: Resume, and no question form", !!button(t.w, "Resume") && !t.w.document.querySelector("select,textarea,input[type=text]"), text(t.w));
+}
+
+// 7. What was learned is shown in plain words with Keep and Forget; an offer reads plainly; notes are shown.
+{
+  const learned = { ...base, phase: "ask", interrupt: { kind: "needs_input", task_id: "t", questions: [],
+    notes: ["I did what I learned on jobs.example: answer the qualification dropdown."],
+    learned_skill: { id: 3, name: "q", purpose: "p", host: "jobs.example", decided: false, procedure: { steps: [] },
+      plain: ["Choose \u201cB.Tech\u201d in \u201cHighest qualification\u201d"] } } };
+  const t = world([learned, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("learned: the steps in plain words", text(t.w).includes("I learned these steps on jobs.example") && text(t.w).includes("Choose \u201cB.Tech\u201d"), text(t.w));
+  check("learned: says what a skill never does", text(t.w).includes("never submit, sign in or tick a declaration"), text(t.w));
+  check("notes: what the agent did by itself is shown", text(t.w).includes("I did what I learned on jobs.example"), text(t.w));
+  await click(t.w, "Keep");
+  check("learned: Keep is sent", t.sent.at(-1)?.body.confirm_skill === true, JSON.stringify(t.sent.at(-1)));
+}
+{
+  const offer = { ...ask, interrupt: { ...ask.interrupt, questions: [{ ref: "", key: "use_skill:3", label: "I learned this last time. Do it?",
+    role: "", options: ["yes", "no"], outcome: "use_skill", reason: "On jobs.example you did this: Choose B.Tech.", proposed: null }] } };
+  const t = world([offer]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  const opts = [...t.w.document.querySelectorAll("option")].map((o) => o.textContent);
+  check("offer: plain choices", opts.includes("Yes, do it") && opts.includes("No, I'll do it myself"), opts.join("|"));
+  check("offer: says what it would do", text(t.w).includes("On jobs.example you did this"), text(t.w));
+}
+
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);
 process.exit(results.every((r) => r.ok) ? 0 : 1);
