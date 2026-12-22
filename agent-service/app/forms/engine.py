@@ -111,7 +111,7 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tu
         return False, None, f"couldn't pick the option: {str(exc)[:120]}"
     after = await gateway.snapshot()
     field = next((f for f in after.form_fields() if f.ref == action.ref), None)
-    observed = field.value if field else None
+    observed = (field.value or field.display) if field else None
     parent = after.parent_of(action.ref)
     shown = " ".join(parent_texts(parent)) if parent else ""
     if (observed and normalize_label(observed) == normalize_label(hits[0].name or "")) or \

@@ -205,7 +205,7 @@ def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile) -> 
         value = text
 
     action = FillAction(f.ref, f.label, field_type, value, c.key, fact.source)
-    current = f.value if field_type != "checkbox" else ("true" if f.checked is True else "false")
+    current = (f.value or f.display) if field_type != "checkbox" else ("true" if f.checked is True else "false")
     if _values_equal(current, value):
         return Decision(f, c, Outcome.ALREADY_CORRECT, "field already holds the verified value", action)
     if fact.sensitive:

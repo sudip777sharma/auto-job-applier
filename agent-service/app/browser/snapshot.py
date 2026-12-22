@@ -83,6 +83,9 @@ class FormField:
     options: tuple[str, ...] = ()
     group: str | None = None  # name of the enclosing radiogroup/group, if any
     section: str | None = None  # nearest named group/region/form/dialog that is not a radiogroup
+    heading: str | None = None  # nearest preceding heading in document order (a section without a named group)
+    display: str | None = None  # custom dropdowns: the value shown beside an input that itself stays empty
+    landmark: str | None = None  # enclosing page landmark (contentinfo, navigation...) outside the main content
     frame_url: str | None = None  # base URI of the enclosing iframe ("" if unknown); None on the top page
 
     @property
@@ -175,21 +178,55 @@ def _marks_required(text: str, label: str) -> bool:
     return not label or stripped == _norm(label) or stripped.startswith(_norm(label))
 
 
-def _required(node: AriaNode, before: list[AriaNode], parent_texts: list[str]) -> bool:
-    """[required], an asterisk in the name, or a marker in the text right before the control.
+def _plain_texts(nodes: list[AriaNode]) -> list[str]:
+    """Visible text of non-interactive nodes (labels, spans), including their non-interactive descendants."""
+    out: list[str] = []
+    for n in nodes:
+        if n.role in FIELD_ROLES or n.role in {"button", "link", "option", "listbox"}:
+            continue
+        out.extend(x for x in (n.name, n.value, *n.texts) if x)
+        out.extend(_plain_texts(n.children))
+    return out
+
+
+def _required(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]]) -> bool:
+    """[required], an asterisk in the name, or the label text with a marker near the control.
 
     Portals often mark a field only with "First Name*" in a span beside an
-    input whose accessible name is "First Name"; the snapshot shows that span
-    as the preceding sibling.
+    input whose accessible name is "First Name". Greenhouse puts that span a
+    few levels up, beside the box that wraps the input, so the earlier
+    siblings of the nearest ancestors count too. The marker must repeat the
+    field's own label, so a neighbour's asterisk is never borrowed.
     """
     if node.required or _marks_required(node.name, ""):
         return True
-    nearby: list[str] = list(parent_texts)
-    for sib in before[-2:]:
-        if sib.role in FIELD_ROLES or sib.role in {"button", "link"}:
+    if not node.name:
+        return False
+    for before, parent_texts in levels:
+        nearby = list(parent_texts) + _plain_texts(before[-2:])
+        if any(_marks_required(t, node.name) for t in nearby):
+            return True
+    return False
+
+
+_PLACEHOLDERS = {"", "select", "select...", "select …", "choose", "choose...", "please select", "select one", "--",
+                 "search", "type to search", "start typing"}
+
+
+def _display(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]], siblings_after: list[AriaNode]) -> str | None:
+    """The value a custom dropdown shows next to its (empty) input, e.g. react-select's single-value div."""
+    if node.role != "combobox" or (node.value or "").strip() or any(c.role == "option" for c in node.children):
+        return None
+    if not levels:
+        return None
+    before, _ = levels[0]
+    label = _norm(node.name)
+    for text in _plain_texts([*before, *siblings_after]):
+        t = text.strip()
+        if _norm(t) in _PLACEHOLDERS or _norm(t) == label or _marks_required(t, node.name):
             continue
-        nearby.extend(x for x in (sib.name, sib.value, *sib.texts) if x)
-    return any(_marks_required(t, node.name) for t in nearby) if node.name else False
+        return t
+    return None
 
 
 def field_keys(fields: list["FormField"]) -> dict[str, str]:
@@ -208,8 +245,23 @@ def field_keys(fields: list["FormField"]) -> dict[str, str]:
     return keys
 
 
-def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], before: list[AriaNode] | None = None,
-                    parent_texts: list[str] | None = None) -> None:
+_LANDMARKS = frozenset({"contentinfo", "banner", "navigation", "complementary", "search"})
+
+
+@dataclass(slots=True)
+class _Walk:
+    heading: str | None = None  # updated in document order
+
+
+def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], levels: list | None = None,
+                    after: list[AriaNode] | None = None, walk: _Walk | None = None,
+                    landmark: str | None = None) -> None:
+    walk = walk or _Walk()
+    levels = levels or []
+    if node.role == "heading":
+        walk.heading = node.name or node.value or " ".join(node.texts) or walk.heading
+    if node.role in _LANDMARKS:
+        landmark = node.role
     if node.role in {"radiogroup", "group"} and node.name:
         ctx = _Ctx(node.name, ctx.section, ctx.in_frame, ctx.frame_url)
     if node.role in _SECTION_ROLES and node.name:
@@ -234,16 +286,20 @@ def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], before: lis
                 # The renderer only prints [checked] when true, so absent means unchecked.
                 checked=node.checked if node.checked is not None else (False if node.role in {"checkbox", "radio", "switch"} else None),
                 disabled=node.disabled,
-                required=_required(node, before or [], parent_texts or []),
+                required=_required(node, levels[:4]),
                 invalid=bool(node.invalid),
                 options=options,
                 group=group,
                 section=ctx.section,
                 frame_url=(ctx.frame_url or "") if ctx.in_frame else None,
+                heading=walk.heading,
+                display=_display(node, levels, after or []),
+                landmark=landmark,
             )
         )
     for i, child in enumerate(node.children):
-        _collect_fields(child, ctx, out, node.children[:i], node.texts)
+        _collect_fields(child, ctx, out, [(node.children[:i], node.texts), *levels], node.children[i + 1:], walk,
+                        landmark)
 
 
 def extract_snapshot_yaml(tool_text: str) -> str:

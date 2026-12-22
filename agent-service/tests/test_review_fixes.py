@@ -536,3 +536,95 @@ async def test_r11_generated_answers_wait_for_the_users_confirmation(pg, profile
     q = result["__interrupt__"][0].value["questions"][0]
     assert q["outcome"] in {"confirm_generated", "needs_generation"}
     assert not page.find("e2").value
+
+
+
+def react_select(label: str, options: list[str], base: int, *, starred=True, slow_rounds: int = 0) -> tuple[El, El, El]:
+    """A react-select-like widget: the input stays empty and the choice shows in a sibling.
+
+    slow_rounds: how many snapshots after opening before the options appear (a slow menu).
+    """
+    shown = El("generic", "", f"e{base + 1}", value="Select...")
+    combo = El("combobox", label, f"e{base + 2}")
+    box = El("generic", "", f"e{base + 3}", children=[shown, combo])
+    outer = El("generic", "", f"e{base}", children=[El("generic", "", f"e{base + 4}", value=label + ("*" if starred else "")), box])
+    state = {"waits": 0}
+
+    def choose(option):
+        def pick(page):
+            shown.value, combo.value = option, None
+            box.children = [shown, combo]
+        return pick
+
+    def menu():
+        return El("listbox", "", f"e{base + 5}", children=[El("option", o, f"e{base + 6 + i}", on_click=choose(o))
+                                                           for i, o in enumerate(options)])
+
+    def open_(page):
+        state["waits"] = slow_rounds
+        if not slow_rounds:
+            box.children = [shown, combo, menu()]
+
+    combo.on_click = open_
+    outer.slow = (state, box, shown, combo, menu)  # for slow menus: see SlowMenuMcp
+    return outer, combo, shown
+
+
+class SlowMenuMcp(FakeMcp):
+    """Options appear only after a few snapshots, like a menu that loads over the network."""
+
+    async def call(self, name, arguments):
+        if name == "browser_snapshot":
+            for el in self.page.all():
+                slow = getattr(el, "slow", None)
+                if slow:
+                    state, box, shown, combo, menu = slow
+                    if state["waits"] > 0:
+                        state["waits"] -= 1
+                        if state["waits"] == 0:
+                            box.children = [shown, combo, menu()]
+        return await super().call(name, arguments)
+
+
+async def test_r10_custom_dropdown_change_after_review_voids_the_approval(profile, upload_root):
+    profile = with_city(profile)
+    outer, combo, shown = react_select("Location", ["Pune", "Patna"], 10)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40", on_click=lambda p: p.texts.append("Sent count 1"))])
+    mcp, saver = FakeMcp(page), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit" and shown.value == "Pune"
+    shown.value = "Patna"  # the page changes the choice after review
+    result, again = await run(mcp, upload_root, profile, saver, Command(resume={"approve": True, "nonce": ask["nonce"]}))
+    assert "Sent count 1" not in page.texts
+    assert "changed_since_review" in [e["kind"] for e in result["events"]]
+    assert shown.value == "Pune" and again["kind"] == "approve_submit"  # re-picked, then a fresh review
+
+
+async def test_r10_attached_file_change_after_review_voids_the_approval(profile, upload_root):
+    inventory = [{"tag": "input", "type": "file", "id": "f", "name": "", "autocomplete": "", "label": "Resume",
+                  "role": "button", "required": False, "disabled": False, "files": ["My Resume.pdf"]}]
+    page = FakePage(url=URL, title="t", inventory=inventory, elements=[
+        El("textbox", "Full Name", "e2", required=True), El("button", "Resume", "e3"),
+        El("button", "Submit application", "e4", on_click=lambda p: p.texts.append("Sent count 1"))])
+    mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit"
+    inventory[0]["files"] = ["someone_else.pdf"]
+    await run(mcp, upload_root, profile, saver, Command(resume={"approve": True, "nonce": ask["nonce"]}))
+    assert "Sent count 1" not in page.texts
+
+
+def test_r10_digest_sees_display_values_and_files():
+    from app.browser.gateway import review_digest
+    from app.browser.snapshot import parse_tool_response
+
+    outer, _, shown = react_select("Location", ["Pune"], 10)
+    page = FakePage(url=URL, title="t", elements=[outer])
+    shown.value = "Pune"
+    a = review_digest(parse_tool_response(page.render()), None, ["a.pdf"])
+    shown.value = "Patna"
+    b = review_digest(parse_tool_response(page.render()), None, ["a.pdf"])
+    shown.value = "Pune"
+    c = review_digest(parse_tool_response(page.render()), None, ["b.pdf"])
+    assert len({a, b, c}) == 3

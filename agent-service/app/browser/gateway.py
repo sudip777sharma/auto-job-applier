@@ -51,7 +51,14 @@ class Approval:
     nonce: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
-def review_digest(snap: PageSnapshot, submit_ref: str | None) -> str:
+def attached_files(console_text: str) -> list[str]:
+    """File names the page's file inputs hold, from the harness inventory (empty without the harness)."""
+    from app.browser.observer import parse_console
+
+    return sorted(name for f in parse_console(console_text).inventory if f.type == "file" for name in (f.files or ()))
+
+
+def review_digest(snap: PageSnapshot, submit_ref: str | None, files: list[str] | None = None) -> str:
     """A fingerprint of everything an approval covers.
 
     Refs of fields are left out on purpose: a re-render that keeps every
@@ -62,8 +69,10 @@ def review_digest(snap: PageSnapshot, submit_ref: str | None) -> str:
     body = {
         "url": snap.url,
         "headings": snap.headings(),
-        "fields": [[f.section, f.label, f.role, f.value, f.checked, f.frame_url] for f in snap.form_fields()],
+        # display: what a custom dropdown shows beside its empty input (react-select and the like)
+        "fields": [[f.section, f.label, f.role, f.value, f.display, f.checked, f.frame_url] for f in snap.form_fields()],
         "submit": [submit_ref, submit.role, submit.name or submit.value] if submit else None,
+        "files": sorted(files or []),
     }
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -279,7 +288,7 @@ class BrowserGateway:
             raise PageChangedSinceReview("The page address changed since review", detail={"url": snap.url})
         if snap.by_ref(ref) is None:
             raise PageChangedSinceReview("The submit button is gone", detail={"ref": ref})
-        if review_digest(snap, ref) != approval.digest:
+        if review_digest(snap, ref, attached_files(await self.console())) != approval.digest:
             raise PageChangedSinceReview("The job, a field or the submit button changed since review")
         self._check_frame(ref, snap)
         self.ledger.begin(approval.task_id, approval.nonce, {"url": snap.url, "label": label})

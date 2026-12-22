@@ -53,7 +53,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from psycopg.types.json import Jsonb
 
-from app.browser.gateway import Approval, BrowserGateway, review_digest
+from app.browser.gateway import Approval, BrowserGateway, attached_files, review_digest
 from app.browser.observer import actions_between, parse_console
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
@@ -526,7 +526,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "on_page": on_page,
             "page_url": final.url,
             "page_heading": next(iter(final.headings()), None),
-            "review_digest": review_digest(final, submit.ref if submit else None),
+            "review_digest": review_digest(final, submit.ref if submit else None,
+                                           attached_files(await gateway.console())),
             "events": events + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
                                  "refused": refused, "browser_calls": report.browser_calls,
                                  "llm_calls": len(svc.llm.calls) if svc.llm else 0,
