@@ -60,6 +60,7 @@ def migrate(conn: psycopg.Connection) -> list[str]:
             conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (name,))
             applied.append(name)
     _enable_pgvector(conn)
+    conn.commit()  # never leave an implicit transaction (and its locks) open after migrating
     return applied
 
 
@@ -76,9 +77,16 @@ def _enable_pgvector(conn: psycopg.Connection) -> bool:
     except psycopg.Error:
         pass
     if not has_pgvector(conn):
+        conn.commit()
         return False
-    with conn.transaction():
-        conn.execute("ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_vec vector")
+    exists = conn.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+        "AND table_name = 'chunks' AND column_name = 'embedding_vec'").fetchone()
+    conn.commit()
+    if not exists:
+        # ALTER TABLE takes an exclusive lock even with IF NOT EXISTS, so only run it when needed.
+        with conn.transaction():
+            conn.execute("ALTER TABLE chunks ADD COLUMN embedding_vec vector")
     return True
 
 

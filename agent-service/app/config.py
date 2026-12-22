@@ -28,15 +28,22 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen3:4b"
     database_url: str = "postgresql://localhost:5432/auto_job_applier"
 
-    # Only files inside this directory may ever be uploaded to a website.
-    upload_root: Path = PROJECT_ROOT / "data" / "private" / "uploads"
+    # Controlled document store. Originals are copied here (read-only) on
+    # ingestion, and only files inside it may ever be uploaded to a website.
+    upload_root: Path = PROJECT_ROOT / "data" / "private" / "documents"
+    screenshot_dir: Path = PROJECT_ROOT / "data" / "private" / "screenshots"
+    browser_profile_dir: Path = PROJECT_ROOT / "browser" / "profiles" / "agent"
+    harness_script: Path = AGENT_SERVICE_ROOT / "browser-harness" / "aja-harness.js"
+    ui_dist: Path = PROJECT_ROOT / "ui" / "dist"
+    embedding_model: str = "all-minilm"
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    mcp_port: int = 8931
     upload_extensions: frozenset[str] = frozenset({".pdf", ".doc", ".docx"})
     upload_max_bytes: int = 5 * 1024 * 1024
 
-    # Hosts the agent may navigate to. Subdomains of an entry are allowed.
-    allowed_hosts: frozenset[str] = Field(
-        default=frozenset({"127.0.0.1", "localhost"}),
-    )
+    # Hosts allowed before any approvals are loaded from the domains table.
+    allowed_hosts: frozenset[str] = Field(default=frozenset({"127.0.0.1", "localhost"}))
 
     tool_timeout_seconds: float = 30.0
 

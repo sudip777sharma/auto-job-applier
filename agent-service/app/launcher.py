@@ -1,0 +1,186 @@
+"""One command to run the whole product on the laptop.
+
+    python -m app.launcher              # checks, starts MCP if needed, API + UI, opens the browser
+    python -m app.launcher --check      # health check only; exit code 1 if something required is down
+
+Required: PostgreSQL, Ollama with qwen3:4b, Playwright MCP (started here if
+not running). Optional: the embedding model (keyword search without it),
+Mirage (no visual evidence without it), the built UI (API only without it).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import importlib.util
+import logging
+import shutil
+import subprocess
+import sys
+import time
+import webbrowser
+from typing import Any
+
+import httpx
+
+from app.config import Settings, get_settings
+
+log = logging.getLogger("aja.launcher")
+
+
+async def _check_mcp(url: str) -> dict[str, Any]:
+    from app.browser.mcp_client import connect
+
+    try:
+        async with connect(url, 5) as client:
+            names = {t.name for t in await client.list_tools()}
+        return {"ok": "browser_fill_form" in names, "tools": len(names),
+                "console": "browser_console_messages" in names}
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def _check_mirage() -> dict[str, Any]:
+    spec = importlib.util.find_spec("cactus")
+    if spec is None:
+        return {"ok": False, "error": "python package providing `cactus` not installed in this venv"}
+    try:
+        import cactus  # noqa: PLC0415
+
+        has = hasattr(cactus, "Mirage")
+        return {"ok": has, "module": getattr(cactus, "__file__", "?"),
+                "error": None if has else "`cactus` has no Mirage (wrong package?)"}
+    except Exception as exc:
+        return {"ok": False, "error": f"import failed: {exc}"[:200]}
+
+
+async def check_services(s: Settings, runtime: Any = None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    # PostgreSQL
+    try:
+        import psycopg
+
+        from app.storage.repository import has_pgvector
+
+        with psycopg.connect(s.database_url, connect_timeout=3, row_factory=psycopg.rows.dict_row) as c:
+            out["postgres"] = {"ok": True, "pgvector": has_pgvector(c)}
+    except Exception as exc:
+        out["postgres"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    # Ollama
+    try:
+        tags = httpx.get(f"{s.ollama_base_url}/api/tags", timeout=3).json()
+        names = [m["name"] for m in tags.get("models", [])]
+        out["ollama"] = {"ok": any(n.startswith(s.ollama_model) for n in names), "models": names,
+                         "embedding_model": any(n.startswith(s.embedding_model) for n in names)}
+        if not out["ollama"]["ok"]:
+            out["ollama"]["error"] = f"{s.ollama_model} not pulled"
+    except Exception as exc:
+        out["ollama"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    out["mcp"] = await _check_mcp(s.mcp_url)
+    out["mirage"] = _check_mirage()
+    out["harness"] = {"ok": s.harness_script.exists(), "path": str(s.harness_script)}
+    out["ui"] = {"ok": (s.ui_dist / "index.html").exists()}
+    out["ready"] = all(out[k]["ok"] for k in ("postgres", "ollama", "mcp"))
+    return out
+
+
+def start_mcp(s: Settings) -> subprocess.Popen | None:
+    npx = shutil.which("npx")
+    if npx is None:
+        log.error("npx not found; install Node.js or start Playwright MCP yourself on port %s", s.mcp_port)
+        return None
+    s.browser_profile_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [npx, "@playwright/mcp@latest", "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
+           "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
+    log.info("starting Playwright MCP: %s", " ".join(cmd))
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+
+
+async def make_runtime():
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from psycopg.rows import dict_row
+    from psycopg_pool import AsyncConnectionPool
+
+    from app.api.runtime import Runtime
+    from app.browser.mcp_client import connect
+    from app.llm.client import OllamaLlm
+    from app.rag.embed import OllamaEmbedder
+
+    s = get_settings()
+    health = await check_services(s)
+    pool = AsyncConnectionPool(s.database_url, kwargs={"autocommit": True, "prepare_threshold": 0,
+                                                       "row_factory": dict_row}, open=False)
+    await pool.open()
+    saver = AsyncPostgresSaver(pool)
+    await saver.setup()
+    vision = None
+    if health["mirage"]["ok"]:
+        from app.vision.mirage import analyze_screenshot
+        from app.vision.observer import VisionService
+
+        vision = VisionService(analyze_screenshot)
+    s.screenshot_dir.mkdir(parents=True, exist_ok=True)
+    s.upload_root.mkdir(parents=True, exist_ok=True)
+    return Runtime(s, dsn=s.database_url, mcp_connect=lambda: connect(s.mcp_url, s.tool_timeout_seconds),
+                   llm=OllamaLlm(s.ollama_base_url, s.ollama_model) if health["ollama"]["ok"] else None,
+                   embedder=OllamaEmbedder(s.ollama_base_url, s.embedding_model)
+                   if health["ollama"].get("embedding_model") else None,
+                   vision=vision, checkpointer=saver)
+
+
+def _print(health: dict[str, Any]) -> None:
+    for name in ("postgres", "ollama", "mcp", "mirage", "harness", "ui"):
+        h = health[name]
+        mark = "OK " if h["ok"] else ("-- " if name in ("mirage", "ui") else "XX ")
+        extra = h.get("error") or ", ".join(f"{k}={v}" for k, v in h.items() if k not in ("ok", "models"))
+        print(f"  {mark} {name:<9} {extra}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Auto Job Applier launcher")
+    parser.add_argument("--check", action="store_true", help="health check only")
+    parser.add_argument("--no-open", action="store_true", help="don't open the UI in a browser")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    s = get_settings()
+
+    health = asyncio.run(check_services(s))
+    if args.check:
+        _print(health)
+        return 0 if health["ready"] else 1
+
+    mcp_proc = None
+    if not health["mcp"]["ok"]:
+        mcp_proc = start_mcp(s)
+        for _ in range(30):
+            time.sleep(1)
+            if asyncio.run(_check_mcp(s.mcp_url))["ok"]:
+                break
+        health = asyncio.run(check_services(s))
+    _print(health)
+    if not health["ready"]:
+        print("\nRequired services are down; fix the XX lines above and run again.")
+        if mcp_proc:
+            mcp_proc.terminate()
+        return 1
+    if not health["mcp"].get("console"):
+        print("  note: MCP lacks browser_console_messages; field inventory and handoff learning are off")
+
+    import uvicorn
+
+    from app.api.main import create_app
+
+    url = f"http://{s.api_host}:{s.api_port}"
+    if not args.no_open:
+        webbrowser.open(url)
+    print(f"\nAuto Job Applier at {url}  (Ctrl+C to stop)")
+    try:
+        uvicorn.run(create_app(make_runtime), host=s.api_host, port=s.api_port, log_level="info")
+    finally:
+        if mcp_proc:
+            mcp_proc.terminate()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

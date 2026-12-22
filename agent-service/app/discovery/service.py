@@ -105,6 +105,23 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
             report.blocker = blocker
             return report
         report.listings = adapter.extract_listings(snap)
+        if not report.listings and (url or not query):
+            # A single job page (a URL the user gave, or the page they opened).
+            posting = adapter.extract_posting(snap)
+            if posting.title and len(posting.description) > 40:
+                listing = JobListing(adapter.source, adapter.job_id(snap.url or url or ""), snap.url or url or "",
+                                     posting.title, posting.company, posting.location, posting.description[:400])
+                job_id = upsert_job(conn, source=listing.source, source_job_id=listing.source_job_id, url=listing.url,
+                                    company=listing.company or "unknown", title=listing.title,
+                                    location=listing.location, description=posting.description[:20000])
+                report.listings, report.job_ids = [listing], [job_id]
+                if llm is not None:
+                    try:
+                        report.analyzed.append(analyze_and_match(conn, llm, job_id, posting.description,
+                                                                 posting.title, listing, candidate_context(conn)))
+                    except AgentError as exc:
+                        report.errors.append(f"{listing.title}: {exc}")
+                return report
         for listing in report.listings:
             report.job_ids.append(upsert_job(conn, source=listing.source, source_job_id=listing.source_job_id,
                                              url=listing.url, company=listing.company or "unknown",
