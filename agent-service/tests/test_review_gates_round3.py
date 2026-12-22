@@ -109,6 +109,16 @@ class Flow:
     async def start(self):
         return await self.send({"task_id": self.url.rsplit("/", 1)[1], "url": self.url})
 
+    async def start_and_move_on(self):
+        """Start, and answer "next" when the only question is a Continue seen for the first time (round 4, s2)."""
+        ask = await self.start()
+        for _ in range(4):
+            questions = (ask or {}).get("questions") or []
+            if not questions or any(q["outcome"] != "confirm_next" for q in questions):
+                break
+            ask = await self.send(Command(resume={"answers": {q["ref"]: "next" for q in questions}}))
+        return ask
+
     async def page(self):
         return await self.client.call("browser_snapshot", {})
 
@@ -136,7 +146,7 @@ async def test_r1_a_continue_button_that_submits_is_not_clicked_without_approval
 
 async def test_r2_final_review_shows_values_typed_on_earlier_steps(flow):
     f = await flow("nav1")
-    ask = await f.start()
+    ask = await f.start_and_move_on()
     assert ask["kind"] == "approve_submit"
     values = [x["value"] for x in ask["filled"]]
     assert "candidate@example.com" in values
@@ -145,14 +155,14 @@ async def test_r2_final_review_shows_values_typed_on_earlier_steps(flow):
 
 async def test_r3_fields_left_empty_on_earlier_steps_are_disclosed(flow):
     f = await flow("opt1")
-    await f.start()
+    await f.start_and_move_on()
     assert "Portfolio notes" in json.dumps(f.shown)
 
 
 async def test_r4_an_answer_for_one_question_never_lands_in_another(flow, pg):
     approve_answer(pg, Q1, "I admire your payments work.", [])
     f = await flow("gen1", conn=pg)
-    ask = await f.start()
+    ask = await f.start_and_move_on()
     assert "I admire your payments work." not in await f.page(), f"step 1's answer was typed into {Q2!r}"
     assert ask["kind"] == "needs_input" and Q2 in json.dumps(ask)
 
