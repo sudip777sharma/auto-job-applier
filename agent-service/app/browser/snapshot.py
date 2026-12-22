@@ -230,16 +230,18 @@ def _display(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]], sib
     return None
 
 
-def field_keys(fields: list["FormField"]) -> dict[str, str]:
-    """A stable identity per field: frame, section, group, role, label and position.
+def field_keys(fields: list["FormField"], step: str = "") -> dict[str, str]:
+    """A stable identity per field: step, frame, section, group, role, label and position.
 
-    Refs change when a page re-renders a control; this key does not, so an
-    answer the user gave survives a re-render.
+    Refs change when a page re-renders a control, and restart on every new
+    page; this key does neither. ``step`` (the page's path and first heading)
+    keeps "Reason for leaving" on the current-job step apart from the same
+    label on the previous-job step.
     """
     seen: dict[tuple, int] = {}
     keys: dict[str, str] = {}
     for f in fields:
-        base = (f.frame_url or "", f.section or "", f.group or "", f.role, _norm(f.label))
+        base = (step, f.frame_url or "", f.section or "", f.group or "", f.role, _norm(f.label))
         n = seen.get(base, 0)
         seen[base] = n + 1
         keys[f.ref] = "|".join((*base, str(n)))

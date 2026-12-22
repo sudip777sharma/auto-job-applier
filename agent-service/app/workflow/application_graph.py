@@ -313,13 +313,22 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         inventory = harness.inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
         fields = {f.ref: f for f in usable}
-        keys = field_keys(usable)
+        # Everything remembered about a field is stored under its stable key, which
+        # includes the step (address and heading). Refs restart on every new page
+        # (Playwright numbers e1, e2... per document), so a ref from step 1 can name a
+        # different field on step 2; work in refs only within this round.
+        step = f"{urlsplit(snap.url or state['url']).path}|{next(iter(snap.headings()), '')}"
+        keys = field_keys(usable, step)
         answers = state.get("answers", {})
-        hints_raw = dict(state.get("hints", {}))
+        stored_hints = dict(state.get("hints", {}))
+        stored_generated = dict(state.get("generated", {}))
+        stored_tried = set(state.get("tried_model", []))
+        stored_hinted = set(state.get("hinted_by_model", []))
+        hints_raw = {ref: stored_hints[k] for ref, k in keys.items() if k in stored_hints}
         hints_raw.update({r: (h.value if isinstance(h, FactKey) else h)
                           for r, h in hints_from_inventory(list(fields.values()), inventory).items()})
-        tried = set(state.get("tried_model", []))
-        hinted_by_model = list(state.get("hinted_by_model", []))
+        tried = {ref for ref, k in keys.items() if k in stored_tried}
+        hinted_by_model = [ref for ref, k in keys.items() if k in stored_hinted]
         events = list(state.get("events", []))
 
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
@@ -350,13 +359,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 continue
             field_type = {"spinbutton": "textbox", "searchbox": "textbox", "listbox": "combobox",
                           "switch": "checkbox"}.get(f.role, f.role)
-            draft = state.get("generated", {}).get(ref, {})
+            draft = stored_generated.get(keys[ref], {})
             source = ("generated:confirmed" if draft.get("source") == "generated" and draft.get("answer") == value
                       else "user:this_application")  # an edited draft is the user's own answer
             extra.append(FillAction(ref, f.label, field_type, value, None, source))
 
         # Open questions: approved or generated, grounded answers.
-        generated = dict(state.get("generated", {}))
+        generated = {ref: stored_generated[k] for ref, k in keys.items() if k in stored_generated}
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
         gen_problems: dict[str, str] = {}
         gen_confirm: dict[str, dict[str, Any]] = {}  # drafts the user must confirm before anything is typed
@@ -507,14 +516,16 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "status": "waiting_user" if questions else "filled",
             "rounds": state.get("rounds", 0) + 1,
             "questions": questions,
-            "hints": hints_raw,
-            "hinted_by_model": sorted(set(hinted_by_model)),
-            "tried_model": sorted(tried),
-            "generated": generated,
+            "hints": {**stored_hints, **{keys[r]: v for r, v in hints_raw.items() if r in keys}},
+            "hinted_by_model": sorted(stored_hinted | {keys[r] for r in hinted_by_model if r in keys}),
+            "tried_model": sorted(stored_tried | {keys[r] for r in tried if r in keys}),
+            "generated": {**stored_generated, **{keys[r]: g for r, g in generated.items() if r in keys}},
             "uploaded_file": uploaded,
             "visual": visual,
-            "filled": list({**{f["ref"]: f for f in state.get("filled", [])},
-                            **{a.ref: {"ref": a.ref, "label": a.label, "value": a.value, "source": a.source}
+            # Keyed by field key, so a later step whose refs repeat (e2, e3...) can't overwrite step 1's values.
+            "filled": list({**{f.get("key", f["ref"]): f for f in state.get("filled", [])},
+                            **{keys.get(a.ref, a.ref): {"ref": a.ref, "key": keys.get(a.ref, a.ref), "label": a.label,
+                                                        "value": a.value, "source": a.source}
                                for a in report.filled}}.values()),
             "mismatches": [{"ref": m.action.ref, "observed": m.observed, "reason": m.reason} for m in report.mismatches],
             "submit_ref": submit.ref if submit else None,
@@ -625,7 +636,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                "events": _event(state, "ready_for_review")})
 
     def review(state: ApplicationState) -> ApplicationState:
-        model_refs = set(state.get("hinted_by_model", []))
+        model_keys = set(state.get("hinted_by_model", []))
         filled = state.get("filled", [])
         reply = interrupt({
             "kind": "approve_submit",
@@ -641,7 +652,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "on_page": state.get("on_page", []),  # values already on the page that the agent didn't type
             "filled": filled,
             "generated": {r: g for r, g in state.get("generated", {}).items() if g.get("answer")},
-            "uncertain": [f for f in filled if f["ref"] in model_refs or f["source"] == "generated"],
+            "uncertain": [f for f in filled if f.get("key") in model_keys or f["source"] == "generated"],
             "nonce": state.get("review_nonce"),
         })
         approved = bool(reply and reply.get("approve") is True and reply.get("nonce") == state.get("review_nonce"))

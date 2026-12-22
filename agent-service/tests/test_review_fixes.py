@@ -660,3 +660,51 @@ async def test_r6_a_later_applicant_heading_ends_the_other_persons_section(profi
     await gw.navigate(URL)
     await fill_known_fields(gw, profile)
     assert not page.find("e3").value and page.find("e5").value == "candidate@example.com"
+
+
+
+def two_steps(step1: list[El], step2: list[El], h1="Step 1", h2="Step 2", url2="http://127.0.0.1:8765/apply/2"):
+    """A real navigation between steps: new URL, new heading, and refs that start again at e2."""
+    def sent(page):
+        page.texts.append("Sent count 1")
+
+    page = FakePage(url=URL, title="t", heading=h1, elements=[])
+
+    def go(p):
+        p.url, p.heading = url2, h2
+        p.elements = [*step2, El("button", "Submit application", "e9", on_click=sent)]
+        p.controls = []
+
+    page.elements = [*step1, El("button", "Next", "e9", on_click=go)]
+    page.controls = [button_report("Next", "button")]
+    return page
+
+
+async def test_r5_same_label_on_the_next_step_is_asked_again(profile, upload_root):
+    page = two_steps([El("textbox", "Reason for leaving", "e2", required=True)],
+                     [El("textbox", "Reason for leaving", "e2", required=True)], "Current job", "Previous job")
+    mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Looking for growth"}}))
+    assert ask["kind"] == "needs_input" and ask["questions"][0]["label"] == "Reason for leaving"
+    assert not page.find("e2").value  # step 2's field is still empty
+
+
+async def test_r5_an_answer_never_moves_to_another_question_with_the_same_ref(profile, upload_root):
+    """Refs restart on a new page: step 2's e2 is a different question from step 1's e2."""
+    page = two_steps([El("textbox", "Favourite framework", "e2", required=True)],
+                     [El("textbox", "Least favourite framework", "e2", required=True)])
+    mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+    await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, ask = await run(mcp, upload_root, profile, saver, Command(resume={"answers": {"e2": "Spring"}}))
+    assert page.find("e2").value != "Spring"
+    assert ask["questions"][0]["label"] == "Least favourite framework"
+
+
+async def test_r5_values_from_both_steps_survive_when_refs_repeat(profile, upload_root):
+    """r2 regression: step 2 reuses ref e2; step 1's value must still be in the review."""
+    page = two_steps([El("textbox", "Full Name", "e2", required=True)],
+                     [El("textbox", "Email", "e2", required=True)])
+    _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit"
+    assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}

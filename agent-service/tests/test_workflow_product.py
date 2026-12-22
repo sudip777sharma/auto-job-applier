@@ -132,7 +132,8 @@ async def test_full_journey(pg, setup, profile):
     assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
     assert p.find("e32").value == claim
     assert {u["label"] for u in review["uncertain"]} == {"Contact handle"}
-    assert review["generated"]["e32"]["evidence"][0]["citation"].startswith("Backend resume v1")
+    gen = next(g for k, g in review["generated"].items() if "event-driven" in k)  # keyed by field identity
+    assert gen["evidence"][0]["citation"].startswith("Backend resume v1")
 
     result = await graph.ainvoke(Command(resume={"approve": True, "nonce": review["nonce"]}), cfg(task))
     assert result["status"] == "submitted"
