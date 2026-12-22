@@ -290,11 +290,16 @@ def steps_page() -> FakePage:
         p.elements = step2
 
     page.elements = [El("textbox", "Full Name", "e2", required=True), El("button", "Next", "e3", on_click=go_next)]
+    page.controls = [button_report("Next", "button")]
     return page
 
 
+def button_report(label, type_, *, tag="button", in_form=True, inline_submit=False):
+    return {"tag": tag, "type": type_, "label": label, "in_form": in_form, "inline_submit": inline_submit}
+
+
 async def test_g2_multi_step_form_reviews_only_on_the_final_step(profile, upload_root):
-    mcp = FakeMcp(steps_page())
+    mcp = FakeMcp(steps_page(), harness=True)
     result, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "approve_submit" and ask["submit_label"] == "Submit application"
     assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}
@@ -416,3 +421,71 @@ def test_launcher_pins_playwright_mcp():
     from app.launcher import PLAYWRIGHT_MCP_VERSION
 
     assert PLAYWRIGHT_MCP_VERSION == "0.0.88"
+
+
+# --------------------------------------------------------------------------- round 3
+
+
+def one_page(button: El, report: dict | None, *, harness=True) -> FakePage:
+    def sent(page):
+        page.texts.append("Sent count 1")
+
+    button.on_click = button.on_click or sent
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("textbox", "Email", "e3", required=True), button])
+    page.controls = [report] if report and harness else ([] if harness else None)
+    return page
+
+
+@pytest.mark.parametrize("label, report", [
+    ("Continue", button_report("Continue", "submit")),                              # r1 itself
+    ("Next", button_report("Next", "submit", tag="input")),                         # <input type=submit value=Next>
+    ("Proceed", button_report("Proceed", "button", inline_submit=True)),           # onclick="this.form.submit()"
+    ("Save and continue", None),                                                    # harness lists no such button
+])
+async def test_r1_a_next_like_button_that_can_submit_is_never_pressed(profile, upload_root, label, report):
+    page = one_page(El("button", label, "e4"), report)
+    mcp = FakeMcp(page, harness=True)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert not any(c[0] == "browser_click" for c in mcp.calls)
+    assert "Sent count 1" not in page.texts
+    assert ask["kind"] == "needs_input" and ask["questions"][0]["outcome"] == "confirm_next"
+
+
+async def test_r1_without_the_harness_next_is_never_pressed(profile, upload_root):
+    page = one_page(El("button", "Next", "e4"), None, harness=False)
+    mcp = FakeMcp(page)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert not any(c[0] == "browser_click" for c in mcp.calls) and ask["questions"][0]["outcome"] == "confirm_next"
+
+
+async def test_r1_user_says_the_control_submits_then_it_goes_through_review(profile, upload_root):
+    page = one_page(El("button", "Continue", "e4"), button_report("Continue", "submit"))
+    mcp, saver = FakeMcp(page, harness=True), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    _, review = await run(mcp, upload_root, profile, saver,
+                          Command(resume={"answers": {ask["questions"][0]["ref"]: "submit"}}))
+    assert review["kind"] == "approve_submit" and review["submit_label"] == "Continue"
+    assert "Sent count 1" not in page.texts  # still nothing until the user approves
+    await run(mcp, upload_root, profile, saver, Command(resume={"approve": True, "nonce": review["nonce"]}))
+    assert page.texts.count("Sent count 1") == 1
+
+
+async def test_r1_a_next_that_does_not_move_is_pressed_once_then_asked(profile, upload_root):
+    page = one_page(El("button", "Next", "e4", on_click=lambda p: None), button_report("Next", "button"))
+    mcp = FakeMcp(page, harness=True)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert sum(1 for c in mcp.calls if c[0] == "browser_click") == 1
+    assert ask["questions"][0]["outcome"] == "confirm_next" and "didn't move" in ask["questions"][0]["reason"]
+
+
+async def test_r1_a_next_that_submits_anyway_stops_the_run(profile, upload_root):
+    def submits(page):
+        page.recorded.append({"type": "submit", "role": "form", "label": "", "path": "/apply", "t": 1})
+
+    page = one_page(El("button", "Next", "e4", on_click=submits), button_report("Next", "button"))
+    mcp = FakeMcp(page, harness=True)
+    result, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask is None and result["status"] == "submitted_unconfirmed"
+    assert result["events"][-1]["kind"] == "unexpected_submission"
+    assert sum(1 for c in mcp.calls if c[0] == "browser_click") == 1

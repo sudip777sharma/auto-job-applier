@@ -65,6 +65,7 @@ class FakePage:
     texts: list[str] = field(default_factory=list)
     heading: str | None = "Job Application Form"
     inventory: list[dict] | None = None  # what the harness init script would report
+    controls: list[dict] | None = None  # buttons as the harness reports them (tag, type, label, in_form, inline_submit)
     recorded: list[dict] = field(default_factory=list)  # harness [AJA-REC] events
 
     def all(self) -> list[El]:
@@ -191,8 +192,12 @@ class FakeMcp:
             return "### Result\nFiles uploaded"
         if name == "browser_console_messages":
             lines = []
-            if self.page.inventory is not None:
-                lines.append("[INFO] [AJA-FIELDS] " + json.dumps({"path": "/", "fields": self.page.inventory}) + " @ :1")
+            if self.page.inventory is not None or self.page.controls is not None:
+                from urllib.parse import urlsplit
+
+                payload = {"path": urlsplit(self.page.url).path or "/", "fields": self.page.inventory or [],
+                           "controls": self.page.controls or []}
+                lines.append("[INFO] [AJA-FIELDS] " + json.dumps(payload) + " @ :1")
             lines += ["[INFO] [AJA-REC] " + json.dumps(r) + " @ :1" for r in self.page.recorded]
             return "### Result\nTotal messages: %d\n\n" % len(lines) + "\n".join(lines)
         if name == "browser_take_screenshot":

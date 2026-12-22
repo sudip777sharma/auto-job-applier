@@ -37,6 +37,28 @@ class InventoryField:
 class HarnessEvents:
     inventory: list[InventoryField] = field(default_factory=list)
     actions: list[dict] = field(default_factory=list)
+    controls: list["InventoryControl"] = field(default_factory=list)
+    inventory_path: str | None = None  # location.pathname the latest inventory was taken on
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryControl:
+    """A button as the harness sees it: enough to tell "next step" from "submit"."""
+
+    tag: str
+    type: str
+    label: str
+    in_form: bool
+    inline_submit: bool
+
+    @property
+    def cannot_submit(self) -> bool:
+        """True only when this control can't submit a form by itself."""
+        if self.inline_submit:
+            return False
+        if self.tag == "button" or self.tag == "input":
+            return self.type in {"button", "reset"} or (self.type in {"submit", "image"} and not self.in_form)
+        return False  # [role=button] on a div: its script could do anything
 
 
 def parse_console(text: str) -> HarnessEvents:
@@ -66,6 +88,15 @@ def parse_console(text: str) -> HarnessEvents:
                     files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None,
                     group=str(f.get("group", ""))[:120]))
             out.inventory = fields  # the latest inventory wins
+            out.inventory_path = str(data.get("path", ""))[:300] or None
+            controls = []
+            for c in (data.get("controls") or [])[:100] if isinstance(data.get("controls"), list) else []:
+                if isinstance(c, dict):
+                    controls.append(InventoryControl(
+                        tag=str(c.get("tag", ""))[:20], type=str(c.get("type", ""))[:20],
+                        label=str(c.get("label", ""))[:120], in_form=bool(c.get("in_form", True)),
+                        inline_submit=bool(c.get("inline_submit", True))))
+            out.controls = controls
         elif m.group(1) == "REC":
             event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}
             # Defence in depth: never keep a value for anything that looks sensitive.

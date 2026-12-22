@@ -36,6 +36,8 @@ Rules this graph enforces:
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import shutil
 import re
@@ -120,6 +122,8 @@ class ApplicationState(TypedDict, total=False):
     answers: dict[str, str]  # keyed by stable field identity, not by ref: refs change when a page re-renders
     steps: int
     next_ref: str | None
+    step_signature: str | None
+    visited_steps: list[str]  # signatures of steps the agent pressed Next on; never pressed twice
     next_label: str | None
     empty: list[dict[str, Any]]
     on_page: list[dict[str, Any]]
@@ -195,6 +199,35 @@ def _choose_next(snap: PageSnapshot):
     hits = [n for n in snap.nodes() if _clickable(n) and n.role != "link" and _NEXT.match(_text_of(n))
             and not looks_like_submit(_text_of(n))]
     return hits[-1] if len(hits) == 1 or (hits and all(_text_of(h) == _text_of(hits[0]) for h in hits)) else None
+
+
+def next_is_safe(node, snap: PageSnapshot, harness) -> tuple[bool, str]:
+    """May the agent press this Next-like control without the user's approval?
+
+    Only when the harness, on this very page, reports every control with this
+    label as one that cannot submit a form (``type=button``, no inline submit
+    handler). "Continue" on a one-page form is usually a plain submit button;
+    a name says nothing about what a control does. Unknown means no.
+    """
+    path = urlsplit(snap.url or "").path or "/"
+    if harness is None or not harness.controls:
+        return False, "the browser helper isn't reporting button types on this page"
+    if (harness.inventory_path or "") != path:
+        return False, "the browser helper's report is for another page"
+    label = normalize_label(_text_of(node))
+    same = [c for c in harness.controls if normalize_label(c.label) == label]
+    if not same:
+        return False, "the browser helper doesn't list this button"
+    if not all(c.cannot_submit for c in same):
+        return False, "it can submit the form"
+    return True, ""
+
+
+def step_signature(snap: PageSnapshot) -> str:
+    """What makes this step this step: address, headings and the set of fields (not their values)."""
+    body = [urlsplit(snap.url or "")._replace(fragment="").geturl(), snap.headings(),
+            sorted([f.frame_url or "", f.section or "", f.role, normalize_label(f.label)] for f in snap.form_fields())]
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
 
 
 def _is_empty(f) -> bool:
@@ -275,7 +308,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         snap = await gateway.snapshot()
         check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
-        inventory = parse_console(await gateway.console()).inventory
+        harness = parse_console(await gateway.console())
+        inventory = harness.inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
         fields = {f.ref: f for f in usable}
         keys = field_keys(usable)
@@ -411,6 +445,23 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         final = report.snapshot or snap
         submit = _choose_submit(final)
         nxt = None if submit else _choose_next(final)
+        signature = step_signature(final)
+        if nxt is not None and not questions:
+            if submit is None and answers.get(f"control|{signature}|{normalize_label(_text_of(nxt))}") == "submit":
+                submit, nxt = nxt, None  # the user said this control is the final submit: review it like one
+            else:
+                safe, why = next_is_safe(nxt, final, harness)
+                if signature in state.get("visited_steps", []):
+                    safe, why = False, "pressing it before didn't move to a new step"
+                if not safe:
+                    label = _text_of(nxt)
+                    questions.append(Question(
+                        ref=nxt.ref or "", key=f"control|{signature}|{normalize_label(label)}", label=label,
+                        role="button", options=["submit"], outcome="confirm_next", proposed=None,
+                        reason=f"I won't press {label!r} myself: {why}. If it only moves to the next step, press it in "
+                               "the browser and hand back. If it is the final submit, answer 'submit' and I'll show "
+                               "you the review first."))
+                    nxt = None
         if submit is None and nxt is None and not questions:
             # Never ask the user to approve a submission that can't happen.
             questions.append(Question(ref="", key="", label="Submit button", role="button", options=[],
@@ -449,6 +500,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "submit_ref": submit.ref if submit else None,
             "submit_label": _text_of(submit) if submit else None,
             "next_ref": nxt.ref if nxt else None,
+            "step_signature": signature,
             "next_label": _text_of(nxt) if nxt else None,
             "empty": empty,
             "on_page": on_page,
@@ -473,11 +525,29 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return "stuck"
 
     async def next_step(state: ApplicationState) -> ApplicationState:
-        """This step is filled and verified with nothing left to ask: move to the next page of the form."""
+        """Press a Next control the harness reported as unable to submit, then check what happened.
+
+        Stops (and reports a possible submission) if the page shows a
+        confirmation or the harness saw a form submit event. Records the step,
+        so the same step is never pressed twice.
+        """
+        before = sum(1 for a in parse_console(await gateway.console()).actions if a.get("type") == "submit")
+        visited = [*state.get("visited_steps", []), state.get("step_signature") or ""]
         await gateway.click(state["next_ref"], state.get("next_label") or "Next")
+        after = await gateway.snapshot()
+        submitted = sum(1 for a in parse_console(await gateway.console()).actions if a.get("type") == "submit")
+        if submitted > before or _CONFIRMATION.search(after.text_content()):
+            return persist(state, {"status": "submitted_unconfirmed", "visited_steps": visited,
+                                   "events": _event(state, "unexpected_submission", button=state.get("next_label"),
+                                                    reason="the page submitted when a Next-type button was pressed; "
+                                                           "check the employer's site before doing anything else")})
         return persist(state, {"status": "step_advanced", "steps": state.get("steps", 0) + 1, "rounds": 0,
+                               "visited_steps": visited,
                                "events": _event(state, "next_step", step=state.get("steps", 0) + 1,
                                                 button=state.get("next_label"))})
+
+    def after_next(state: ApplicationState) -> Literal["fill_known", "__end__"]:
+        return END if state.get("status") == "submitted_unconfirmed" else "fill_known"
 
     def ask_user(state: ApplicationState) -> ApplicationState:
         # Nothing but the interrupt: this node re-runs on resume.
@@ -621,7 +691,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_conditional_edges("open_page", after_open, {"fill_known": "fill_known", "duplicate": "duplicate"})
     g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "prepare_review": "prepare_review",
                                                   "next_step": "next_step", "stuck": "stuck"})
-    g.add_edge("next_step", "fill_known")
+    g.add_conditional_edges("next_step", after_next, {"fill_known": "fill_known", END: END})
     g.add_edge("ask_user", "learn")
     g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")

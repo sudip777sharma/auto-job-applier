@@ -71,7 +71,21 @@
         multiple: !!el.multiple,
         files: el.type === "file" && el.files ? [...el.files].map((f) => text(f.name, 120)) : undefined,
       }));
-    emit("FIELDS", { path: location.pathname, fields });
+    // Buttons, so the agent can tell a control that only moves to the next
+    // step (type=button) from one that submits the form (the default type of
+    // a <button> inside a form). Inline handlers that call submit() count as
+    // submitting; handlers added with addEventListener can't be seen.
+    const controls = [...document.querySelectorAll("button, input[type=submit], input[type=button], input[type=image], [role=button]")]
+      .slice(0, 100)
+      .map((el) => {
+        const tag = el.tagName.toLowerCase();
+        const type = tag === "button" || tag === "input" ? (el.type || "").toLowerCase() : "";
+        const label = tag === "input" ? text(el.value || el.getAttribute("aria-label") || "", 120) : labelOf(el);
+        const inline = [el.getAttribute("onclick"), el.getAttribute("formaction")].join(" ");
+        return { tag, type, label, in_form: !!(el.form || el.closest("form")),
+                 inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline) };
+      });
+    emit("FIELDS", { path: location.pathname, fields, controls });
   };
   let timer = null;
   const later = () => { clearTimeout(timer); timer = setTimeout(inventory, 400); };
