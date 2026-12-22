@@ -226,3 +226,151 @@ def test_p2_launcher_runs_mcp_inside_the_document_store(monkeypatch, tmp_path):
     launcher.start_mcp(s)
     assert seen["cwd"] == s.upload_root and s.upload_root.is_dir()
     assert "--allow-unrestricted-file-access" not in seen["cmd"]
+
+
+# --------------------------------------------------------------------------- D. real forms
+
+
+def with_city(profile):
+    from app.profile.models import CandidateFact, FactKey, FactStatus
+
+    city = CandidateFact(key=FactKey.CURRENT_CITY, value="Pune", status=FactStatus.VERIFIED, source="user:synthetic")
+    return profile.__class__.from_facts([*profile.facts.values(), city])
+
+
+async def test_g1_custom_dropdown_does_not_block_later_fields(profile, upload_root):
+    from app.forms.engine import fill_known_fields
+
+    profile = with_city(profile)
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Full Name", "e2"),
+        El("combobox", "Location", "e3"),  # input role=combobox: no options until typed into
+        El("textbox", "Email", "e4"), El("button", "Submit application", "e5")])
+    mcp = FakeMcp(page)
+    gw = await gateway_for(mcp, upload_root)
+    await gw.navigate(URL)
+    report = await fill_known_fields(gw, profile)
+    assert page.find("e4").value == "candidate@example.com"
+    assert [m.action.label for m in report.mismatches] == ["Location"]
+    assert "pick it yourself" in report.mismatches[0].reason
+    assert not page.find("e3").value  # half-typed text is cleared
+
+
+async def test_g1_custom_dropdown_option_is_picked_and_verified(profile, upload_root):
+    from app.forms.engine import fill_known_fields
+
+    profile = with_city(profile)
+    combo = El("combobox", "Location", "e3")
+    page = FakePage(url=URL, title="t", elements=[El("generic", "", "e2", children=[combo]),
+                                                  El("button", "Submit application", "e9")])
+
+    def pick(p):
+        combo.value = "Pune"
+        p.elements[0].children = [combo]
+
+    def opened(p):  # typing opens a listbox, like react-select
+        p.elements[0].children = [combo, El("listbox", "", "e6", children=[
+            El("option", "Pune", "e7", on_click=pick), El("option", "Mumbai", "e8")])]
+
+    combo.on_click = opened
+    gw = await gateway_for(FakeMcp(page), upload_root)
+    await gw.navigate(URL)
+    report = await fill_known_fields(gw, profile)
+    assert report.mismatches == [] and [a.label for a in report.filled] == ["Location"]
+
+
+def steps_page() -> FakePage:
+    def on_submit(page):
+        page.texts.append("Sent count 1")
+
+    page = FakePage(url=URL, title="t", heading=None, elements=[])
+    step2 = [El("textbox", "Email", "e5", required=True), El("button", "Submit application", "e6", on_click=on_submit)]
+
+    def go_next(p):
+        p.elements = step2
+
+    page.elements = [El("textbox", "Full Name", "e2", required=True), El("button", "Next", "e3", on_click=go_next)]
+    return page
+
+
+async def test_g2_multi_step_form_reviews_only_on_the_final_step(profile, upload_root):
+    mcp = FakeMcp(steps_page())
+    result, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit" and ask["submit_label"] == "Submit application"
+    assert {f["value"] for f in ask["filled"]} >= {"Demo Candidate", "candidate@example.com"}
+    assert "next_step" in [e["kind"] for e in result["events"]]
+
+
+async def test_g2_no_submit_and_no_next_asks_instead_of_approving(profile, upload_root):
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2")])
+    _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "needs_input"
+    assert ask["questions"][0]["outcome"] == "no_submit"
+
+
+async def test_g3_every_empty_field_is_shown_before_approval(profile, upload_root):
+    page = FakePage(url=URL, title="t", elements=[
+        El("textbox", "Full Name", "e2", required=True), El("textbox", "Phone*", "e3"),
+        El("button", "Resume*", "e4"), El("textbox", "Why do you want this job?*", "e5"),
+        El("textbox", "Twitter handle", "e6"), El("button", "Submit application", "e7")])
+    profile_no_phone = profile.__class__.from_facts(f for f in profile.facts.values() if f.key.value != "phone")
+    _, ask = await run(FakeMcp(page), upload_root, profile_no_phone, InMemorySaver(), {"task_id": "t", "url": URL})
+    labels = {q["label"] for q in ask["questions"]}
+    assert {"Phone*", "Resume*", "Why do you want this job?*"} <= labels
+    # Optional empty fields, and values the agent didn't type, appear at review.
+    page.find("e3").value, page.find("e5").value = "9876543210", "Because."
+    page.elements = [e for e in page.elements if e.ref != "e4"]
+    _, review = await run(FakeMcp(page), upload_root, profile_no_phone, InMemorySaver(), {"task_id": "t2", "url": URL},
+                          task="t2")
+    assert review["kind"] == "approve_submit"
+    assert [e["label"] for e in review["empty"]] == ["Twitter handle"]
+    assert {"Phone*", "Why do you want this job?*"} <= {e["label"] for e in review["on_page"]}
+
+
+def greenhouse_page() -> FakePage:
+    """Shape of a live Greenhouse posting as Playwright MCP 0.0.88 renders it."""
+    def row(n, text, field):
+        return El("generic", "", f"e{n}", children=[El("generic", "", f"e{n + 1}", value=text), field])
+
+    return FakePage(url=URL, title="t", heading="Backend Engineer", elements=[
+        El("button", "Apply", "e2"),
+        row(10, "First Name*", El("textbox", "First Name", "e12")),
+        row(13, "Last Name*", El("textbox", "Last Name", "e15")),
+        row(16, "Email*", El("textbox", "Email", "e18")),
+        El("group", "Resume/CV", "e20", children=[El("button", "Attach", "e21"), El("button", "Attach", "e22")]),
+        row(30, "Why Acme?*", El("textbox", "Why Acme?", "e32")),
+        row(33, "Do you require visa sponsorship?*", El("combobox", "Do you require visa sponsorship?", "e35")),
+        El("button", "Submit application", "e40")])
+
+
+@pytest.mark.parametrize("harness", [True, False])
+async def test_p3_greenhouse_shape_reaches_an_honest_review(profile, upload_root, harness):
+    page = greenhouse_page()
+    if harness:
+        page.inventory = [{"tag": "input", "type": "file", "id": "f", "name": "", "autocomplete": "", "label": "Attach",
+                           "role": "button", "required": False, "disabled": False, "group": "Resume/CV"}]
+    mcp = FakeMcp(page, harness=harness)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    shown = str(ask)
+    for label in ("Why Acme", "visa sponsorship", "Resume"):
+        assert label in shown, label
+    assert page.find("e12").value == "Demo" and page.find("e15").value == "Candidate"
+
+
+async def test_p3_submit_is_the_button_after_the_fields_not_the_apply_scroller():
+    from app.browser.snapshot import parse_tool_response
+    from app.workflow.application_graph import _choose_submit
+
+    snap = parse_tool_response(greenhouse_page().render())
+    assert _choose_submit(snap).name == "Submit application"
+
+
+async def test_g7_answer_survives_a_re_render(profile, upload_root):
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Favourite framework", "e3", required=True),
+                                                  El("button", "Submit application", "e9")])
+    mcp, saver = FakeMcp(page), InMemorySaver()
+    _, ask = await run(mcp, upload_root, profile, saver, {"task_id": "t", "url": URL})
+    ref = next(q["ref"] for q in ask["questions"] if q["label"] == "Favourite framework")
+    page.elements[0] = El("textbox", "Favourite framework", "e7", required=True)  # re-render: new element, new ref
+    await run(mcp, upload_root, profile, saver, Command(resume={"answers": {ref: "Spring"}}))
+    assert page.find("e7").value == "Spring"

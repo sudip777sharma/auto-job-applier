@@ -53,8 +53,9 @@ from psycopg.types.json import Jsonb
 from app.browser.gateway import Approval, BrowserGateway, review_digest
 from app.browser.observer import actions_between, parse_console
 from app.browser.policy import check_url, looks_like_submit
+from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
-from app.forms.classifier import FieldKind, classify
+from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
 from app.forms.inventory import hints_from_inventory, upload_controls
 from app.forms.planner import FillAction, Hint, Outcome, build_plan
@@ -74,6 +75,8 @@ _CONFIRMATION = re.compile(r"\b(thank you for applying|application (was )?(submi
                            r"successfully (applied|submitted))\b", re.I)
 
 MAX_FILL_ROUNDS = 4
+MAX_STEPS = 10  # "Next" pages in one multi-step form
+_NEXT = re.compile(r"^(next|next step|continue|save (and|&) continue|save (and|&) next|proceed)\b", re.I)
 MAX_GENERATED_PER_ROUND = 3
 _USER_ONLY_KINDS = frozenset({FieldKind.CREDENTIAL, FieldKind.DECLARATION, FieldKind.PROTECTED_ATTRIBUTE})
 _FACT_VALUES = {k.value: k for k in FactKey}
@@ -89,8 +92,9 @@ class Services:
     answer_style: str = ""
 
 
-class Question(TypedDict):
+class Question(TypedDict, total=False):
     ref: str
+    key: str  # stable field identity (frame, section, group, role, label, position); answers are stored by it
     label: str
     role: str
     options: list[str]
@@ -111,7 +115,12 @@ class ApplicationState(TypedDict, total=False):
     status: str
     rounds: int
     questions: list[Question]
-    answers: dict[str, str]
+    answers: dict[str, str]  # keyed by stable field identity, not by ref: refs change when a page re-renders
+    steps: int
+    next_ref: str | None
+    next_label: str | None
+    empty: list[dict[str, Any]]
+    on_page: list[dict[str, Any]]
     hints: dict[str, str]
     hinted_by_model: list[str]
     tried_model: list[str]
@@ -137,6 +146,45 @@ def _event(state: ApplicationState, kind: str, **data: Any) -> list[dict[str, An
 
 def _hint_objects(raw: dict[str, str]) -> dict[str, Hint]:
     return {ref: _FACT_VALUES.get(v, v) for ref, v in raw.items()}
+
+
+def _text_of(node) -> str:
+    return " ".join(x for x in (node.name, node.value, *node.texts) if x).strip()
+
+
+def _clickable(node) -> bool:
+    return bool(node.ref) and (node.role in {"button", "link"} or node.pointer)
+
+
+def _choose_submit(snap: PageSnapshot):
+    """The one control that submits this form, or None.
+
+    Sites put an "Apply" button above the form that only scrolls to it. The
+    submit control is the submit-like control after the form's last field;
+    if several qualify, the one that says "submit"; if still several, none.
+    """
+    nodes = list(snap.nodes())
+    field_pos = [i for i, n in enumerate(nodes) if n.role in FIELD_ROLES and n.ref]
+    last_field = field_pos[-1] if field_pos else -1
+    candidates = [n for i, n in enumerate(nodes) if i > last_field and _clickable(n) and looks_like_submit(_text_of(n))]
+    if len(candidates) > 1:
+        candidates = [n for n in candidates if re.search(r"\bsubmit\b", _text_of(n), re.I)] or candidates
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _choose_next(snap: PageSnapshot):
+    hits = [n for n in snap.nodes() if _clickable(n) and n.role != "link" and _NEXT.match(_text_of(n))
+            and not looks_like_submit(_text_of(n))]
+    return hits[-1] if len(hits) == 1 or (hits and all(_text_of(h) == _text_of(hits[0]) for h in hits)) else None
+
+
+def _is_empty(f) -> bool:
+    if f.role in {"checkbox", "switch"}:
+        return False  # an unticked box is a valid answer; required ones are asked about
+    if f.role == "radio":
+        return False  # radio groups are checked as groups by the planner
+    return not (f.value or "").strip() or (f.options and normalize_label(f.value or "") in {"select", "select one",
+                                                                                          "choose", "please select"})
 
 
 def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, checkpointer: BaseCheckpointSaver,
@@ -209,6 +257,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         inventory = parse_console(await gateway.console()).inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
         fields = {f.ref: f for f in usable}
+        keys = field_keys(usable)
+        answers = state.get("answers", {})
         hints_raw = dict(state.get("hints", {}))
         hints_raw.update({r: (h.value if isinstance(h, FactKey) else h)
                           for r, h in hints_from_inventory(list(fields.values()), inventory).items()})
@@ -218,7 +268,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
         unknown = [d for d in plan.decisions if d.classification.kind is FieldKind.UNKNOWN
-                   and not d.field.disabled and d.field.ref not in tried and d.field.ref not in state.get("answers", {})]
+                   and not d.field.disabled and d.field.ref not in tried and keys.get(d.field.ref) not in answers]
         if svc.llm is not None and unknown:
             try:
                 guesses = await asyncio.to_thread(classify_unknown_fields, svc.llm, [{"ref": d.field.ref, "role": d.field.role,
@@ -235,9 +285,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         # Answers typed by the user for this application.
         extra: list[FillAction] = []
         refused: list[str] = []
-        for ref, value in state.get("answers", {}).items():
-            f = fields.get(ref)
-            if f is None or f.disabled:
+        for ref, f in fields.items():
+            value = answers.get(keys[ref])
+            if value is None or f.disabled:
                 continue
             if classify(f).kind in _USER_ONLY_KINDS or hints_raw.get(ref) == "user_only":
                 refused.append(ref)  # entered by the user in the browser, never relayed through us
@@ -253,7 +303,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         budget = MAX_GENERATED_PER_ROUND
         for d in plan.by_outcome(Outcome.NEEDS_GENERATION):
             ref = d.field.ref
-            if ref in state.get("answers", {}) or not d.field.label:
+            if keys.get(ref) in answers or not d.field.label:
                 continue
             if ref in generated and generated[ref].get("answer"):
                 extra.append(FillAction(ref, d.field.label, "textbox", generated[ref]["answer"], None,
@@ -295,7 +345,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
                                          snapshot=snap)
 
-        answered = set(state.get("answers", {}))
+        answered = {ref for ref, k in keys.items() if k in answers}
         questions: list[Question] = []
         for d in report.plan.decisions:
             ref = d.field.ref
@@ -303,17 +353,20 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 continue
             if d.outcome is Outcome.NEEDS_GENERATION and ref not in gen_problems:
                 continue  # answered by generation this round
-            if d.outcome is Outcome.USER_ONLY and (d.field.checked is True or d.field.value):
-                continue  # the user already did it in the browser
+            if d.outcome in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_GENERATION} and \
+                    (d.field.checked is True or (d.field.value or "").strip()):
+                continue  # already answered on the page (by the user in the browser); shown at review
             waiting = d.outcome in {Outcome.NEEDS_USER, Outcome.USER_ONLY, Outcome.NEEDS_APPROVAL,
                                     Outcome.NEEDS_GENERATION}
             if waiting and (d.field.required or d.outcome is Outcome.NEEDS_APPROVAL):
                 reason = gen_problems.get(ref, d.reason)
-                questions.append(Question(ref=ref, label=d.field.label, role=d.field.role, options=list(d.field.options),
+                questions.append(Question(ref=ref, key=keys.get(ref, ""), label=d.field.label, role=d.field.role,
+                                          options=list(d.field.options),
                                           outcome=d.outcome.value, reason=reason,
                                           proposed=d.action.value if d.action else None))
         for m in report.mismatches:
-            questions.append(Question(ref=m.action.ref, label=m.action.label, role=m.action.field_type, options=[],
+            questions.append(Question(ref=m.action.ref, key=keys.get(m.action.ref, ""), label=m.action.label,
+                                      role=m.action.field_type, options=[],
                                       outcome="verification_failed", reason=m.reason, proposed=m.action.value))
         if upload_problem:
             questions.append(Question(ref=controls[0].ref if controls else "", label="Resume", role="button", options=[],
@@ -333,7 +386,29 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                       "error": v.error}
 
         final = report.snapshot or snap
-        buttons = [n for n in final.nodes() if n.role == "button" and n.ref and looks_like_submit(n.name)]
+        submit = _choose_submit(final)
+        nxt = None if submit else _choose_next(final)
+        if submit is None and nxt is None and not questions:
+            # Never ask the user to approve a submission that can't happen.
+            questions.append(Question(ref="", key="", label="Submit button", role="button", options=[],
+                                      outcome="no_submit", proposed=None,
+                                      reason="I can't find this form's submit button or a Next button; finish this "
+                                             "step in the browser, then hand back"))
+        filled_now = {a.ref for a in report.filled}
+        asked = {q["ref"] for q in questions}
+        empty = [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
+                  "reason": "left empty"}
+                 for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now and f.ref not in asked
+                 and not f.disabled and _is_empty(f)]
+        empty += [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
+                   "reason": f"inside a frame from {urlsplit(f.frame_url or '').hostname or 'an unknown site'}, "
+                             "which you haven't approved; not filled"} for f in foreign]
+        if controls and not uploaded and not any(q["outcome"] == "upload" for q in questions):
+            empty.append({"label": controls[0].label, "role": "button", "required": False, "section": None,
+                          "reason": "no file attached"})
+        on_page = [{"label": f.label, "role": f.role, "value": f.value, "section": f.section}
+                   for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now
+                   and f.role not in {"checkbox", "radio", "switch"} and not _is_empty(f)]
         update: ApplicationState = {
             "status": "waiting_user" if questions else "filled",
             "rounds": state.get("rounds", 0) + 1,
@@ -348,11 +423,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                             **{a.ref: {"ref": a.ref, "label": a.label, "value": a.value, "source": a.source}
                                for a in report.filled}}.values()),
             "mismatches": [{"ref": m.action.ref, "observed": m.observed, "reason": m.reason} for m in report.mismatches],
-            "submit_ref": buttons[0].ref if len(buttons) == 1 else None,
-            "submit_label": buttons[0].name if len(buttons) == 1 else None,
+            "submit_ref": submit.ref if submit else None,
+            "submit_label": _text_of(submit) if submit else None,
+            "next_ref": nxt.ref if nxt else None,
+            "next_label": _text_of(nxt) if nxt else None,
+            "empty": empty,
+            "on_page": on_page,
             "page_url": final.url,
             "page_heading": next(iter(final.headings()), None),
-            "review_digest": review_digest(final, buttons[0].ref if len(buttons) == 1 else None),
+            "review_digest": review_digest(final, submit.ref if submit else None),
             "events": events + [{"kind": "filled", "filled": len(report.filled), "questions": len(questions),
                                  "refused": refused, "browser_calls": report.browser_calls,
                                  "llm_calls": len(svc.llm.calls) if svc.llm else 0,
@@ -360,11 +439,22 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         }
         return persist(state, update)
 
-    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "stuck"]:
+    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "next_step", "stuck"]:
         skill = state.get("learned_skill")
         if state.get("questions") or (skill and not skill.get("decided")):
             return "stuck" if state.get("rounds", 0) >= MAX_FILL_ROUNDS else "ask_user"
-        return "prepare_review"
+        if state.get("submit_ref"):
+            return "prepare_review"  # the final step: review only here
+        if state.get("next_ref") and state.get("steps", 0) < MAX_STEPS:
+            return "next_step"
+        return "stuck"
+
+    async def next_step(state: ApplicationState) -> ApplicationState:
+        """This step is filled and verified with nothing left to ask: move to the next page of the form."""
+        await gateway.click(state["next_ref"], state.get("next_label") or "Next")
+        return persist(state, {"status": "step_advanced", "steps": state.get("steps", 0) + 1, "rounds": 0,
+                               "events": _event(state, "next_step", step=state.get("steps", 0) + 1,
+                                                button=state.get("next_label"))})
 
     def ask_user(state: ApplicationState) -> ApplicationState:
         # Nothing but the interrupt: this node re-runs on resume.
@@ -375,7 +465,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         skill = state.get("learned_skill")
         if skill and not skill.get("decided"):
             skill = {**skill, "decided": True, "confirm": bool(reply.get("confirm_skill"))}
-        return {"answers": {**state.get("answers", {}), **(reply.get("answers") or {})},
+        # Clients answer by ref (the ref they were shown); store by the field's stable key.
+        by_ref = {q["ref"]: q.get("key") for q in state.get("questions", []) if q.get("ref")}
+        given = {by_ref.get(k) or k: str(v) for k, v in (reply.get("answers") or {}).items() if v is not None}
+        return {"answers": {**state.get("answers", {}), **given},
                 "handoff": reply.get("handoff"), "learned_skill": skill}
 
     async def learn(state: ApplicationState) -> ApplicationState:
@@ -430,6 +523,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "page_heading": state.get("page_heading"),
             "submit_label": state.get("submit_label"),
             "resume": {"label": state.get("resume_label"), "file": state.get("uploaded_file")},
+            "empty": state.get("empty", []),  # every field left empty or skipped, required or not
+            "on_page": state.get("on_page", []),  # values already on the page that the agent didn't type
             "filled": filled,
             "generated": {r: g for r, g in state.get("generated", {}).items() if g.get("answer")},
             "uncertain": [f for f in filled if f["ref"] in model_refs or f["source"] == "generated"],
@@ -495,13 +590,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     g = StateGraph(ApplicationState)
     for name, fn in [("open_page", open_page), ("fill_known", fill_known), ("ask_user", ask_user), ("learn", learn),
+                     ("next_step", next_step),
                      ("prepare_review", prepare_review), ("review", review), ("submit", submit),
                      ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
         g.add_node(name, fn)
     g.add_edge(START, "open_page")
     g.add_conditional_edges("open_page", after_open, {"fill_known": "fill_known", "duplicate": "duplicate"})
     g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "prepare_review": "prepare_review",
-                                                  "stuck": "stuck"})
+                                                  "next_step": "next_step", "stuck": "stuck"})
+    g.add_edge("next_step", "fill_known")
     g.add_edge("ask_user", "learn")
     g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")

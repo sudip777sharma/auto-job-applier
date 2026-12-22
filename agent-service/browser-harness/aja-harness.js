@@ -28,6 +28,17 @@
     if (el.tagName === "BUTTON" || el.tagName === "A") return text(visible(el), 120);
     return "";
   };
+  // The name of the enclosing fieldset or named group: "Resume/CV" when the
+  // file input itself is only labelled "Attach".
+  const groupOf = (el) => {
+    const box = el.closest("fieldset, [role=group], [role=region]");
+    if (!box) return "";
+    if (box.tagName === "FIELDSET") {
+      const legend = box.querySelector(":scope > legend");
+      if (legend) return text(visible(legend), 120);
+    }
+    return text(box.getAttribute("aria-label") || visible(document.getElementById(box.getAttribute("aria-labelledby") || "")), 120);
+  };
   const roleOf = (el) => {
     const r = el.getAttribute("role");
     if (r) return r;
@@ -56,6 +67,7 @@
         tag: el.tagName.toLowerCase(), type: (el.type || "").toLowerCase(), id: text(el.id, 80),
         name: text(el.name, 80), autocomplete: text(el.autocomplete, 40), label: labelOf(el),
         role: roleOf(el), required: !!el.required, disabled: !!el.disabled, accept: text(el.accept, 80),
+        group: groupOf(el),
         multiple: !!el.multiple,
         files: el.type === "file" && el.files ? [...el.files].map((f) => text(f.name, 120)) : undefined,
       }));

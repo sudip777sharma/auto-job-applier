@@ -11,6 +11,7 @@ from app.browser.gateway import BrowserGateway
 from app.browser.policy import host_allowed
 from app.browser.snapshot import FormField, PageSnapshot
 from app.core.errors import DomainNotApproved, PolicyViolation, ToolCallFailed
+from app.forms.classifier import normalize_label
 from app.forms.planner import FillAction, FillPlan, Hint, build_plan
 from app.forms.verify import Mismatch, verify_fill
 from app.profile.models import CandidateProfile
@@ -26,6 +27,7 @@ class FillReport:
     llm_calls: int = 0  # the deterministic path makes none; kept so benchmarks can prove it
     seconds: float = 0.0
     fill_error: str | None = None
+    field_errors: dict[str, str] = field(default_factory=dict)
 
 
 def frame_host(f: FormField) -> str | None:
@@ -57,6 +59,74 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
     return ok, foreign
 
 
+def _is_custom_dropdown(f: FormField | None, action: FillAction) -> bool:
+    """A combobox with no options in the snapshot: a text input or div that opens a list (react-select, ATS widgets)."""
+    return f is not None and action.field_type == "combobox" and not f.options
+
+
+async def _fill_native(gateway: BrowserGateway, actions: list[FillAction], report: "FillReport") -> None:
+    """One batch call; if the batch fails, one call per field so one bad field can't block the rest.
+
+    Playwright MCP's browser_fill_form stops at the first field that fails,
+    so without the fallback every field after a broken widget stays empty.
+    """
+    if not actions:
+        return
+    try:
+        await gateway.fill_fields([a.to_mcp() for a in actions])
+        return
+    except ToolCallFailed as exc:
+        report.fill_error = str(exc)
+    for a in actions:
+        try:
+            await gateway.fill_fields([a.to_mcp()])
+        except ToolCallFailed as exc:
+            report.field_errors[a.ref] = str(exc)[:300]
+
+
+async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:
+    """Open, type, pick, verify. Returns (ok, observed value, reason)."""
+    try:
+        await gateway.click(action.ref, action.label or "dropdown")
+        await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
+                                    "value": action.value}])
+    except (ToolCallFailed, PolicyViolation) as exc:
+        return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}"
+    snap = await gateway.snapshot()
+    wanted = normalize_label(action.value)
+    options = [n for n in snap.nodes() if n.role == "option" and n.ref and not n.disabled]
+    exact = [n for n in options if normalize_label(n.name or n.value or "") == wanted]
+    hits = exact or [n for n in options if normalize_label(n.name or n.value or "").startswith(wanted)]
+    if len(hits) != 1:
+        try:  # leave the box as we found it rather than with half-typed text
+            await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
+                                        "value": ""}])
+        except (ToolCallFailed, PolicyViolation):
+            pass
+        why = "no option matching" if not hits else "several options match"
+        return False, None, f"{why} {action.value!r} appeared in the dropdown; please pick it yourself"
+    try:
+        await gateway.click(hits[0].ref, hits[0].name or action.value)
+    except (ToolCallFailed, PolicyViolation) as exc:
+        return False, None, f"couldn't pick the option: {str(exc)[:120]}"
+    after = await gateway.snapshot()
+    field = next((f for f in after.form_fields() if f.ref == action.ref), None)
+    observed = field.value if field else None
+    parent = after.parent_of(action.ref)
+    shown = " ".join(parent_texts(parent)) if parent else ""
+    if (observed and normalize_label(observed) == normalize_label(hits[0].name or "")) or \
+            normalize_label(hits[0].name or action.value) in normalize_label(shown):
+        return True, observed or hits[0].name, "picked from the dropdown"
+    return False, observed, "picked an option but the page doesn't show it as selected"
+
+
+def parent_texts(node) -> list[str]:
+    out: list[str] = []
+    for n in node.walk():
+        out.extend(x for x in (n.value if n.role not in {"option"} else None, *n.texts) if x)
+    return out
+
+
 async def fill_known_fields(
     gateway: BrowserGateway,
     profile: CandidateProfile,
@@ -71,6 +141,7 @@ async def fill_known_fields(
 
     snap = snapshot or await gateway.snapshot()
     fields, _ = usable_fields(snap, gateway.allowed_hosts)
+    by_ref = {f.ref: f for f in fields}
     plan = build_plan(fields, profile, hints)
     extra = list(extra_actions or [])
     extra_refs = {a.ref for a in extra}
@@ -80,18 +151,27 @@ async def fill_known_fields(
     for _ in range(max_attempts):
         if not pending:
             break
-        try:
-            await gateway.fill_fields([a.to_mcp() for a in pending])
-        except ToolCallFailed as exc:
-            # fill_form stops at the first bad field; the snapshot shows what landed.
-            report.fill_error = str(exc)
+        custom = [a for a in pending if _is_custom_dropdown(by_ref.get(a.ref), a)]
+        native = [a for a in pending if a not in custom]
+        await _fill_native(gateway, native, report)
+        final: list[Mismatch] = []
+        for a in custom:  # one at a time, after the batch, each isolated
+            ok, observed, why = await _pick_custom_option(gateway, a)
+            if ok:
+                report.filled.append(a)
+            else:
+                final.append(Mismatch(a, observed, why))
         snap = await gateway.snapshot()
-        mismatches = verify_fill(pending, snap.form_fields())
-        bad = {m.action.ref for m in mismatches}
-        report.filled.extend(a for a in pending if a.ref not in bad)
-        report.mismatches = mismatches
+        mismatches = verify_fill(native, snap.form_fields())
+        for m in mismatches:
+            if m.action.ref in report.field_errors and m.reason != "field no longer on the page":
+                final.append(Mismatch(m.action, m.observed, f"the page refused this value: {report.field_errors[m.action.ref]}"))
+        retry = [m for m in mismatches if m.action.ref not in report.field_errors]
+        bad = {m.action.ref for m in retry} | {m.action.ref for m in final}
+        report.filled.extend(a for a in native if a.ref not in bad)
+        report.mismatches = retry + final
         report.snapshot = snap
-        pending = [m.action for m in mismatches if m.reason != "field no longer on the page"]
+        pending = [m.action for m in retry if m.reason != "field no longer on the page"]
 
     report.browser_calls = len(gateway.metrics) - calls_before
     report.seconds = time.perf_counter() - started

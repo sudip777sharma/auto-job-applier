@@ -108,6 +108,12 @@ class PageSnapshot:
     def by_ref(self, ref: str) -> AriaNode | None:
         return next((n for n in self.nodes() if n.ref == ref), None)
 
+    def parent_of(self, ref: str) -> AriaNode | None:
+        for n in self.nodes():
+            if any(c.ref == ref for c in n.children):
+                return n
+        return None
+
     def headings(self) -> list[str]:
         return [n.name or n.value or " ".join(n.texts) for n in self.nodes() if n.role == "heading"]
 
@@ -154,7 +160,56 @@ class _Ctx:
     frame_url: str | None = None
 
 
-def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField]) -> None:
+_REQUIRED_WORDS = re.compile(r"\(required\)|\brequired\b", re.I)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[*:]", " ", text or "")).strip().lower()
+
+
+def _marks_required(text: str, label: str) -> bool:
+    """True when ``text`` is the field's visible label with a required marker (``*`` or "required")."""
+    if not text or not ("*" in text or _REQUIRED_WORDS.search(text)):
+        return False
+    stripped = _norm(_REQUIRED_WORDS.sub(" ", text))
+    return not label or stripped == _norm(label) or stripped.startswith(_norm(label))
+
+
+def _required(node: AriaNode, before: list[AriaNode], parent_texts: list[str]) -> bool:
+    """[required], an asterisk in the name, or a marker in the text right before the control.
+
+    Portals often mark a field only with "First Name*" in a span beside an
+    input whose accessible name is "First Name"; the snapshot shows that span
+    as the preceding sibling.
+    """
+    if node.required or _marks_required(node.name, ""):
+        return True
+    nearby: list[str] = list(parent_texts)
+    for sib in before[-2:]:
+        if sib.role in FIELD_ROLES or sib.role in {"button", "link"}:
+            continue
+        nearby.extend(x for x in (sib.name, sib.value, *sib.texts) if x)
+    return any(_marks_required(t, node.name) for t in nearby) if node.name else False
+
+
+def field_keys(fields: list["FormField"]) -> dict[str, str]:
+    """A stable identity per field: frame, section, group, role, label and position.
+
+    Refs change when a page re-renders a control; this key does not, so an
+    answer the user gave survives a re-render.
+    """
+    seen: dict[tuple, int] = {}
+    keys: dict[str, str] = {}
+    for f in fields:
+        base = (f.frame_url or "", f.section or "", f.group or "", f.role, _norm(f.label))
+        n = seen.get(base, 0)
+        seen[base] = n + 1
+        keys[f.ref] = "|".join((*base, str(n)))
+    return keys
+
+
+def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], before: list[AriaNode] | None = None,
+                    parent_texts: list[str] | None = None) -> None:
     if node.role in {"radiogroup", "group"} and node.name:
         ctx = _Ctx(node.name, ctx.section, ctx.in_frame, ctx.frame_url)
     if node.role in _SECTION_ROLES and node.name:
@@ -179,7 +234,7 @@ def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField]) -> None:
                 # The renderer only prints [checked] when true, so absent means unchecked.
                 checked=node.checked if node.checked is not None else (False if node.role in {"checkbox", "radio", "switch"} else None),
                 disabled=node.disabled,
-                required=node.required,
+                required=_required(node, before or [], parent_texts or []),
                 invalid=bool(node.invalid),
                 options=options,
                 group=group,
@@ -187,8 +242,8 @@ def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField]) -> None:
                 frame_url=(ctx.frame_url or "") if ctx.in_frame else None,
             )
         )
-    for child in node.children:
-        _collect_fields(child, ctx, out)
+    for i, child in enumerate(node.children):
+        _collect_fields(child, ctx, out, node.children[:i], node.texts)
 
 
 def extract_snapshot_yaml(tool_text: str) -> str:

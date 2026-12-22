@@ -30,6 +30,7 @@ class InventoryField:
     accept: str = ""
     multiple: bool = False
     files: tuple[str, ...] | None = None
+    group: str = ""  # enclosing fieldset legend or named group
 
 
 @dataclass(slots=True)
@@ -62,7 +63,8 @@ def parse_console(text: str) -> HarnessEvents:
                     label=str(f.get("label", ""))[:200], role=str(f.get("role", ""))[:30],
                     required=bool(f.get("required")), disabled=bool(f.get("disabled")),
                     accept=str(f.get("accept", ""))[:80], multiple=bool(f.get("multiple")),
-                    files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None))
+                    files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None,
+                    group=str(f.get("group", ""))[:120]))
             out.inventory = fields  # the latest inventory wins
         elif m.group(1) == "REC":
             event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}

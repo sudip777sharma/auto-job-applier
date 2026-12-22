@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import re
+
 from app.browser.observer import InventoryField
+from app.browser.policy import looks_like_submit
 from app.browser.snapshot import FormField, PageSnapshot
 from app.forms.classifier import normalize_label
 from app.forms.planner import Hint
@@ -69,15 +72,52 @@ class UploadControl:
     chosen: tuple[str, ...]
 
 
+def _section_of(snap: PageSnapshot) -> dict[str, str]:
+    """ref -> name of the nearest enclosing named group/region, for every node."""
+    out: dict[str, str] = {}
+
+    def visit(node, section: str) -> None:
+        if node.role in {"group", "region", "form", "dialog"} and node.name:
+            section = node.name
+        if node.ref:
+            out[node.ref] = section
+        for c in node.children:
+            visit(c, section)
+
+    for root in snap.roots:
+        visit(root, "")
+    return out
+
+
+_RESUME_WORDS = re.compile(r"\b(resume|cv|curriculum vitae)\b", re.I)
+
+
 def upload_controls(snap: PageSnapshot, inventory: list[InventoryField]) -> list[UploadControl]:
-    """File inputs, matched to snapshot buttons by accessible name."""
-    buttons = [n for n in snap.nodes() if n.role == "button" and n.ref]
-    out = []
-    for inv in inventory:
-        if inv.type != "file" or inv.disabled:
-            continue
+    """File inputs, as snapshot buttons (the snapshot shows a file input as a button).
+
+    With the harness inventory: match by accessible name; when the name is
+    shared ("Attach" on both a styled button and the file input), match inside
+    the input's group. Either button opens the same file chooser. Without the
+    inventory (MCP started without the init script), fall back to buttons
+    whose name or group says resume or CV; their upload can't be verified.
+    """
+    buttons = [n for n in snap.nodes() if n.role == "button" and n.ref and not looks_like_submit(n.name)]
+    sections = _section_of(snap)
+    out: list[UploadControl] = []
+    files = [i for i in inventory if i.type == "file" and not i.disabled]
+    for inv in files:
         name = normalize_label(inv.label)
         matches = [b for b in buttons if normalize_label(b.name) == name] if name else []
+        if len(matches) > 1 and inv.group:
+            matches = [b for b in matches if normalize_label(sections.get(b.ref, "")) == normalize_label(inv.group)]
+            matches = matches[-1:]  # both open the same chooser; the input comes after its styled button
         if len(matches) == 1:
-            out.append(UploadControl(matches[0].ref, inv.label, inv.accept, tuple(inv.files or ())))
+            label = inv.group if inv.group and not _RESUME_WORDS.search(inv.label) else inv.label
+            out.append(UploadControl(matches[0].ref, label, inv.accept, tuple(inv.files or ())))
+    if not files:
+        for b in buttons:
+            section = sections.get(b.ref, "")
+            if _RESUME_WORDS.search(b.name) or _RESUME_WORDS.search(section):
+                out.append(UploadControl(b.ref, section or b.name, "", ()))
+                break
     return out
