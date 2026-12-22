@@ -52,11 +52,16 @@ class InventoryControl:
     in_form: bool
     inline_submit: bool
     form: int = -1
+    # What a click can run, judged by the harness from every click, hover and focus
+    # handler on the control and its ancestors: "none", "safe" (only shows or hides
+    # things, or opens a fixed page), "submits" or "unknown". A report without it
+    # comes from an older harness and counts as unknown.
+    handlers: str = "unknown"
 
     @property
     def cannot_submit(self) -> bool:
-        """True only when this control can't submit a form by itself."""
-        if self.inline_submit:
+        """True only when this control can't submit a form by itself or through its scripts."""
+        if self.inline_submit or self.handlers not in {"none", "safe"}:
             return False
         if self.tag == "button" or self.tag == "input":
             return self.type in {"button", "reset"} or (self.type in {"submit", "image"} and not self.in_form)
@@ -99,7 +104,8 @@ def parse_console(text: str) -> HarnessEvents:
                         tag=str(c.get("tag", ""))[:20], type=str(c.get("type", ""))[:20],
                         label=str(c.get("label", ""))[:120], in_form=bool(c.get("in_form", True)),
                         inline_submit=bool(c.get("inline_submit", True)),
-                        form=int(c["form"]) if isinstance(c.get("form"), int) else -1))
+                        form=int(c["form"]) if isinstance(c.get("form"), int) else -1,
+                        handlers=h if (h := c.get("handlers")) in {"none", "safe", "submits"} else "unknown"))
             out.controls = controls
         elif m.group(1) == "REC":
             event = {k: data.get(k) for k in ("type", "role", "label", "path", "t", "redacted", "value")}

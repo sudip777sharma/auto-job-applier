@@ -7,6 +7,7 @@ in-memory fake so the default suite catches a regression without a browser.
 
 from __future__ import annotations
 
+import json
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -294,8 +295,9 @@ def steps_page() -> FakePage:
     return page
 
 
-def button_report(label, type_, *, tag="button", in_form=True, inline_submit=False):
-    return {"tag": tag, "type": type_, "label": label, "in_form": in_form, "inline_submit": inline_submit}
+def button_report(label, type_, *, tag="button", in_form=True, inline_submit=False, handlers="none"):
+    return {"tag": tag, "type": type_, "label": label, "in_form": in_form, "inline_submit": inline_submit,
+            "handlers": handlers}
 
 
 async def test_g2_multi_step_form_reviews_only_on_the_final_step(profile, upload_root):
@@ -859,3 +861,29 @@ async def test_r9_harness_form_membership_decides_between_two_submits(profile, u
     page.controls = [dict(button_report("Submit", "submit"), form=1), dict(button_report("Submit application", "submit"), form=0)]
     _, ask = await run(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["submit_label"] == "Submit application"
+
+
+# --- Next round, section 1: a type=button whose script submits ---------------------------------
+
+@pytest.mark.parametrize("label, report", [
+    ("Continue", button_report("Continue", "button", handlers="submits")),   # addEventListener -> form.submit()
+    ("Next", button_report("Next", "button", handlers="unknown")),          # handler calls a named function
+    ("Proceed", {"tag": "button", "type": "button", "label": "Proceed",     # report from an older harness
+                 "in_form": True, "inline_submit": False}),
+    ("Save and continue", button_report("Save and continue", "reset", handlers="submits")),
+])
+async def test_s1_a_type_button_whose_script_may_submit_is_never_pressed(profile, upload_root, label, report):
+    page = one_page(El("button", label, "e4"), report)
+    mcp = FakeMcp(page, harness=True)
+    _, ask = await run(mcp, upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert not any(c[0] == "browser_click" for c in mcp.calls)
+    assert "Sent count 1" not in page.texts
+    assert ask["kind"] == "needs_input" and ask["questions"][0]["outcome"] == "confirm_next"
+
+
+def test_s1_handlers_in_the_report_decide_cannot_submit():
+    from app.browser.observer import parse_console
+    reports = [button_report(f"b{i}", "button", handlers=h) for i, h in enumerate(["none", "safe", "submits", "unknown", "bogus"])]
+    ev = parse_console('[INFO] [AJA-FIELDS] ' + json.dumps({"path": "/", "fields": [], "controls": reports}) + " @ :1")
+    assert [c.cannot_submit for c in ev.controls] == [True, True, False, False, False]
+    assert ev.controls[4].handlers == "unknown"

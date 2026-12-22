@@ -41,3 +41,34 @@ def test_harness_script_in_jsdom_records_no_secrets():
     kinds = [(a["type"], a["label"]) for a in ev.actions]
     assert ("select", "Preferred Location") in kinds and ("click", "Submit Application") in kinds
     assert all(a["redacted"] for a in ev.actions if a["type"] == "fill")
+
+
+# Next round, section 1: the harness judges what a click on a type=button can run.
+# jsdom runs the page's real scripts after the harness, as --init-script does, but it is
+# not a browser. The same pages run in real Chromium in tests/test_browser_continue.py.
+CONTINUE_PAGES = ROOT / "test-pages" / "continue"
+
+
+@pytest.mark.skipif(not shutil.which("node") or not (HARNESS / "node_modules" / "jsdom").exists(),
+                    reason="needs node and `npm install` in browser-harness")
+@pytest.mark.parametrize("page, verdict", [
+    ("listener_submit", "submits"),       # the reviewer's case: addEventListener -> form.submit()
+    ("listener_fetch", "submits"),        # posts the form data with fetch
+    ("delegated", "submits"),             # a document-level listener that checks the target
+    ("hover_arms", "unknown"),            # the submitting handler is attached when the pointer arrives
+    ("clicks_hidden_submit", "submits"),  # presses a hidden submit button
+    ("bound_native", "unknown"),          # HTMLFormElement.prototype.submit.bind(form): native code
+    ("obfuscated", "unknown"),            # f["sub"+"mit"]() behind two named functions
+    ("added_late", "submits"),            # the listener arrives after the first report
+    ("page_with_value", "unknown"),       # sends a typed value in the address
+    ("safe_show", "safe"),
+    ("safe_page", "safe"),
+    ("inert", "none"),
+])
+def test_harness_judges_what_a_continue_click_can_run(page, verdict):
+    out = subprocess.run(["node", str(HARNESS / "test" / "controls_check.cjs"), str(CONTINUE_PAGES / f"{page}.html"),
+                          str(HARNESS / "aja-harness.js")], capture_output=True, text=True, timeout=60, check=True)
+    controls = {c["label"]: c for c in json.loads(out.stdout)}
+    assert controls["Continue"]["handlers"] == verdict
+    report = '[INFO] [AJA-FIELDS] ' + json.dumps({"path": "/apply", "fields": [], "controls": list(controls.values())}) + " @ :1"
+    assert parse_console(report).controls[0].cannot_submit is (verdict in {"none", "safe"})

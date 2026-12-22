@@ -255,8 +255,8 @@ def next_is_safe(node, snap: PageSnapshot, harness) -> tuple[bool, str]:
     """May the agent press this Next-like control without the user's approval?
 
     Only when the harness, on this very page, reports every control with this
-    label as one that cannot submit a form (``type=button``, no inline submit
-    handler). "Continue" on a one-page form is usually a plain submit button;
+    label as one that cannot submit a form: ``type=button`` and no script reachable
+    from a click (its own or an ancestor's handler) that could send anything. "Continue" on a one-page form is usually a plain submit button;
     a name says nothing about what a control does. Unknown means no.
     """
     path = urlsplit(snap.url or "").path or "/"

@@ -11,6 +11,38 @@
 // treats everything here as untrusted evidence.
 (() => {
   if (window.top !== window) return;
+  // Click handlers, recorded as page scripts add them (this script runs first), so the
+  // agent can tell a "Continue" that only shows the next step from one whose script
+  // submits the form. The harness's own listeners use the original method and are
+  // not recorded. Nothing here changes what a listener does.
+  const addListener = EventTarget.prototype.addEventListener;
+  const dropListener = EventTarget.prototype.removeEventListener;
+  const handlers = new WeakMap(); // target -> [{type, fn}]
+  // Events a pointer click on a button fires or can be hooked from: hover and focus
+  // count, because a page can attach a submitting handler only when the pointer arrives.
+  const CLICKISH = new Set(["click", "auxclick", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup",
+    "touchstart", "touchend", "mouseover", "mouseenter", "pointerover", "pointerenter", "focus", "focusin"]);
+  try {
+    EventTarget.prototype.addEventListener = function (type, fn, opts) {
+      try {
+        if (fn && CLICKISH.has(String(type))) {
+          const list = handlers.get(this) || [];
+          list.push({ type: String(type), fn });
+          handlers.set(this, list);
+          later(); // a handler added after the last inventory must reach the agent too
+        }
+      } catch (_) { /* never break the page */ }
+      return addListener.call(this, type, fn, opts);
+    };
+    EventTarget.prototype.removeEventListener = function (type, fn, opts) {
+      try {
+        const list = handlers.get(this);
+        if (list) handlers.set(this, list.filter((h) => !(h.type === String(type) && h.fn === fn)));
+      } catch (_) { /* never break the page */ }
+      return dropListener.call(this, type, fn, opts);
+    };
+  } catch (_) { /* a frozen prototype: every handler then counts as unknown below */ }
+  const wrapped = EventTarget.prototype.addEventListener !== addListener;
   const SENSITIVE = /pass(word|code)?|otp|one.?time|verif|captcha|\bpin\b|cvv|cvc|card|ssn|aadhaar|\bpan\b|secret|token|security answer/i;
   const text = (s, n = 200) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
   const visible = (node) => (node ? node.innerText || node.textContent || "" : "");
@@ -65,6 +97,49 @@
     try { console.info("[AJA-" + kind + "] " + JSON.stringify(data)); } catch (_) { /* never break the page */ }
   };
 
+
+  // What a click on `el` can run. Any one handler that may send data makes the
+  // whole control "submits" or "unknown"; the agent then asks before pressing it.
+  const SENDS = /[Ss]ubmit|fetch|XMLHttpRequest|sendBeacon|ajax|\b(post|POST|Post)\b|dispatchEvent|\bclick\b|\.action\b|formAction|\beval\b|\bFunction\b|import\s*\(|WebSocket|postMessage|\bopen\s*\(|navigator|\bforms?\b|FormData|\bsrc\b/;
+  const READS = new Set(["preventDefault", "stopPropagation", "stopImmediatePropagation", "getElementById",
+    "querySelector", "querySelectorAll", "closest", "contains", "add", "remove", "toggle", "setAttribute",
+    "removeAttribute", "getAttribute", "hasAttribute", "toggleAttribute", "scrollIntoView", "scrollTo", "focus", "blur"]);
+  const SHOWS = /(^|\.)(hidden|className|textContent|innerText|disabled|checked|open|ariaExpanded|ariaHidden)$|\.style\.[\w$]+$/;
+  const KEYWORDS = new Set(["if", "for", "while", "switch", "catch", "function", "return", "typeof", "with"]);
+  const PAGE = /\b(?:window\.|document\.)?location(?:\.href)?\s*=\s*(["'])[^"'`$\\+]*\1(?=\s*(?:[;}\n]|$))/g;
+  const judge = (fn) => {
+    if (typeof fn !== "function") return "unknown"; // a {handleEvent} object: its method can't be read here
+    let src;
+    try { src = Function.prototype.toString.call(fn); } catch (_) { return "unknown"; }
+    if (src.length > 4000 || /\[native code\]/.test(src)) return "unknown"; // a bundle, or submit.bind(form)
+    if (SENDS.test(src)) return "submits";
+    // Drop the function's own header, then any jump to a fixed page ("location='/step2'").
+    const body = src.replace(/^\s*(async\s+)?function\s*[\w$]*\s*\([^)]*\)/, "").replace(PAGE, "");
+    if (/\blocation\b|\bhref\b|\bhistory\b|`|\$\{/.test(body)) return "unknown"; // a page built from typed values
+    const code = body.replace(/(["'])(?:\\.|(?!\1).)*\1/g, "''");
+    const calls = [...code.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]);
+    if (!calls.every((c) => KEYWORDS.has(c) || READS.has(c))) return "unknown";
+    // Only show or hide things. Setting a handler, a button's type or anything else
+    // could turn the next click into a submit, so it can't be called safe.
+    const targets = [...code.matchAll(/([\w$.\]\[']+)\s*(?:[-+*\/]?=(?!=)|\+\+|--)/g)].map((m) => m[1]);
+    return targets.every((t) => SHOWS.test(t)) ? "safe" : "unknown";
+  };
+  const RANK = { none: 0, safe: 1, unknown: 2, submits: 3 };
+  const worst = (a, b) => (RANK[b] > RANK[a] ? b : a);
+  const clickScripts = (el) => {
+    let verdict = wrapped ? "none" : "unknown";
+    for (let node = el; node; node = node === document ? window : node === window ? null : (node.parentNode || node.host || document)) {
+      for (const prop of ["onclick", "onmousedown", "onmouseup", "onpointerdown", "onpointerup", "onmouseover", "onfocus"]) {
+        let fn = null;
+        try { fn = node[prop]; } catch (_) { fn = null; }
+        if (fn) verdict = worst(verdict, judge(fn));
+      }
+      for (const h of handlers.get(node) || []) verdict = worst(verdict, judge(h.fn));
+      if (verdict === "submits") break;
+    }
+    return verdict;
+  };
+
   const inventory = () => {
     const fields = [...document.querySelectorAll("input, select, textarea")]
       .filter((el) => (el.type || "").toLowerCase() !== "hidden")
@@ -79,8 +154,9 @@
       }));
     // Buttons, so the agent can tell a control that only moves to the next
     // step (type=button) from one that submits the form (the default type of
-    // a <button> inside a form). Inline handlers that call submit() count as
-    // submitting; handlers added with addEventListener can't be seen.
+    // a <button> inside a form). `handlers` judges every script that a click on
+    // it can run, its own and its ancestors' up to the window: "none", "safe"
+    // (only shows, hides or opens a fixed page), "submits" or "unknown".
     const controls = [...document.querySelectorAll("button, input[type=submit], input[type=button], input[type=image], [role=button]")]
       .slice(0, 100)
       .map((el) => {
@@ -89,7 +165,8 @@
         const label = tag === "input" ? text(el.value || el.getAttribute("aria-label") || "", 120) : labelOf(el);
         const inline = [el.getAttribute("onclick"), el.getAttribute("formaction")].join(" ");
         return { tag, type, label, in_form: !!(el.form || el.closest("form")), form: formOf(el),
-                 inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline) };
+                 inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline),
+                 handlers: clickScripts(el) };
       });
     emit("FIELDS", { path: location.pathname, fields, controls });
   };
@@ -99,7 +176,7 @@
   const record = (type, el, extra = {}) =>
     emit("REC", { type, role: roleOf(el), label: labelOf(el), path: location.pathname, t: Date.now(), ...extra });
 
-  document.addEventListener("change", (e) => {
+  addListener.call(document, "change", (e) => {
     const el = e.target;
     if (!(el instanceof Element)) return;
     const t = (el.type || "").toLowerCase();
@@ -113,14 +190,14 @@
     later();
   }, true);
 
-  document.addEventListener("click", (e) => {
+  addListener.call(document, "click", (e) => {
     const el = e.target instanceof Element
       ? e.target.closest("button, a, [role=button], [role=tab], [role=option], [role=menuitem], [role=link], summary")
       : null;
     if (el) record("click", el, { redacted: false });
   }, true);
 
-  document.addEventListener("submit", (e) => {
+  addListener.call(document, "submit", (e) => {
     if (e.target instanceof HTMLFormElement) record("submit", e.target, { redacted: false });
   }, true);
 
@@ -140,6 +217,6 @@
     inventory();
     new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
   };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  if (document.readyState === "loading") addListener.call(document, "DOMContentLoaded", start, { once: true });
   else start();
 })();
