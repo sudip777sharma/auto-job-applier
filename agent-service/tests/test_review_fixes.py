@@ -784,3 +784,39 @@ async def test_r7_a_placeholder_is_not_an_answer(profile, upload_root, placehold
                                                   El("button", "Submit application", "e40")])
     _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
     assert ask["kind"] == "needs_input"
+
+
+
+async def test_r8_options_that_load_slowly_are_waited_for(profile, upload_root):
+    profile = with_city(profile)
+    outer, _, shown = react_select("Location", ["Pune", "Patna"], 10, slow_rounds=3)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    _, ask = await run(SlowMenuMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "approve_submit" and shown.value == "Pune"
+
+
+async def test_r8_a_menu_that_never_loads_is_given_up_on_and_asked(profile, upload_root, monkeypatch):
+    import time
+
+    from app.forms import engine
+
+    monkeypatch.setattr(engine, "OPTION_WAIT_SECONDS", 0.6)
+    profile = with_city(profile)
+    outer, combo, shown = react_select("Location", ["Pune"], 10, slow_rounds=10_000)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    started = time.monotonic()
+    _, ask = await run(SlowMenuMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert time.monotonic() - started < 5
+    assert ask["kind"] == "needs_input" and ask["questions"][0]["label"] == "Location"
+    assert shown.value == "Select..." and not combo.value  # typed text cleared
+
+
+async def test_r8_options_that_arrive_but_do_not_match_are_not_guessed(profile, upload_root):
+    profile = with_city(profile)
+    outer, _, shown = react_select("Location", ["Patna", "Mumbai"], 10, slow_rounds=2)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    _, ask = await run(SlowMenuMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "needs_input" and shown.value == "Select..."

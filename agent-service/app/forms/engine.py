@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 
@@ -59,6 +60,10 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
     return ok, foreign
 
 
+OPTION_WAIT_SECONDS = 3.0
+OPTION_POLL_SECONDS = 0.3
+
+
 def _is_custom_dropdown(f: FormField | None, action: FillAction) -> bool:
     """A combobox with no options in the snapshot: a text input or div that opens a list (react-select, ATS widgets)."""
     return f is not None and action.field_type == "combobox" and not f.options
@@ -92,9 +97,16 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tu
                                     "value": action.value}])
     except (ToolCallFailed, PolicyViolation) as exc:
         return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}"
-    snap = await gateway.snapshot()
     wanted = normalize_label(action.value)
-    options = [n for n in snap.nodes() if n.role == "option" and n.ref and not n.disabled]
+    # Menus that search a server show their options a moment after typing. Poll
+    # until options appear or about OPTION_WAIT_SECONDS pass.
+    deadline = time.monotonic() + OPTION_WAIT_SECONDS
+    while True:
+        snap = await gateway.snapshot()
+        options = [n for n in snap.nodes() if n.role == "option" and n.ref and not n.disabled]
+        if options or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(OPTION_POLL_SECONDS)
     exact = [n for n in options if normalize_label(n.name or n.value or "") == wanted]
     hits = exact or [n for n in options if normalize_label(n.name or n.value or "").startswith(wanted)]
     if len(hits) != 1:
