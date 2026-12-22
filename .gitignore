@@ -79,3 +79,6 @@ benchmark/*.csv
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# TypeScript incremental build info
+*.tsbuildinfo
