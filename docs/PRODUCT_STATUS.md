@@ -8,26 +8,27 @@ The cloud machine that writes most of this code has no browser and no models, so
 made here can move a feature to "built" or "tested on fakes", never to "works". Only a run on
 the laptop does that.
 
-Last update: 22 Dec 2026, push of `fix/review-gates` after `6edb66e` (sections 1 to 5 and 7 of
-the next-round list). The reviewer's statuses below are from the laptop run at `6edb66e`; the
-"Since" column says what this push changed, none of it run on the laptop yet.
+Last update: 22 Dec 2026, push of `fix/review-gates` after `325f7a3` (round 4: s1 to s5 and
+the small items). The reviewer's statuses below are from round 4, at `325f7a3`; the "Since"
+column says what this push changed, none of it run on the laptop or in a real browser yet.
 
-| Feature from the vision | Status on 22 Dec 2026 (reviewer, at `6edb66e`) | Since (this push, not yet run on the laptop) |
+| Feature from the vision | Status on 22 Dec 2026 (reviewer, round 4, at `325f7a3`) | Since (this push, not yet run on the laptop) |
 |---|---|---|
-| Profile, documents and resume search | Works on the laptop | Facts are checked for shape (an email must be an email). Documents saved before the embedding model was installed are indexed at startup. |
-| Read a job and score it with reasons | Works on the practice job | Every reply schema field is required (the cause of empty skills and company "unknown"); the page title reaches the analysis; the company is cut from the job title; old and new city names match. |
-| Fill the form and attach the resume | Works on the practice job | Notice period as the number the label asks for; a bold "Emergency contact" line keeps your details out of that section. |
-| Write answers from the resume | Works on the practice job, in the reviewer's layer | In the product: motivation and experience questions are built from resume lines the model picks by number; the model may pick none; optional questions nobody's documents answer cost no model call. |
-| Remember the user's answers | Works on the practice job, in the reviewer's layer | In the product (app/autopilot/memory.py), with the sensitive-fact rule; a value that doesn't fit its fact is reported, not saved. |
-| Ask before submitting | Works, except a `type=button` "Continue" whose script submits | Fixed in code: the harness judges every click, hover and focus script on the button and its ancestors, and the agent asks before pressing anything that may send. Real-browser test written (`tests/test_browser_continue.py`), **not run**. Filling real sites stays off (`AJA_FILL_REAL_SITES=0`) until it passes on the laptop. |
-| One-screen flow | Works on the practice job, in the reviewer's layer | In the product as the Home tab, with the practice job served by the launcher; a run waiting for you survives a restart (form reopened, fresh review); drafted answers can be edited on the review screen. The reviewer's four layer files are no longer needed. |
-| Find jobs by itself | Built, never tested on a real site | No change (next round). |
+| Start from a fresh clone | Fails: `app/llm/resume_answers.py` was never committed (`.gitignore` hid every file with "resume" in its name) | Fixed: the resume rules now cover document files only (`.pdf`, `.docx` and the like, and resume or CV text, image and JSON files), and the module is committed. `scripts/fresh_clone_check.sh` clones the branch into an empty folder, installs and runs the default suite; it passed before this push. |
+| Profile, documents and resume search | Works on the laptop | A link typed without `https://` (`linkedin.com/in/name`) gets it added instead of being refused. |
+| Read a job and score it with reasons | Works on the practice job | No change. |
+| Fill the form and attach the resume | Works, but after a restart the resume isn't attached again while the review says it is, and "60 days" in a number box shows raw Playwright error text | A reopened page, or one that shows no chosen file, gets the resume attached again; the review's resume line comes from what the page shows. A number box gets the number from the answer ("60 days" goes in as 60); an answer with no single number, or a value the page refuses, is asked again in plain words. |
+| Write answers from the resume | Works on the practice job | No change. |
+| Remember the user's answers | Works on the practice job | A bare link is saved with `https://`. |
+| Ask before submitting | **Fails: 6 of 12 new Continue pages submitted without approval** | New rule: the first time a Next or Continue button appears on a site's step, the agent asks, and remembers your yes for that site and step. The harness's judgement can only add a reason to ask; it no longer lets a button through. Before pressing an approved Next, the agent turns on a send barrier in the page that blocks submit events, `form.submit()`, `requestSubmit()`, non-GET `fetch` and XHR, and `sendBeacon`; if the page tries to send, the run stops, tells you what was blocked, and forgets the approval. The barrier is off only for the approved final submit. Tested on fakes and in jsdom; real browser **not run**. Real sites stay off (`AJA_FILL_REAL_SITES=0`). |
+| One-screen flow | Works, except: edits plus a restart end the run as "stuck"; the consent question doesn't say which window | Only fill rounds in a row that change nothing count toward giving up. A question only you can answer says it's the separate Chrome window this app opened, marked "Agent browser" at the bottom-left. |
+| Find jobs by itself | Built, never tested on a real site | No change (section 6, after the Greenhouse check). |
 | Pick between several resumes | Built, tested with one resume only on the laptop | No change. |
-| Learn by watching the user | Built, but learned skills are not reused | No change (next round). |
-| Mirage reads the screen | Reads it, but the app loses the text | Fixed in code: reads `string`; `cactus-compute==4.4.0` in `requirements-vision.txt`; telemetry off. |
-| Date pickers and custom widgets | Partly built | No change (next round). |
-| Tailored resume for each job | Not started | Not started (next round). |
-| Fill a real job site | Never done | Never done. |
+| Learn by watching the user | Built, but learned skills are not reused | No change. |
+| Mirage reads the screen | Fixed in code at `325f7a3` | No change. |
+| Date pickers and custom widgets | Partly built | No change. |
+| Tailored resume for each job | Not started | Not started. |
+| Fill a real job site | Never done | Never done. Next after this round: the reviewer's laptop run, then one real Greenhouse form without submitting. |
 
 ## What ran where for this push
 
