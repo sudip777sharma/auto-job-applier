@@ -726,3 +726,36 @@ async def test_r3_values_already_on_earlier_steps_are_in_the_final_review(profil
     assert {e["label"] for e in ask["on_page"]} >= {"Referral code"}
     assert {e["label"] for e in ask["empty"]} == {"Twitter handle"}
     assert len({e["step"] for e in ask["on_page"] + ask["empty"]}) == 2  # each entry says which step it was on
+
+
+def _fields(page: FakePage):
+    from app.browser.snapshot import parse_tool_response
+
+    return {f.label: f for f in parse_tool_response(page.render()).form_fields()}
+
+
+def test_r7b_star_beside_a_nested_dropdown_marks_it_required():
+    outer, _, _ = react_select("Do you require visa sponsorship?", ["Yes", "No"], 10)
+    assert _fields(FakePage(url=URL, title="t", elements=[outer]))["Do you require visa sponsorship?"].required
+
+
+def test_r7b_star_three_levels_up_and_required_word_count():
+    combo = El("combobox", "Notice period", "e5")
+    deep = El("generic", "", "e2", children=[El("generic", "", "e3", value="Notice period (required)"),
+                                             El("generic", "", "e4", children=[El("generic", "", "e6", children=[combo])])])
+    assert _fields(FakePage(url=URL, title="t", elements=[deep]))["Notice period"].required
+
+
+def test_r7b_a_neighbours_star_is_not_borrowed():
+    a = El("generic", "", "e2", children=[El("generic", "", "e3", value="Phone*"),
+                                          El("generic", "", "e4", children=[El("combobox", "Location", "e5")])])
+    assert not _fields(FakePage(url=URL, title="t", elements=[a]))["Location"].required
+
+
+async def test_r7b_starred_nested_dropdown_without_an_answer_is_asked(profile, upload_root):
+    outer, _, _ = react_select("Do you require visa sponsorship?", ["Yes", "No"], 10)
+    page = FakePage(url=URL, title="t", elements=[El("textbox", "Full Name", "e2", required=True), outer,
+                                                  El("button", "Submit application", "e40")])
+    _, ask = await run(FakeMcp(page), upload_root, profile, InMemorySaver(), {"task_id": "t", "url": URL})
+    assert ask["kind"] == "needs_input"
+    assert [q["label"] for q in ask["questions"]] == ["Do you require visa sponsorship?"]
