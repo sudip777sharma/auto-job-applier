@@ -84,3 +84,14 @@ Again no Chromium here. Each fix has at least two fake-browser variations the re
 | r9 footer field | not run | footer newsletter with an email box, feedback form below (no harness), two submits split by form | fake passes |
 | r10 dropdown change after review | not run | dropdown changed, attached file changed, digest sensitivity | fake passes |
 | r11 question isn't evidence (2) | **passes** (no browser needed) | substring tech, question-only skill, number words, unit mismatch, percentages, subject mismatch, confirm flow | passes |
+
+## Next round (sections 1 to 5)
+
+| Section | Real browser | Fakes, jsdom, PostgreSQL | Result here |
+| --- | --- | --- | --- |
+| 1 Continue whose script submits | `tests/test_browser_continue.py`: 9 submitting variants, 2 safe ones; **not run** | harness verdicts on 12 pages in jsdom; workflow on fakes for submits, unknown, old harness report, reset | jsdom and fakes pass |
+| 2 One-screen flow | not run | `tests/test_autopilot.py`: whole run through the API, ask only what's missing, review edits, sensitive answers, restart at review and at a question, cut-off run, real sites scored only | passes |
+| 3 Qwen use | not run (needs Qwen) | `tests/test_model_use.py`: required schema sent, question routing, resume lines with and without bullets, refusal without a model call, empty picks, page title, optional questions | passes |
+| 4 Windows | not run on Windows | `tests/test_launcher_windows.py`: selector loop with `win32` patched in, MCP flags and log, restart on early exit, npm retries, UI rebuild, embedding offer | passes |
+| 5 Defects | not run | `tests/test_defects.py`: each of the eight with variations | passes |
+
