@@ -19,8 +19,15 @@ _JOB_WORDS = re.compile(
     r"administrator|designer|tester|sde|qa|devops|sre|associate)\b", re.I)
 _APPLY = re.compile(r"\b(apply|easy apply|apply now|apply on company site|i'?m interested)\b", re.I)
 _LOGIN = re.compile(r"\b(sign in|log in|login)\b", re.I)
-_CHALLENGE = re.compile(r"\b(captcha|verify you are human|are you a robot|unusual traffic|security check|"
-                        r"press and hold|cloudflare)\b", re.I)
+# Challenge pages are recognised by their structure (page title, headings,
+# dialogs, the challenge widget's frame or checkbox), never by words in body
+# text: a job description may well say "Cloudflare" or "CAPTCHA".
+_CHALLENGE = re.compile(r"\b(captcha|verify you are human|verifying you are human|are you a robot|i'?m not a robot|"
+                        r"unusual traffic|security check|press and hold|checking your browser|just a moment|"
+                        r"human verification|attention required|access denied|request blocked)\b", re.I)
+_CHALLENGE_FRAME = re.compile(r"captcha|turnstile|challenges\.cloudflare\.com|arkoselabs|funcaptcha|"
+                              r"perimeterx|px-captcha|datadome|geo\.captcha-delivery", re.I)
+_CHALLENGE_ROLES = frozenset({"heading", "dialog", "alertdialog", "checkbox", "iframe", "alert"})
 _LOCATION = re.compile(r"\b(remote|hybrid|bengaluru|bangalore|pune|hyderabad|chennai|mumbai|delhi|noida|gurgaon|"
                        r"gurugram|kolkata|ahmedabad|india)\b", re.I)
 
@@ -107,9 +114,13 @@ class GenericAdapter:
         return f"{parts.hostname}{parts.path}".rstrip("/")
 
     def detect_blocker(self, snap: PageSnapshot) -> Blocker | None:
-        text = snap.text_content()
-        if _CHALLENGE.search(text) or any(n.role == "iframe" and "captcha" in (n.name or "").lower() for n in snap.nodes()):
+        if _CHALLENGE.search(snap.title or ""):
             return Blocker("challenge", "The site is showing a human check")
+        for n in snap.nodes():
+            if n.role == "iframe" and _CHALLENGE_FRAME.search(f"{n.name} {n.base_uri or ''}"):
+                return Blocker("challenge", "The site is showing a human check")
+            if n.role in _CHALLENGE_ROLES and _CHALLENGE.search(" ".join(x for x in (n.name, n.value or "") if x)):
+                return Blocker("challenge", "The site is showing a human check")
         if any(f.role == "textbox" and "password" in f.label.lower() for f in snap.form_fields()):
             return Blocker("login", "The site is asking you to sign in")
         return None

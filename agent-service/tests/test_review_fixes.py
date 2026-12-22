@@ -151,3 +151,78 @@ async def test_g6_applicant_details_stay_out_of_an_emergency_contact_section(pro
     assert page.find("e4").value is None and page.find("e5").value is None
     reasons = {d.field.label: d.reason for d in report.plan.decisions}
     assert "someone else" in reasons["Name"]
+
+
+# --------------------------------------------------------------------------- C. runs on the laptop
+
+
+async def test_p1_a_slow_model_call_does_not_block_the_event_loop(pg, upload_root):
+    """While the model thinks, other coroutines (MCP's ping replies among them) keep running."""
+    import asyncio
+    import time
+
+    from app.discovery.service import Pacing, discover
+    from app.llm.tasks import JobAnalysis
+
+    class SlowLlm:
+        model, calls = "slow", []
+
+        def complete(self, task, system, user, schema, **kw):
+            time.sleep(1.0)
+            return JobAnalysis(title="Java Developer", company="Acme")
+
+    page = FakePage(url=URL, title="Java Developer", heading="Java Developer",
+                    texts=["Acme in Pune needs Java and Spring Boot with two years of experience building services."],
+                    elements=[])
+    gw = await gateway_for(FakeMcp(page), upload_root)
+    gaps: list[float] = []
+
+    async def ticker():
+        last = time.perf_counter()
+        while True:
+            await asyncio.sleep(0.05)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    tick = asyncio.create_task(ticker())
+    try:
+        report = await discover(gw, pg, SlowLlm(), url=URL, pacing=Pacing(0, 0))
+    finally:
+        tick.cancel()
+    assert report.analyzed
+    assert max(gaps) < 0.5, f"event loop stalled for {max(gaps):.2f} s"
+
+
+async def test_p4_retry_after_approving_the_domain_is_not_a_duplicate(pg, profile, upload_root):
+    from app.core.errors import DomainNotApproved
+    from app.storage import repository as repo
+    from app.workflow.application_graph import Services
+
+    url = "http://localhost:8765/apply"
+    job = repo.upsert_job(pg, source="ats", source_job_id="1", url=url, company="Acme", title="Java Developer")
+    mcp = FakeMcp(FakePage(url=url, title="t", elements=[El("textbox", "Full Name", "e2")]))
+    gw = await gateway_for(mcp, upload_root)
+
+    async def apply(task):
+        graph = build_application_graph(gw, profile, InMemorySaver(), Services(conn=pg))
+        return await graph.ainvoke({"task_id": task, "url": url, "job_id": job}, cfg(task))
+
+    with pytest.raises(DomainNotApproved):
+        await apply("first")
+    assert pg.execute("SELECT count(*) AS n FROM applications").fetchone()["n"] == 0
+    gw.set_allowed_hosts(frozenset({"127.0.0.1", "localhost"}))
+    assert (await apply("second")).get("status") != "duplicate"
+
+
+def test_p2_launcher_runs_mcp_inside_the_document_store(monkeypatch, tmp_path):
+    from app import launcher
+    from app.config import Settings
+
+    seen = {}
+    monkeypatch.setattr(launcher.shutil, "which", lambda _: "/usr/bin/npx")
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda cmd, **kw: seen.update(cmd=cmd, **kw))
+    s = Settings(upload_root=tmp_path / "docs", browser_profile_dir=tmp_path / "profile")
+    launcher.start_mcp(s)
+    assert seen["cwd"] == s.upload_root and s.upload_root.is_dir()
+    assert "--allow-unrestricted-file-access" not in seen["cmd"]

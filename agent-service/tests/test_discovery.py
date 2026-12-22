@@ -72,11 +72,23 @@ def test_search_urls_and_adapter_routing():
 
 
 def test_blockers_detected():
-    challenge = FakePage(url=SEARCH, title="x", texts=["Please verify you are human"], elements=[])
+    # Shapes of real challenge pages: the interstitial's title, a challenge heading, the widget's frame.
+    by_title = FakePage(url=SEARCH, title="Just a moment...", heading="www.naukri.com", elements=[])
+    by_heading = FakePage(url=SEARCH, title="x", heading="Verify you are human", elements=[])
+    by_frame = FakePage(url=SEARCH, title="x", heading=None, elements=[
+        El("iframe", "Widget containing a Cloudflare security challenge", "e4",
+           base_uri="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")])
     login = FakePage(url=SEARCH, title="x", elements=[El("textbox", "Password", "e3")])
     a = NaukriAdapter()
-    assert a.detect_blocker(parse_tool_response(challenge.render())).kind == "challenge"
+    for page in (by_title, by_heading, by_frame):
+        assert a.detect_blocker(parse_tool_response(page.render())).kind == "challenge", page.title
     assert a.detect_blocker(parse_tool_response(login.render())).kind == "login"
+
+
+def test_job_text_about_captcha_or_cloudflare_is_not_a_blocker():
+    job = FakePage(url=SEARCH, title="Platform Engineer", heading="Platform Engineer",
+                   texts=["You will run Cloudflare, and replace our CAPTCHA vendor."], elements=[])
+    assert NaukriAdapter().detect_blocker(parse_tool_response(job.render())) is None
 
 
 async def test_unapproved_domain_is_reported_not_visited(mcp, upload_root, pg):

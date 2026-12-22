@@ -35,6 +35,7 @@ Rules this graph enforces:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -51,7 +52,7 @@ from psycopg.types.json import Jsonb
 
 from app.browser.gateway import Approval, BrowserGateway, review_digest
 from app.browser.observer import actions_between, parse_console
-from app.browser.policy import looks_like_submit
+from app.browser.policy import check_url, looks_like_submit
 from app.core.errors import AgentError, PageChangedSinceReview, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify
 from app.forms.engine import fill_known_fields, usable_fields
@@ -158,6 +159,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return update
 
     async def open_page(state: ApplicationState) -> ApplicationState:
+        # Check the domain before creating a tracker row. An unapproved domain is the normal
+        # first run; leaving a live row behind would make the retry look like a duplicate.
+        check_url(state["url"], gateway.allowed_hosts)
         if svc.conn is not None and state.get("job_id"):
             try:
                 repo.start_application(svc.conn, task_id=state["task_id"], job_id=state["job_id"])
@@ -167,7 +171,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     svc.conn.commit()
             except repo.DuplicateApplication as exc:
                 return {"status": "duplicate", "events": _event(state, "duplicate", detail=exc.detail)}
-        await gateway.navigate(state["url"])
+        try:
+            await gateway.navigate(state["url"])
+        except Exception as exc:
+            if svc.conn is not None and state.get("job_id"):
+                persist(state, {"status": "failed", "events": _event(state, "failed", step="open_page",
+                                                                     error=str(exc)[:300])})
+            raise
         return persist(state, {"status": "opened", "rounds": 0, "answers": {}, "hints": {}, "hinted_by_model": [],
                                "tried_model": [], "generated": {}, "uploaded_file": None, "handoff": None,
                                "learned_skill": None, "events": _event(state, "opened", url=state["url"])})
@@ -177,14 +187,17 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def _generate(state: ApplicationState, ref: str, question: str) -> tuple[FillAction | None, dict, str]:
         """Approved answer first, then RAG + Qwen + grounding check."""
-        if svc.conn is not None and (approved := find_approved_answer(svc.conn, question)):
+        if svc.conn is not None and (approved := await asyncio.to_thread(find_approved_answer, svc.conn, question)):
             return (FillAction(ref, question, "textbox", approved["answer"], None, f"approved_answer:{approved['id']}"),
                     {"answer": approved["answer"], "evidence": approved["evidence"], "source": "approved"}, "")
         if svc.llm is None or svc.conn is None:
             return None, {}, "needs a written answer"
-        evidence, _ = retrieve(svc.conn, question, embedder=svc.embedder, k=5)
+        # Model, embedder and database calls block; keep them off the event loop so the MCP
+        # session keeps answering pings while Qwen thinks.
+        evidence, _ = await asyncio.to_thread(retrieve, svc.conn, question, embedder=svc.embedder, k=5)
         context = " at ".join(x for x in (state.get("title", ""), state.get("company", "")) if x)
-        result = generate_answer(svc.llm, question, evidence, job_context=context, style=svc.answer_style)
+        result = await asyncio.to_thread(generate_answer, svc.llm, question, evidence, job_context=context,
+                                         style=svc.answer_style)
         if result.status != "ok":
             return None, {"problems": result.problems}, "; ".join(result.problems)[:300] or "not enough evidence"
         return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
@@ -208,7 +221,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                    and not d.field.disabled and d.field.ref not in tried and d.field.ref not in state.get("answers", {})]
         if svc.llm is not None and unknown:
             try:
-                guesses = classify_unknown_fields(svc.llm, [{"ref": d.field.ref, "role": d.field.role,
+                guesses = await asyncio.to_thread(classify_unknown_fields, svc.llm, [{"ref": d.field.ref, "role": d.field.role,
                                                              "label": d.field.label, "placeholder": d.field.placeholder or ""}
                                                             for d in unknown])
                 for ref, g in guesses.items():
@@ -315,7 +328,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         if svc.vision is not None and svc.screenshot_dir is not None and unlabeled_unknown and not visual:
             path = svc.screenshot_dir / f"{state['task_id']}-{state.get('rounds', 0)}.png"
             await gateway.screenshot(str(path))
-            v = svc.vision.observe(path, report.snapshot or snap)
+            v = await asyncio.to_thread(svc.vision.observe, path, report.snapshot or snap)
             visual = {"agreement": v.agreement, "only_visual": v.only_visual, "seconds": round(v.seconds, 2),
                       "error": v.error}
 
@@ -388,7 +401,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if actions:
                 host = urlsplit(state.get("page_url") or state["url"]).hostname or ""
                 try:
-                    draft = extract_procedure(svc.llm, host, str(handoff.get("goal", "complete the form"))[:300], actions)
+                    draft = await asyncio.to_thread(extract_procedure, svc.llm, host,
+                                                    str(handoff.get("goal", "complete the form"))[:300], actions)
                     sid, version = save_draft(svc.conn, host, draft)
                     skill = {"id": sid, "version": version, "name": draft.name, "purpose": draft.purpose,
                              "procedure": draft.model_dump(), "decided": False}

@@ -107,10 +107,14 @@ def start_mcp(s: Settings) -> subprocess.Popen | None:
         log.error("npx not found; install Node.js or start Playwright MCP yourself on port %s", s.mcp_port)
         return None
     s.browser_profile_dir.mkdir(parents=True, exist_ok=True)
+    s.upload_root.mkdir(parents=True, exist_ok=True)
     cmd = [npx, "@playwright/mcp@latest", "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
            "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
-    log.info("starting Playwright MCP: %s", " ".join(cmd))
-    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    log.info("starting Playwright MCP in %s: %s", s.upload_root, " ".join(cmd))
+    # Playwright MCP only uploads files under its working directory or its output
+    # directory. Run it inside the document store, so resumes can be uploaded and
+    # nothing else on the disk can (never --allow-unrestricted-file-access).
+    return subprocess.Popen(cmd, cwd=s.upload_root, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
 async def make_runtime():

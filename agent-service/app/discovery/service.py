@@ -64,6 +64,9 @@ def candidate_context(conn: psycopg.Connection) -> dict[str, Any]:
 
 def analyze_and_match(conn: psycopg.Connection, llm: LlmClient, job_id: int, description: str, title: str,
                       listing: JobListing | None, ctx: dict[str, Any]) -> dict[str, Any]:
+    """Blocking (model + database). Async callers run it in a thread: a CPU model call takes seconds,
+    and a blocked event loop stops answering Playwright MCP's pings, which drops the browser session
+    after about 5 s."""
     analysis = analyze_job(llm, description, page_title=title)
     if listing:
         analysis.title = analysis.title or listing.title
@@ -117,8 +120,9 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
                 report.listings, report.job_ids = [listing], [job_id]
                 if llm is not None:
                     try:
-                        report.analyzed.append(analyze_and_match(conn, llm, job_id, posting.description,
-                                                                 posting.title, listing, candidate_context(conn)))
+                        report.analyzed.append(await asyncio.to_thread(
+                            analyze_and_match, conn, llm, job_id, posting.description, posting.title, listing,
+                            candidate_context(conn)))
                     except AgentError as exc:
                         report.errors.append(f"{listing.title}: {exc}")
                 return report
@@ -140,8 +144,8 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
                 conn.commit()
                 continue
             try:
-                report.analyzed.append(analyze_and_match(conn, llm, job_id, posting.description, posting.title,
-                                                         listing, ctx))
+                report.analyzed.append(await asyncio.to_thread(
+                    analyze_and_match, conn, llm, job_id, posting.description, posting.title, listing, ctx))
             except AgentError as exc:
                 report.errors.append(f"{listing.title}: {exc}")
     except DomainNotApproved as exc:
