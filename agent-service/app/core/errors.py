@@ -43,3 +43,9 @@ class ApprovalRequired(AgentError):
     """An irreversible action was attempted without a matching approval."""
 
     code = "approval_required"
+
+
+class DomainNotApproved(PolicyViolation):
+    """Navigation to a host the user has not approved. The UI asks the user."""
+
+    code = "domain_not_approved"

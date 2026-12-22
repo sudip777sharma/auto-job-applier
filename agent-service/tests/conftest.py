@@ -57,3 +57,31 @@ async def gateway(fake_mcp: FakeMcp, upload_root: Path) -> BrowserGateway:
     )
     await gw.connect()
     return gw
+
+
+import os  # noqa: E402
+import uuid  # noqa: E402
+
+PG_DSN = os.environ.get("AJA_TEST_DATABASE_URL")
+
+
+@pytest.fixture
+def pg():
+    """A migrated, throwaway schema on the test PostgreSQL. Skips without one."""
+    if not PG_DSN:
+        pytest.skip("set AJA_TEST_DATABASE_URL to run PostgreSQL tests")
+    import psycopg
+
+    from app.storage import repository as repo
+
+    schema = f"t_{uuid.uuid4().hex[:10]}"
+    admin = psycopg.connect(PG_DSN, autocommit=True)
+    admin.execute(f"CREATE SCHEMA {schema}")
+    conn = repo.connect(PG_DSN)
+    conn.execute(f"SET search_path TO {schema}, public")
+    conn.commit()
+    repo.migrate(conn)
+    yield conn
+    conn.close()
+    admin.execute(f"DROP SCHEMA {schema} CASCADE")
+    admin.close()

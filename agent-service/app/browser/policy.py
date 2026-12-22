@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.core.errors import PolicyViolation
+from app.core.errors import DomainNotApproved, PolicyViolation
 
 # Tools the harness itself may call.
 HARNESS_TOOLS = frozenset(
@@ -65,9 +65,14 @@ def check_url(url: str, allowed_hosts: frozenset[str]) -> str:
     host = (parts.hostname or "").lower().rstrip(".")
     if not host:
         raise PolicyViolation("URL has no host", detail={"url": url})
-    if not any(host == h or host.endswith("." + h) for h in allowed_hosts):
-        raise PolicyViolation(f"Host {host} is not allowed", detail={"url": url, "host": host})
+    if not host_allowed(host, allowed_hosts):
+        raise DomainNotApproved(f"Host {host} is not approved", detail={"url": url, "host": host})
     return url
+
+
+def host_allowed(host: str, allowed_hosts: frozenset[str]) -> bool:
+    host = host.lower().rstrip(".")
+    return any(host == h or host.endswith("." + h) for h in allowed_hosts)
 
 
 def check_upload(path: str | Path, root: Path, extensions: frozenset[str], max_bytes: int) -> Path:

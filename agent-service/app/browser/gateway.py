@@ -94,6 +94,14 @@ class BrowserGateway:
                 return key
         raise ToolUnavailable(f"{tool} schema has neither 'target' nor 'ref'", detail={"schema": schema})
 
+    def set_allowed_hosts(self, hosts: frozenset[str]) -> None:
+        """Replace the approved host set (loaded from the domains table)."""
+        self._config.allowed_hosts = frozenset(h.lower() for h in hosts)
+
+    @property
+    def allowed_hosts(self) -> frozenset[str]:
+        return self._config.allowed_hosts
+
     @property
     def last_snapshot(self) -> PageSnapshot | None:
         return self._last_snapshot

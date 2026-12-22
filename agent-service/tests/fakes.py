@@ -32,6 +32,8 @@ class El:
     children: list["El"] = field(default_factory=list)
     on_fill: Callable[[str], str] | None = None  # e.g. a phone mask
     on_click: Callable[["FakePage"], None] | None = None
+    url: str | None = None
+    level: int | None = None
 
 
 def _attrs(el: El) -> str:
@@ -44,6 +46,8 @@ def _attrs(el: El) -> str:
         out += " [invalid]"
     if el.required:
         out += " [required]"
+    if el.level:
+        out += f" [level={el.level}]"
     if el.ref:
         out += f" [ref={el.ref}]"
     return out
@@ -55,6 +59,7 @@ class FakePage:
     title: str
     elements: list[El]
     texts: list[str] = field(default_factory=list)
+    heading: str | None = "Job Application Form"
 
     def all(self) -> list[El]:
         out: list[El] = []
@@ -83,6 +88,9 @@ class FakePage:
                 for opt in e.options:
                     sel = " [selected]" if opt == (e.selected or e.options[0]) else ""
                     lines.append(f'{pad}  - option {json.dumps(opt)}{sel}')
+            elif e.url is not None:
+                lines.append(f"{pad}- {key}:")
+                lines.append(f"{pad}  - /url: {e.url}")
             elif e.placeholder is not None:
                 lines.append(f"{pad}- {key}:")
                 lines.append(f"{pad}  - /placeholder: {e.placeholder}")
@@ -97,7 +105,8 @@ class FakePage:
             else:
                 lines.append(f"{pad}- {key}")
 
-        lines.append('- heading "Job Application Form" [level=1] [ref=e1]')
+        if self.heading:
+            lines.append(f'- heading {json.dumps(self.heading)} [level=1] [ref=e1]')
         for t in self.texts:
             lines.append(f"- paragraph: {json.dumps(t)}")
         for e in self.elements:
@@ -111,8 +120,9 @@ class FakePage:
 
 
 class FakeMcp:
-    def __init__(self, page: FakePage, *, target_key: str = "target") -> None:
+    def __init__(self, page: FakePage, *, target_key: str = "target", pages: dict[str, FakePage] | None = None) -> None:
         self.page = page
+        self.pages = pages or {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.target_key = target_key
 
@@ -131,6 +141,8 @@ class FakeMcp:
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         self.calls.append((name, arguments))
         if name == "browser_navigate":
+            if arguments["url"] in self.pages:
+                self.page = self.pages[arguments["url"]]
             return "### Ran Playwright code\n```js\nawait page.goto()\n```\n" + self.page.render()
         if name == "browser_snapshot":
             return self.page.render()
