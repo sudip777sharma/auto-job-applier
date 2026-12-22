@@ -60,7 +60,7 @@ from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.steps import step_of
 from app.llm.resume_answers import experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
-from app.core.errors import AgentError, ApprovalRequired, PageChangedSinceReview, SubmitAlreadyAttempted
+from app.core.errors import AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, SubmitAlreadyAttempted
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
 from app.forms.inventory import hints_from_inventory, upload_controls, with_markers
@@ -308,6 +308,15 @@ def _values_same(a: Any, b: Any) -> bool:
     return normalize_label(str(a or "")) == normalize_label(str(b or ""))
 
 
+def _did_not_load(after_next: bool) -> Question:
+    """The question when the browser shows its own error page instead of the site's page."""
+    what = "The site's next page didn't load" if after_next else "The site's page didn't load"
+    return Question(ref="", key="page_not_loaded", label=what, role="", options=[], outcome="user_only",
+                    reason=(f"{what}. Take control: in {AGENT_WINDOW}, go back or reload the page, or open the step "
+                            "you want, then press Continue. I'll read the page again and carry on from there."),
+                    proposed=None)
+
+
 def _round_mark(questions: list[dict], answers: dict) -> str:
     """What a fill round left open, and what it had to go on; equal marks mean no progress."""
     open_ = sorted((q.get("ref", ""), q.get("label", ""), q.get("outcome", ""), q.get("reason", "")) for q in questions)
@@ -408,7 +417,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 "")
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
-        snap = await gateway.snapshot()
+        try:
+            snap = await gateway.snapshot()
+        except PageDidNotLoad:
+            # Still the browser's error page after the user had control: ask again, in plain words.
+            q = _did_not_load(after_next=False)
+            mark = _round_mark([q], state.get("answers", {}))
+            return persist(state, {"status": "page_not_loaded", "questions": [q], "round_mark": mark,
+                                   "rounds": 0 if mark != state.get("round_mark") else state.get("rounds", 0) + 1,
+                                   "events": _event(state, "page_not_loaded")})
         reopened = False
         if urlsplit(snap.url or "").scheme not in {"http", "https"}:
             # The browser lost the form: the app restarted while the user was answering or
@@ -753,7 +770,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                    "next_blocked": {**state.get("next_blocked", {}), state.get("step_signature") or "": reason},
                                    "events": _event(state, "next_refused", reason=str(exc))})
         await gateway.settle()  # a transition or a timer can send a moment after the click
-        after = await gateway.snapshot()
+        try:
+            after = await gateway.snapshot()
+        except PageDidNotLoad:
+            # The browser shows its own error page. Nothing more is pressed: the user takes over,
+            # and on Continue the agent reads whatever page they leave it on.
+            return persist(state, {"status": "page_not_loaded", "visited_steps": visited,
+                                   "questions": [_did_not_load(after_next=True)],
+                                   "events": _event(state, "page_not_loaded", button=state.get("next_label"))})
         events1 = parse_console(await gateway.console())
         submitted = sum(1 for a in events1.actions if a.get("type") == "submit")
         stopped = events1.blocked[blocked_before:]
@@ -778,7 +802,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                "events": _event(state, "next_step", step=state.get("steps", 0) + 1,
                                                 button=state.get("next_label"))})
 
-    def after_next(state: ApplicationState) -> Literal["fill_known", "__end__"]:
+    def after_next(state: ApplicationState) -> Literal["fill_known", "ask_user", "__end__"]:
+        if state.get("status") == "page_not_loaded":
+            return "ask_user"
         return END if state.get("status") == "submitted_unconfirmed" else "fill_known"
 
     def ask_user(state: ApplicationState) -> ApplicationState:
@@ -944,7 +970,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_conditional_edges("open_page", after_open, {"fill_known": "fill_known", "duplicate": "duplicate"})
     g.add_conditional_edges("fill_known", route, {"ask_user": "ask_user", "prepare_review": "prepare_review",
                                                   "next_step": "next_step", "stuck": "stuck"})
-    g.add_conditional_edges("next_step", after_next, {"fill_known": "fill_known", END: END})
+    g.add_conditional_edges("next_step", after_next, {"fill_known": "fill_known", "ask_user": "ask_user", END: END})
     g.add_edge("ask_user", "learn")
     g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")

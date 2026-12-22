@@ -57,6 +57,12 @@ class SubmitAlreadyAttempted(ApprovalRequired):
     code = "submit_already_attempted"
 
 
+class PageDidNotLoad(AgentError):
+    """The browser shows its own error page (chrome-error://) instead of the site's page."""
+
+    code = "page_did_not_load"
+
+
 class DomainNotApproved(PolicyViolation):
     """Navigation to a host the user has not approved. The UI asks the user."""
 
