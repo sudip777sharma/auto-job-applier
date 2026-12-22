@@ -71,7 +71,7 @@ service-account*.json
 *.db
 *.sqlite
 *.sqlite3
-benchmark/results*/
+**/results/
 benchmark/*.json
 benchmark/*.csv
 
