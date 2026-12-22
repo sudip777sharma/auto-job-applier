@@ -46,14 +46,23 @@ agent-service/sample-screen.png
 **/screenshots/
 **/*screen*.png
 
-# Resumes and personal documents
+# Resumes and personal documents. Document types only: "**/*resume*" also hid source
+# code named after resumes (app/llm/resume_answers.py), and a fresh clone couldn't start.
 *.pdf
 *.docx
 *.doc
-**/*resume*
-**/*Resume*
-**/*cv.*
-!agent-service/test-pages/job-application.html
+*.odt
+*.rtf
+*.pages
+**/*[Rr]esume*.txt
+**/*[Rr]esume*.md
+**/*[Rr]esume*.json
+**/*[Rr]esume*.png
+**/*[Rr]esume*.jpg
+**/*[Rr]esume*.jpeg
+**/*[Cc][Vv].txt
+**/*[Cc][Vv].md
+**/*[Cc][Vv].json
 
 # Keys and credentials
 *.pem
