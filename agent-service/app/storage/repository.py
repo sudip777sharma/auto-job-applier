@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from app.core.errors import AgentError
 from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus
 
-MIGRATIONS = ("001_core.sql", "002_product.sql")
+MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 

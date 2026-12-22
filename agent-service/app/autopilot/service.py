@@ -1,0 +1,290 @@
+"""The one-screen flow, run inside the app.
+
+One action runs everything: read the job, score it, pick the resume, fill the form,
+draft answers from the resume, then stop for the user's answers and for approval.
+Every rule of the application workflow still applies (approved sites, the grounding
+check on drafts, approval before submit), because this calls the same code as the API.
+
+What the user sees is kept in the ``autopilot_runs`` table, so a run waiting for the
+user is still there after a restart. The application itself resumes from its
+LangGraph checkpoint; after a restart the workflow opens the form again before it
+types anything, and an old approval no longer matches the page, so the user is
+shown a fresh review.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Awaitable
+from urllib.parse import urlsplit
+
+from psycopg.types.json import Jsonb
+
+from app.api import actions
+from app.api.runtime import Runtime
+from app.autopilot.memory import memory_for, remember
+from app.storage import repository as repo
+
+log = logging.getLogger(__name__)
+
+POLL_SECONDS = 0.7
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
+ENDED = frozenset({"withdrawn", "cancelled", "failed"})
+FINISHED = {
+    "submitted": "Submitted. The page confirmed it.",
+    "submitted_unconfirmed": "The button was pressed, but the page didn't confirm. Check the site before trying again.",
+    "cancelled": "Cancelled. Nothing was submitted.",
+    "duplicate": "You already have an application for this job.",
+    "stuck": "I couldn't finish this form. Open Details to see where it stopped.",
+}
+
+
+class FlowError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class RunStore:
+    """One row per run; the newest row is what the home page shows."""
+
+    def __init__(self, runtime: Runtime) -> None:
+        self._pool = runtime.pool
+
+    def latest(self) -> tuple[int, dict[str, Any]] | None:
+        with self._pool.connection() as c:
+            row = c.execute("SELECT id, data FROM autopilot_runs ORDER BY id DESC LIMIT 1").fetchone()
+        return (row["id"], row["data"]) if row else None
+
+    def create(self, data: dict[str, Any]) -> int:
+        with self._pool.connection() as c:
+            row = c.execute("INSERT INTO autopilot_runs (data) VALUES (%s) RETURNING id", (Jsonb(data),)).fetchone()
+            c.commit()
+        return int(row["id"])
+
+    def save(self, run_id: int, data: dict[str, Any]) -> None:
+        with self._pool.connection() as c:
+            c.execute("UPDATE autopilot_runs SET data = %s, updated_at = now() WHERE id = %s", (Jsonb(data), run_id))
+            c.commit()
+
+
+def idle() -> dict[str, Any]:
+    return {"phase": "idle", "url": "", "steps": [], "job": None, "interrupt": None, "task_id": None, "message": "",
+            "saved": [], "drafts": {}, "restored": False, "started": time.time()}
+
+
+class Autopilot:
+    def __init__(self, runtime: Runtime) -> None:
+        self.rt = runtime
+        self.store = RunStore(runtime)
+        self._work: asyncio.Task | None = None
+        latest = self.store.latest()
+        self.run_id, self.state = latest if latest else (None, idle())
+
+    # ------------------------------------------------------------ state
+
+    @property
+    def busy(self) -> bool:
+        return self._work is not None and not self._work.done()
+
+    def view(self) -> dict[str, Any]:
+        return {**self.state, "now": time.time(), "busy": self.busy}
+
+    def _save(self) -> None:
+        if self.run_id is not None:
+            try:
+                self.store.save(self.run_id, self.state)
+            except Exception:  # the screen still works from memory; the log says why it didn't persist
+                log.exception("autopilot state not saved")
+
+    def _step(self, text: str) -> None:
+        now = time.time()
+        if self.state["steps"]:
+            self.state["steps"][-1].setdefault("ended", now)
+        self.state["steps"].append({"text": text, "started": now})
+        self._save()
+
+    def _finish(self, phase: str, message: str) -> None:
+        if self.state["steps"]:
+            self.state["steps"][-1].setdefault("ended", time.time())
+        self.state.update(phase=phase, message=message, interrupt=None, drafts={})
+        self._save()
+
+    def _launch(self, work: Awaitable[None]) -> None:
+        async def guarded() -> None:
+            try:
+                await work
+            except actions.ActionError as exc:
+                detail = exc.detail.get("reason") if isinstance(exc.detail, dict) else exc.detail
+                self._finish("failed", str(detail))
+            except Exception as exc:  # shown on the page, full trace in the log
+                log.exception("autopilot failed")
+                self._finish("failed", f"{type(exc).__name__}: {exc}")
+
+        self._work = asyncio.get_running_loop().create_task(guarded())
+
+    # ------------------------------------------------------------ restart
+
+    async def recover(self) -> None:
+        """After a restart: show what the saved application is waiting for, from its checkpoint."""
+        if self.state["phase"] not in {"working", "ask", "review"}:
+            return
+        task_id = self.state.get("task_id")
+        if not task_id:
+            self._finish("failed", "The app stopped while it was reading the job. Start again.")
+            return
+        with self.rt.pool.connection() as c:
+            saved = await self.rt.application_state(task_id, repo.load_profile(c))
+        waiting = saved and saved["interrupt"]
+        if waiting:
+            self.state["restored"] = True
+            self._show(waiting)
+            return
+        status = (saved or {}).get("values", {}).get("status") if saved else None
+        self._finish("failed" if status not in FINISHED else "done",
+                     FINISHED.get(status or "", "The app stopped while it was working. Open Details to see where."))
+
+    # ------------------------------------------------------------ flow
+
+    def start(self, url: str) -> None:
+        if self.busy:
+            raise FlowError(409, "A run is already going")
+        practice = not url
+        if practice:  # a fresh address each time, so each run is its own job entry
+            url = f"{self.rt.settings.practice_url}?run={int(time.time())}"
+        parts = urlsplit(url)
+        if parts.scheme not in {"http", "https"} or not parts.hostname:
+            raise FlowError(422, "That isn't a web link")
+        self.state = {**idle(), "phase": "working", "url": url}
+        self.run_id = self.store.create(self.state)
+        self._launch(self._run(url, practice))
+
+    async def _wait(self, task_id: str) -> dict[str, Any]:
+        while True:
+            info = self.rt.tasks.get(task_id)
+            if info is not None and info.status not in {"running", "queued"}:
+                return {"status": info.status, "interrupt": info.interrupt, "result": info.result or {},
+                        "error": info.error}
+            await asyncio.sleep(POLL_SECONDS)
+
+    async def _run(self, url: str, practice: bool) -> None:
+        self._step("Reading the job and scoring it against your profile")
+        found = await self._wait(actions.start_discovery(self.rt, site="url", url=url).task_id)
+        result = found["result"]
+        if found["status"] == "error":
+            return self._finish("failed", found["error"] or "The job page couldn't be read.")
+        if host := result.get("needs_domain"):
+            return self._finish("failed", f"You haven't allowed {host} yet. Add it under Details, Domains.")
+        if blocker := result.get("blocker"):
+            return self._finish("failed", f"{blocker['detail']}. Handle it in the agent's browser, then start again.")
+        best = self._best_job(result.get("job_ids") or [])
+        if best is None:
+            return self._finish("failed", "No job was found on that page.")
+        match, analysis = best.get("match") or {}, best.get("analysis") or {}
+        self.state["job"] = {"id": best["id"], "title": analysis.get("title") or best["title"],
+                             "company": analysis.get("company") or best["company"], "score": best["score"],
+                             "reasons": match.get("reasons", []), "missing": match.get("missing_required", []),
+                             "errors": result.get("errors") or []}
+        self._save()
+        local = urlsplit(best["url"]).hostname in LOCAL_HOSTS
+        if not local and not self.rt.settings.fill_real_sites:
+            return self._finish("scored", "Scored. Filling real job sites is off. Turn it on with AJA_FILL_REAL_SITES=1 "
+                                          "once the browser checks pass on this computer.")
+        if practice:
+            self._retire_practice_runs()
+        self._step("Picking your resume and filling the form")
+        started = actions.start_application(self.rt, best["id"])
+        self.state["task_id"] = started.task_id
+        self.state["job"]["resume"] = started.resume
+        self._save()
+        await self._follow()
+
+    def _best_job(self, ids: list[int]) -> dict[str, Any] | None:
+        if not ids:
+            return None
+        with self.rt.pool.connection() as c:
+            rows = c.execute("""SELECT j.id, j.url, j.company, j.title, a.score, a.match, a.analysis
+                                FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE j.id = ANY(%s)""",
+                             (list(ids),)).fetchall()
+        return max(rows, key=lambda j: j["score"] if j["score"] is not None else -1) if rows else None
+
+    def _retire_practice_runs(self) -> None:
+        """Earlier practice runs are the same made-up job, which the tracker would refuse as a duplicate."""
+        prefix = self.rt.settings.practice_url
+        with self.rt.pool.connection() as c:
+            rows = c.execute("SELECT p.task_id, p.status FROM applications p JOIN jobs j ON j.id = p.job_id "
+                             "WHERE j.url LIKE %s", (prefix + "%",)).fetchall()
+            for row in rows:
+                if row["status"] not in ENDED:
+                    repo.set_status(c, row["task_id"], "withdrawn")
+
+    async def _follow(self) -> None:
+        task = await self._wait(self.state["task_id"])
+        if task["status"] == "waiting_user" and task["interrupt"]:
+            if self._type_drafts(task["interrupt"]):
+                self._step("Writing the answers from your resume")
+                actions.resume_application(self.rt, self.state["task_id"], {"answers": self.state["drafts"]})
+                return await self._follow()
+            self._show(task["interrupt"])
+            return
+        if task["status"] == "error":
+            return self._finish("failed", task["error"] or "Something went wrong.")
+        status = (task["result"] or {}).get("status") or task["status"]
+        self._finish("done", FINISHED.get(status, f"Finished: {status}"))
+
+    def _type_drafts(self, waiting: dict[str, Any]) -> bool:
+        """Keep the drafts written from the resume; True when they are all that was asked.
+
+        Drafts are typed in without asking: they already passed the grounding check, and
+        the user reads and can edit them on the review screen, where nothing has been sent.
+        """
+        if waiting.get("kind") != "needs_input":
+            return False
+        questions = waiting.get("questions") or []
+        drafts = {q["ref"]: q["proposed"] for q in questions if q.get("outcome") == "confirm_generated" and q.get("proposed")}
+        self.state["drafts"] = drafts
+        return bool(drafts) and len(drafts) == len(questions)
+
+    def _show(self, waiting: dict[str, Any]) -> None:
+        asks = waiting.get("kind") == "needs_input"
+        if asks:
+            self._type_drafts(waiting)
+            drafts = self.state["drafts"]
+            questions = [{**q, "memory": m.as_dict() if (m := memory_for(q)) else None}
+                         for q in waiting.get("questions") or [] if q["ref"] not in drafts]
+            waiting = {**waiting, "questions": questions}
+        self._step("Waiting for your answers" if asks else "Waiting for your approval")
+        self.state.update(phase="ask" if asks else "review", interrupt=waiting)
+        self._save()
+
+    def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
+              approve: bool | None = None, edits: dict[str, str] | None = None) -> None:
+        waiting = self.state.get("interrupt")
+        if self.busy or not waiting:
+            raise FlowError(409, "Nothing is waiting for an answer right now")
+        if waiting["kind"] == "approve_submit":
+            edits = {ref: v.strip() for ref, v in (edits or {}).items() if v.strip()}
+            if edits:  # changed drafts are typed in again and reviewed again
+                payload, text = {"answers": edits}, "Typing in your changes"
+            elif approve is None:
+                raise FlowError(422, "Choose submit or cancel")
+            else:
+                payload = {"approve": approve, "nonce": waiting.get("nonce")}
+                text = "Submitting" if approve else "Cancelling"
+        else:
+            given = {ref: v.strip() for ref, v in (answers or {}).items() if v and v.strip()}
+            with self.rt.pool.connection() as c:
+                self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []))
+            payload = {"answers": {**self.state.get("drafts", {}), **given}}
+            text = "Typing in the answers and checking the form"
+        self.state.update(phase="working", interrupt=None, restored=False)
+        self._step(text)
+        task_id = self.state["task_id"]
+
+        async def work() -> None:
+            actions.resume_application(self.rt, task_id, payload)
+            await self._follow()
+
+        self._launch(work())

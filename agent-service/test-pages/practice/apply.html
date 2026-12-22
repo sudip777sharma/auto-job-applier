@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backend Engineer (Java) – Northwind Labs</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px}label{display:block;margin-top:14px;font-weight:600}
+input,textarea,select{width:100%;padding:8px;font:inherit}textarea{min-height:90px}button{margin-top:18px;padding:10px 18px;font:inherit}
+.note{background:#fff7e0;padding:8px 12px;border-radius:6px}</style>
+</head>
+<body>
+<p class="note">Practice job. Made up for testing Auto Job Applier on this computer. Nothing on this page goes to any company.</p>
+<main>
+<h1>Backend Engineer (Java) – Northwind Labs</h1>
+<p>Northwind Labs · Pune (hybrid) · Full time</p>
+<h2>About the role</h2>
+<p>Build and run the services behind our payments platform. You will design REST APIs in Spring Boot,
+own PostgreSQL schemas and keep Kafka consumers healthy in production.</p>
+<h2>Requirements</h2>
+<ul><li>2–4 years of Java and Spring Boot</li><li>REST API design</li><li>PostgreSQL</li><li>Nice to have: Kafka, Docker</li></ul>
+
+<h2>Apply</h2>
+<form id="apply">
+  <label for="name">Full Name *</label><input id="name" name="name" autocomplete="name" required>
+  <label for="email">Email *</label><input id="email" name="email" type="email" autocomplete="email" required>
+  <label for="phone">Phone *</label><input id="phone" name="phone" type="tel" autocomplete="tel" required>
+  <label for="notice">Notice Period (in days) *</label><input id="notice" name="notice" type="number" required>
+  <label for="resume">Resume/CV *</label><input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx" required>
+  <label for="why">Why do you want to join us? *</label><textarea id="why" name="why" required></textarea>
+  <label for="api">Describe a REST API you built *</label><textarea id="api" name="api" required></textarea>
+  <label for="hear">How did you hear about us?</label><input id="hear" name="hear">
+  <label><input type="checkbox" id="consent" name="consent" required style="width:auto"> I agree to the practice privacy notice *</label>
+  <button type="submit">Submit application</button>
+</form>
+<p id="done" hidden>Thank you for applying. This was the practice job: nothing was sent anywhere.</p>
+</main>
+<script>
+document.getElementById("apply").addEventListener("submit", (e) => {
+  e.preventDefault();
+  document.getElementById("apply").hidden = true;
+  document.getElementById("done").hidden = false;
+});
+</script>
+</body>
+</html>

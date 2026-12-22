@@ -49,6 +49,17 @@ class Settings(BaseSettings):
 
     tool_timeout_seconds: float = 30.0
 
+    # The one-screen flow. The practice job is a made-up job and form that the launcher
+    # serves from test-pages/practice on this port, so the whole flow can run without
+    # sending anything to a company.
+    practice_port: int = 8766
+    # Off until the user turns it on: real job sites are read and scored, not filled.
+    fill_real_sites: bool = False
+
+    @property
+    def practice_url(self) -> str:
+        return f"http://127.0.0.1:{self.practice_port}/apply.html"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

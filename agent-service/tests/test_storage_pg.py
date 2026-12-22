@@ -25,7 +25,7 @@ def conn():
     c = repo.connect(DSN)
     c.execute(f"SET search_path TO {schema}, public")
     c.commit()
-    assert repo.migrate(c) == ["001_core.sql", "002_product.sql"]
+    assert repo.migrate(c) == list(repo.MIGRATIONS)
     yield c
     c.close()
     admin.execute(f"DROP SCHEMA {schema} CASCADE")

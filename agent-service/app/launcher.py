@@ -17,8 +17,12 @@ import logging
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -84,6 +88,26 @@ async def check_services(s: Settings, runtime: Any = None) -> dict[str, Any]:
     out["ui"] = {"ok": (s.ui_dist / "index.html").exists()}
     out["ready"] = all(out[k]["ok"] for k in ("postgres", "ollama", "mcp"))
     return out
+
+
+PRACTICE_DIR = Path(__file__).resolve().parent.parent / "test-pages" / "practice"
+
+
+def start_practice_site(s: Settings) -> ThreadingHTTPServer | None:
+    """Serve the made-up practice job on 127.0.0.1 so the whole flow can run without a real site."""
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    handler = partial(Quiet, directory=str(PRACTICE_DIR))
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", s.practice_port), handler)
+    except OSError as exc:
+        log.warning("practice job not served on port %s: %s", s.practice_port, exc)
+        return None
+    threading.Thread(target=server.serve_forever, name="practice-site", daemon=True).start()
+    log.info("practice job at %s", s.practice_url)
+    return server
 
 
 def build_ui(s: Settings) -> bool:
@@ -200,6 +224,7 @@ def main() -> int:
 
     token = secrets.token_urlsafe(32)  # new every launch; the link below sets it as a cookie
     url = f"http://{s.api_host}:{s.api_port}/?k={token}"
+    start_practice_site(s)
     if not args.no_open:
         webbrowser.open(url)
     print(f"\nAuto Job Applier: open {url}  (this link changes every launch; Ctrl+C to stop)")

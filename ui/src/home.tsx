@@ -1,0 +1,195 @@
+// The one-screen flow: one button reads the job, scores it, fills the form, drafts answers
+// from the resume, then asks only for what is missing and waits for approval.
+// All text from job pages is rendered as text by React, never as markup.
+import { useEffect, useRef, useState } from "react";
+import { api, ApiError, Interrupt, Question } from "./api";
+
+interface Step { text: string; started: number; ended?: number }
+interface AutoState {
+  phase: "idle" | "working" | "ask" | "review" | "done" | "failed" | "scored";
+  url: string; steps: Step[]; message: string; saved: string[]; restored: boolean; busy: boolean; now: number;
+  job: { title: string; company: string; score: number | null; reasons: string[]; missing: string[]; errors: string[]; resume?: string } | null;
+  interrupt: Interrupt | null;
+}
+
+const secs = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+const ENDED = new Set(["done", "failed", "scored"]);
+
+export function Home({ onDetails }: { onDetails: () => void }) {
+  const [s, setS] = useState<AutoState | null>(null);
+  const [notice, setNotice] = useState("");
+  const [down, setDown] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      try { const d = await api.get<AutoState>("/api/auto/state"); if (alive) { setS(d); setDown(false); } }
+      catch { if (alive) setDown(true); }
+    };
+    void tick();
+    const t = window.setInterval(tick, 1000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, []);
+
+  const send = async (path: string, body: unknown) => {
+    setNotice("");
+    try { await api.post(path, body); setS(await api.get<AutoState>("/api/auto/state")); }
+    catch (e) { setNotice(e instanceof ApiError && typeof e.detail === "string" ? e.detail : "That didn't work. Try again."); }
+  };
+
+  if (down) return <section className="bad">The app isn't answering. Check that its window is still open.</section>;
+  if (!s) return <section>Loading…</section>;
+  return (
+    <div className="home">
+      {notice && <section className="bad">{notice}</section>}
+      {s.restored && <section className="warn">The app restarted while this was waiting for you. The form is opened again before anything is typed or sent.</section>}
+      {s.phase === "idle" && <Start label="Start" send={send} />}
+      {ENDED.has(s.phase) && <section><h2 className={s.phase === "failed" ? "bad" : ""}>{s.message}</h2></section>}
+      {s.phase === "ask" && s.interrupt && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
+      {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} />}
+      {s.phase === "working" && <section><h2>Working</h2><p className="soft">The model runs on your laptop, so this can take a few minutes. You can leave this page open.</p></section>}
+      {s.saved.length > 0 && <section><h2>Saved for next time</h2><p>{s.saved.join(", ")}</p></section>}
+      {s.job && <JobCard job={s.job} />}
+      {s.steps.length > 0 && <Steps steps={s.steps} now={s.now} />}
+      {ENDED.has(s.phase) && <Start label="Run another" send={send} />}
+      <p><button className="link" onClick={onDetails}>Details</button></p>
+    </div>
+  );
+}
+
+function Start({ label, send }: { label: string; send: (p: string, b: unknown) => Promise<void> }) {
+  const [url, setUrl] = useState("");
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <section>
+      <h2>{label}</h2>
+      <div className="row"><button className="primary" onClick={() => send("/api/auto/start", { url: "" })}>Run the practice job</button></div>
+      <p className="soft">Runs the whole flow on a made-up job on this computer. Nothing goes to a company.</p>
+      <div className="row">
+        <input ref={ref} type="text" placeholder="Paste a job link" aria-label="Job link" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <button onClick={() => (url.trim() ? send("/api/auto/start", { url }) : ref.current?.focus())}>Score this job</button>
+      </div>
+      <p className="soft">Real job sites are read and scored. Filling them stays off until you turn it on.</p>
+    </section>
+  );
+}
+
+function JobCard({ job }: { job: NonNullable<AutoState["job"]> }) {
+  return (
+    <section>
+      <h2>{job.title}, {job.company}</h2>
+      <p>{job.score === null ? "Not scored" : `Match: ${Math.round(job.score)} out of 100`}{job.resume ? ` · Resume: ${job.resume}` : ""}</p>
+      {job.reasons.length > 0 && <ul>{job.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+      {job.missing.length > 0 && <p className="warn">Required but not in your profile: {job.missing.join(", ")}</p>}
+      {job.errors.map((e) => <p key={e} className="bad">{e}</p>)}
+    </section>
+  );
+}
+
+function Steps({ steps, now }: { steps: Step[]; now: number }) {
+  return (
+    <section>
+      <h2>Progress</h2>
+      <ol className="steps">{steps.map((x, i) => (
+        <li key={i}><span className={x.ended ? "" : "now"}>{x.text}</span><time>{secs((x.ended ?? now) - x.started)}</time></li>
+      ))}</ol>
+    </section>
+  );
+}
+
+function Sources({ claims }: { claims?: Question["claims"] }) {
+  if (!claims?.length) return null;
+  return (
+    <details><summary>Where this came from in your resume</summary>
+      {claims.map((c, i) => (
+        <div key={i}><div>{c.text}</div>{c.sources.map((x, j) => <pre key={j}>{`${x.citation}\n${x.text}`}</pre>)}</div>
+      ))}
+    </details>
+  );
+}
+
+function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: string, b: unknown) => Promise<void> }) {
+  const questions = it.questions ?? [];
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.ref, q.proposed ?? ""])));
+  const [keep, setKeep] = useState<Record<string, boolean>>(() => Object.fromEntries(questions.map((q) => [q.ref, !!q.memory?.default])));
+  const [busy, setBusy] = useState(false);
+  return (
+    <section>
+      <h2>I need you for these</h2>
+      {questions.map((q) => {
+        const label = q.label || "A field without a name";
+        if (q.outcome === "user_only" || q.outcome === "upload")
+          return <div className="q" key={q.ref}><label>{label}</label>
+            <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser, then press Continue."}</div></div>;
+        if (q.outcome === "confirm_next")
+          return <div className="q" key={q.ref}><label>{label}</label><div className="warn">{q.reason}</div>
+            <select value={values[q.ref]} onChange={(e) => setValues({ ...values, [q.ref]: e.target.value })}>
+              <option value="">Choose</option>
+              {q.options.map((o) => <option key={o} value={o}>{o}</option>)}
+            </select></div>;
+        const set = (v: string) => setValues({ ...values, [q.ref]: v });
+        return (
+          <div className="q" key={q.ref}>
+            <label htmlFor={`q-${q.ref}`}>{label}</label>
+            {q.options.length > 0
+              ? <select id={`q-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)}>
+                  <option value="">Choose</option>{q.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+              : q.outcome === "needs_generation"
+                ? <textarea id={`q-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)} />
+                : <input id={`q-${q.ref}`} type="text" value={values[q.ref]} onChange={(e) => set(e.target.value)} />}
+            {q.outcome === "needs_generation" && <div className="warn">Your resume doesn't say enough to write this one, so it needs your words.</div>}
+            {q.outcome === "needs_approval" && <div className="warn">This is sensitive. It is filled only for this application.</div>}
+            <Sources claims={q.claims} />
+            {q.memory && (
+              <label className="keep"><input type="checkbox" checked={keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
+                {q.memory.sensitive ? "Save this. It will still ask you each time before using it." : "Remember this for next time"}</label>
+            )}
+          </div>
+        );
+      })}
+      <div className="row"><button className="primary" disabled={busy} onClick={() => {
+        setBusy(true);
+        void send("/api/auto/reply", { answers: values, remember: Object.keys(keep).filter((k) => keep[k]) });
+      }}>Continue</button></div>
+    </section>
+  );
+}
+
+function Review({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: string, b: unknown) => Promise<void> }) {
+  const unsure = new Set((it.uncertain ?? []).map((u) => u.ref));
+  const drafted = (it.filled ?? []).filter((f) => f.source === "generated:confirmed");
+  const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(drafted.map((f) => [f.ref, f.value])));
+  const [busy, setBusy] = useState(false);
+  const changed = Object.fromEntries(drafted.filter((f) => edits[f.ref] !== f.value).map((f) => [f.ref, edits[f.ref]]));
+  const go = (body: unknown) => { setBusy(true); void send("/api/auto/reply", body); };
+  return (
+    <section>
+      <h2>Check before it's sent</h2>
+      <p>{it.role}, {it.company}. Site: {it.website}</p>
+      <table><tbody>
+        {(it.filled ?? []).map((f) => (
+          <tr key={f.ref}>
+            <td>{f.label || "A field without a name"}</td>
+            <td>
+              {f.source === "generated:confirmed"
+                ? <><textarea aria-label={f.label} value={edits[f.ref]} onChange={(e) => setEdits({ ...edits, [f.ref]: e.target.value })} />
+                    <div className="warn">Drafted for you from your resume. Change anything that isn't true.</div>
+                    <Sources claims={it.generated?.[f.ref]?.claims} /></>
+                : f.value}
+              {unsure.has(f.ref) && f.source !== "generated:confirmed" && <div className="warn">The model guessed what this field is. Check it.</div>}
+            </td>
+          </tr>
+        ))}
+        <tr><td>Resume</td><td>{it.resume?.file ?? "Not attached"}</td></tr>
+      </tbody></table>
+      {(it.on_page ?? []).length > 0 && <p className="soft">Already on the page, not typed by the agent: {it.on_page!.map((x) => `${x.label}: ${x.value ?? ""}`).join(", ")}</p>}
+      {(it.empty ?? []).length > 0 && <p className="warn">Left empty: {it.empty!.map((x) => x.label || x.role).join(", ")}</p>}
+      <div className="row">
+        {Object.keys(changed).length > 0
+          ? <button className="primary" disabled={busy} onClick={() => go({ edits: changed })}>Type my changes and review again</button>
+          : <button className="primary" disabled={busy} onClick={() => go({ approve: true })}>{it.submit_label || "Submit"}</button>}
+        <button disabled={busy} onClick={() => go({ approve: false })}>Don't send</button>
+      </div>
+    </section>
+  );
+}

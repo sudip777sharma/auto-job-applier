@@ -11,7 +11,6 @@ import secrets
 import shutil
 from dataclasses import asdict
 import tempfile
-import uuid
 from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from datetime import date
@@ -21,17 +20,13 @@ from typing import Any, Awaitable, Callable
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from app.api.runtime import Runtime, TaskInfo
+from app.api import actions
+from app.api.runtime import Runtime
+from app.autopilot.service import Autopilot, FlowError
 from app.browser.domains import SUGGESTED, list_domains, normalize_host, set_domain
-from app.browser.policy import check_apply_allowed
-from app.core.errors import AgentError, PolicyViolation
-from app.discovery.adapters import IndeedAdapter, NaukriAdapter
-from app.discovery.service import Pacing, discover
-from app.llm.tasks import JobAnalysis
-from app.matching.engine import select_resume
+from app.core.errors import AgentError
 from app.profile import store as pstore
 from app.profile.models import CandidateFact, FactKey, FactStatus
 from app.rag.extract import ExtractionError
@@ -69,6 +64,17 @@ class ApplyIn(BaseModel):
 
 class ResumeIn(BaseModel):
     payload: dict[str, Any]
+
+
+class AutoStartIn(BaseModel):
+    url: str = Field(default="", max_length=2000)  # empty: the practice job
+
+
+class AutoReplyIn(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict)
+    remember: list[str] = Field(default_factory=list)  # refs whose answers the user ticked to keep
+    approve: bool | None = None
+    edits: dict[str, str] = Field(default_factory=dict)  # review screen: changed answers, typed in and reviewed again
 
 
 class TrackerPatch(BaseModel):
@@ -117,6 +123,12 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         state["rt"] = await make_runtime()
+        pilot = Autopilot(state["rt"])
+        app.state.autopilot = pilot
+        try:
+            await pilot.recover()  # a run that was waiting for the user before a restart
+        except Exception:  # the home page shows the old state; Details still works
+            log.exception("could not restore the last run")
         yield
         await state["rt"].close()
 
@@ -312,23 +324,9 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     @app.post("/api/discover")
     async def start_discovery(body: DiscoverIn) -> dict[str, str]:
-        runtime = rt()
-
-        async def work(info: TaskInfo) -> None:
-            gw = await runtime.browser()
-            adapter = {"naukri": NaukriAdapter(), "indeed": IndeedAdapter()}.get(body.site)
-            with runtime.pool.connection() as c:
-                report = await discover(gw, c, runtime.llm, query=body.query or None, location=body.location,
-                                        url=body.url if body.site == "url" else None, adapter=adapter,
-                                        open_top=body.open_top, pacing=Pacing())
-            info.result = {"source": report.source, "listings": len(report.listings), "job_ids": report.job_ids,
-                           "analyzed": report.analyzed, "errors": report.errors, "seconds": round(report.seconds, 1),
-                           "browser_calls": report.browser_calls, "llm_calls": report.llm_calls,
-                           "blocker": asdict(report.blocker) if report.blocker else None,
-                           "needs_domain": report.needs_domain}
-            info.status = ("needs_domain" if report.needs_domain else "blocked" if report.blocker else "done")
-
-        return {"task_id": runtime.spawn("discovery", work).task_id}
+        info = actions.start_discovery(rt(), site=body.site, url=body.url, query=body.query, location=body.location,
+                                       open_top=body.open_top)
+        return {"task_id": info.task_id}
 
     @app.get("/api/jobs")
     def jobs(min_score: float = 0) -> list[dict]:
@@ -354,62 +352,19 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     @app.post("/api/applications")
     async def apply(body: ApplyIn) -> dict[str, Any]:
-        runtime = rt()
-        with runtime.pool.connection() as c:
-            job_row = c.execute("SELECT j.*, a.analysis FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id "
-                                "WHERE j.id = %s", (body.job_id,)).fetchone()
-            if not job_row:
-                raise HTTPException(404, "no such job")
-            analysis = JobAnalysis.model_validate(job_row["analysis"] or {"title": job_row["title"]})
-            resumes = c.execute("""SELECT d.id, d.title, d.version, d.stored_path, d.original_name,
-                                          string_agg(ch.text, ' ') AS text
-                                   FROM documents d JOIN chunks ch ON ch.document_id = d.id
-                                   WHERE d.kind = 'resume' AND NOT d.archived GROUP BY d.id""").fetchall()
-            prefs = pstore.preferences(c)
-            profile = repo.load_profile(c)
-        by_id = {r["id"]: r for r in resumes}
-        if body.resume_document_id is not None:
-            if body.resume_document_id not in by_id:
-                raise HTTPException(422, "that resume isn't an active resume document")
-            chosen = by_id[body.resume_document_id]
-            choice_reason = "chosen by you"
-        else:
-            choice = select_resume(analysis, resumes, preferred_title=prefs.get("resume_preference"))
-            if choice.needs_user:
-                raise HTTPException(409, {"reason": choice.reason, "scores": choice.scores})
-            chosen, choice_reason = by_id[choice.document_id], choice.reason
-        task_id = uuid.uuid4().hex
         try:
-            check_apply_allowed(body.url or job_row["url"])
-        except PolicyViolation as exc:
-            raise HTTPException(422, str(exc)) from exc
-        start = {"task_id": task_id, "url": body.url or job_row["url"], "job_id": body.job_id,
-                 "company": analysis.company or job_row["company"], "title": analysis.title or job_row["title"],
-                 "resume_document_id": chosen["id"], "resume_path": chosen["stored_path"],
-                 "resume_label": f"{chosen['title']} v{chosen['version']}",
-                 "resume_filename": chosen.get("original_name") or f"{chosen['title']}.pdf"}
-
-        async def work(info: TaskInfo) -> None:
-            await runtime.drive_application(info, start, profile)
-
-        runtime.spawn("application", work, task_id)
-        return {"task_id": task_id, "resume": start["resume_label"], "resume_reason": choice_reason}
+            started = actions.start_application(rt(), body.job_id, url=body.url,
+                                                resume_document_id=body.resume_document_id)
+        except actions.ActionError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
+        return {"task_id": started.task_id, "resume": started.resume, "resume_reason": started.resume_reason}
 
     @app.post("/api/applications/{task_id}/resume")
     async def resume_application(task_id: str, body: ResumeIn) -> dict[str, str]:
-        runtime = rt()
-        info = runtime.tasks.get(task_id)
-        if info is not None and info.status == "running":
-            raise HTTPException(409, "the agent is still working on this application")
-        if not body.payload:
-            raise HTTPException(422, "payload must not be empty")
-        with runtime.pool.connection() as c:
-            profile = repo.load_profile(c)
-
-        async def work(i: TaskInfo) -> None:
-            await runtime.drive_application(i, Command(resume=body.payload), profile)
-
-        runtime.spawn("application", work, task_id)
+        try:
+            actions.resume_application(rt(), task_id, body.payload)
+        except actions.ActionError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
         return {"task_id": task_id}
 
     @app.get("/api/tasks/{task_id}")
@@ -462,6 +417,31 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
             return c.execute("""SELECT x.field_label, x.answer, x.source, x.evidence FROM application_answers x
                                 JOIN applications p ON p.id = x.application_id WHERE p.task_id = %s ORDER BY x.id""",
                              (task_id,)).fetchall()
+
+    # ------------------------------------------------------------------ one-screen flow
+
+    def pilot() -> Autopilot:
+        return app.state.autopilot
+
+    @app.get("/api/auto/state")
+    def auto_state() -> dict[str, Any]:
+        return pilot().view()
+
+    @app.post("/api/auto/start")
+    async def auto_start(body: AutoStartIn) -> dict[str, bool]:
+        try:
+            pilot().start(body.url.strip())
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"started": True}
+
+    @app.post("/api/auto/reply")
+    async def auto_reply(body: AutoReplyIn) -> dict[str, bool]:
+        try:
+            pilot().reply(answers=body.answers, remember_refs=body.remember, approve=body.approve, edits=body.edits)
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"accepted": True}
 
     # ------------------------------------------------------------------ UI
 

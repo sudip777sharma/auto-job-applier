@@ -29,8 +29,11 @@ export const api = {
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
+// Where an answer can be kept for next time (the home screen's "Remember this" box).
+export interface Memory { kind: "fact" | "answer"; key: string | null; default: boolean; sensitive: boolean }
 export interface Question {
   ref: string; key?: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
+  memory?: Memory | null;
   claims?: { text: string; sources: { citation: string; text: string }[] }[];
 }
 export interface Filled { ref: string; label: string; value: string; source: string }

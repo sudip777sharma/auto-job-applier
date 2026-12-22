@@ -223,8 +223,9 @@ class BrowserGateway:
     async def snapshot(self) -> PageSnapshot:
         text = await self._call("browser_snapshot", {})
         snap = parse_tool_response(text)
-        if snap.url:
-            # The page may have redirected somewhere we never approved.
+        if snap.url and snap.url != "about:blank":
+            # The page may have redirected somewhere we never approved. A blank page is
+            # where a fresh browser starts (after a restart); it is no site.
             policy.check_url(snap.url, self._config.allowed_hosts)
         self._last_snapshot = snap
         return snap

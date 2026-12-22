@@ -359,6 +359,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         snap = await gateway.snapshot()
+        if urlsplit(snap.url or "").scheme not in {"http", "https"}:
+            # The browser lost the form: the app restarted while the user was answering or
+            # reviewing. Open it again; the answers are stored by field key, not by ref, and
+            # an approval for the old page no longer matches, so the user reviews again.
+            reopen = state.get("page_url") or state["url"]
+            check_apply_allowed(reopen)
+            check_url(reopen, gateway.allowed_hosts)
+            await gateway.navigate(reopen)
+            snap = await gateway.snapshot()
         check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
         harness = parse_console(await gateway.console())
         inventory = harness.inventory
@@ -712,10 +721,20 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "uncertain": [f for f in filled if f.get("key") in model_keys or f["source"] == "generated"],
             "nonce": state.get("review_nonce"),
         })
+        edits = (reply or {}).get("answers") if isinstance(reply, dict) and reply.get("approve") is None else None
+        if edits:
+            # The user changed answers on the review screen (usually a drafted one). Type
+            # them in and review again; this approval is used up either way.
+            by_ref = {f["ref"]: f.get("key") or f["ref"] for f in filled}
+            given = {by_ref.get(r, r): v for r, v in edits.items() if isinstance(v, str) and v.strip()}
+            return {"answers": {**state.get("answers", {}), **given}, "status": "editing",
+                    "events": _event(state, "review_edited", fields=len(given))}
         approved = bool(reply and reply.get("approve") is True and reply.get("nonce") == state.get("review_nonce"))
         return {"status": "approved" if approved else "cancelled", "events": _event(state, "review", approved=approved)}
 
-    def after_review(state: ApplicationState) -> Literal["submit", "cancelled"]:
+    def after_review(state: ApplicationState) -> Literal["submit", "cancelled", "fill_known"]:
+        if state.get("status") == "editing":
+            return "fill_known"
         return "submit" if state.get("status") == "approved" and state.get("submit_ref") else "cancelled"
 
     async def submit(state: ApplicationState) -> ApplicationState:
@@ -784,7 +803,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_edge("ask_user", "learn")
     g.add_edge("learn", "fill_known")
     g.add_edge("prepare_review", "review")
-    g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled"})
+    g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled",
+                                                     "fill_known": "fill_known"})
     g.add_conditional_edges("submit", after_submit, {"fill_known": "fill_known", END: END})
     for end in ("cancelled", "stuck", "duplicate"):
         g.add_edge(end, END)
