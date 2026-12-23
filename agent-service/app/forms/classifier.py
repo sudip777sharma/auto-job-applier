@@ -15,7 +15,7 @@ from enum import StrEnum
 
 from app.browser.snapshot import FormField
 from app.discovery.facts import skills_in
-from app.forms.topics import Ask, only_agrees, personal_topic, stance, subject
+from app.forms.topics import Ask, lists_genders, only_agrees, personal_topic, stance, subject, without_hints
 from app.profile.models import FactKey
 
 
@@ -87,7 +87,7 @@ _ASKED_AS_QUESTION = re.compile(r"^(?:what is|whats|what s|please (?:enter|provi
 _CREDENTIAL = re.compile(r"\b(password|passcode|otp|one time (password|code)|verification code|captcha|pin(?! ?code))\b")
 _DECLARATION = re.compile(
     r"\b(i agree|i accept|i consent|i declare|i certify|i confirm|i acknowledge|i understand|i have read|i have marked|i hereby|terms (and|&) conditions|"
-    r"terms of (use|service)|privacy (policy|notice)|consent|do you agree|declaration|attest|true and correct)\b"
+    r"terms of (use|service)|privacy (policy|notice)|consent|do you agree|declaration|attest|true and correct|(?:indicate|confirm|show) your agreement|agreement by typing)\b"
 )
 _PROTECTED = re.compile(
     r"\b(gender|sex|caste|category \(sc|religion|ethnicity|race|disabilit|veteran|marital status|"
@@ -101,7 +101,8 @@ _PERSONAL_DETAIL = re.compile(
     r"accomplishment|philosophy|process|expectation|reason|interest|view|opinion|thought|contribution|role|plan|idea))"
 )
 _FREE_TEXT = re.compile(
-    r"^(why|what|how(?! (?:many|much|long|soon|often)\b)|describe|tell us|explain|briefly|share|summar)|\bcover letter\b|\b(motivation|about yourself)\b"
+    r"^(why|what|how(?! (?:many|much|long|soon|often)\b)|describe|tell us|explain|briefly|share|summar)|\bcover letter\b|\b(motivation|about yourself)\b|"
+    r"^(?:(?:key|notable|biggest|major|your|top|academic|professional|achievements?|accomplishments?|and|or) )*(?:achievements?|accomplishments?)\b"
 )
 
 
@@ -123,13 +124,17 @@ def classify(field: FormField, *, label_override: str | None = None, company: st
     # Safety classes are checked first and on both label and placeholder.
     if only_agrees(field.options):
         return Classification(FieldKind.DECLARATION, reason="the only choice is to agree")
+    if lists_genders(field.options) and not re.search(r"\btransgender\b", label):
+        return Classification(FieldKind.PROTECTED_ATTRIBUTE, key=FactKey.GENDER, reason="a personal question")
     for candidate in filter(None, (label, placeholder)):
         if _CREDENTIAL.search(candidate):
             return Classification(FieldKind.CREDENTIAL, reason="credential or verification field")
         if _DECLARATION.search(candidate):
             return Classification(FieldKind.DECLARATION, reason="declaration or consent")
         personal = personal_topic(raw if candidate is label and raw else candidate)
-        if personal or _PROTECTED.search(candidate):
+        # What a question explains in brackets isn't what it asks: Okta's "personal relationships" spell out "(including sexual ...)".
+        asks = normalize_label(without_hints(raw)) if candidate is label and raw else candidate
+        if personal or _PROTECTED.search(asks or candidate):
             return Classification(FieldKind.PROTECTED_ATTRIBUTE, key=personal, reason="a personal question")
 
     if _RESUME.search(text) and field.role not in {"checkbox", "radio", "switch"}:

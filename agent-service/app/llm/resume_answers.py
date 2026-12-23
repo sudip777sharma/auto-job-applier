@@ -52,7 +52,16 @@ class Pick(BaseModel):
     lines: list[int] = Field(default_factory=list, max_length=2)
 
 
+# "Achievements/Accomplishments you are proud of", "List any awards or honors": what the resume keeps under its own heading.
+# "Describe a technical achievement at work" wants a piece of work instead, which the general path finds.
+ACHIEVEMENTS = re.compile(
+    r"^(?!.*\b(?:technical|project|work|job|career|engineering|professional|describe|how|why|when|time)\b)"
+    r"(?=.{1,140}$).*\b(?:achievements|accomplishments|awards|hono(?:u)?rs)\b", re.I | re.S)
+
+
 def question_kind(question: str) -> Literal["motivation", "experience"] | None:
+    if ACHIEVEMENTS.search(question):
+        return "experience"
     if MOTIVATION.search(question):
         return "motivation"
     if EXPERIENCE.search(question):
@@ -85,6 +94,19 @@ def resume_lines(conn: psycopg.Connection) -> list[dict[str, Any]]:
     # Chunks overlap, so a line can appear a second time cut off at a chunk's border: keep the whole one.
     whole = [x["text"].lower() for x in lines]
     return [x for x in lines if not any(w != x["text"].lower() and w.startswith(x["text"].lower()) for w in whole)]
+
+
+def achievement_lines(conn: psycopg.Connection, most: int = 4) -> list[dict[str, Any]]:
+    """What stands under "Achievements" or "Awards" on the resume, in its own words."""
+    rows = conn.execute("""SELECT c.id, c.section, c.text, d.title, d.version FROM chunks c JOIN documents d ON d.id = c.document_id
+                           WHERE d.kind = 'resume' AND NOT d.archived AND c.section ~* '(achievement|accomplishment|award|honou?r)' ORDER BY d.id DESC, c.ordinal""").fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        for part in (_BULLET.split(r["text"])[1:] if _BULLET.search(r["text"]) else r["text"].splitlines()):
+            text = re.sub(r"\s*\|\s*", ", ", re.sub(r"\s+", " ", part)).strip(" .")
+            if 12 <= len(text) <= 200:
+                out.setdefault(text.lower(), {"text": text, "chunk_id": r["id"], "citation": f"{r['title']} v{r['version']}, {r['section']}"})
+    return list(out.values())[:most]
 
 
 def choose_lines(llm: LlmClient | None, embedder: Embedder | None, lines: list[dict[str, Any]], target: str, *,
@@ -146,6 +168,10 @@ def motivation_answer(llm: LlmClient | None, conn: psycopg.Connection, question:
 def experience_answer(llm: LlmClient | None, conn: psycopg.Connection, question: str,
                       embedder: Embedder | None = None) -> GroundedAnswer:
     """Resume lines that answer the question, or nothing if it names a technology the resume doesn't list."""
+    if ACHIEVEMENTS.search(question) and (own := achievement_lines(conn)):
+        said = [x["text"] for x in own]
+        return GroundedAnswer(status="ok", answer=" ".join(f"{t.rstrip('.')}." for t in said), evidence=[{"chunk_id": x["chunk_id"], "citation": x["citation"], "text": x["text"]} for x in own],
+                              claims=[{"text": t, "sources": [{"citation": x["citation"], "text": x["text"]}]} for t, x in zip(said, own)])
     asked = [t for t in _TECH if _has_word(t, question.lower())]
     lines = [x for x in resume_lines(conn) if all(_has_word(t, x["text"].lower()) for t in asked)]
     if not lines:

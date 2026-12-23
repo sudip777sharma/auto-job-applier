@@ -21,7 +21,7 @@ import psycopg
 
 from app.discovery.facts import skills_in
 from app.forms.answers import general_question
-from app.forms.topics import plain, without_hints
+from app.forms.topics import one_thing, plain, without_hints
 from app.llm.line_search import vectors_of
 from app.matching.places import canonical, places_in
 from app.profile.store import find_approved_answer
@@ -113,10 +113,10 @@ def recall(conn: psycopg.Connection, embedder: Embedder | None, question: str, c
     asked = general_question(question, company)[0]
     if row := find_approved_answer(conn, asked):
         return Recalled(row["id"], asked, row["answer"], True, 1.0, "words")
-    if embedder is None or embedder.model == "hashing-256":  # the test double compares letters, not meaning
-        return None
     rows = conn.execute("SELECT id, question, answer, meaning, meaning_of FROM approved_answers ORDER BY id").fetchall()
-    if not rows:
+    if (thing := one_thing(question)) and (same := [r for r in rows if one_thing(r["question"]) == thing]):
+        return Recalled(same[-1]["id"], same[-1]["question"], same[-1]["answer"], True, 1.0, "words")
+    if not rows or embedder is None or embedder.model == "hashing-256":  # the test double compares letters, not meaning
         return None
     mine = gist(question, company)
     try:

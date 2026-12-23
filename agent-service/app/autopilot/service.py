@@ -535,11 +535,14 @@ class Autopilot:
         from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
 
         form = self.state.get("url") or ""
+        sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(self.state["task_id"])
 
         while True:
             await asyncio.sleep(CHECK_LOOK_SECONDS)
-            if self.busy or self.state.get("interrupt") is not waiting or self.state["phase"] != "ask" or self.state.get("control"):
+            if self.busy or self.state.get("interrupt") is not waiting or self.state["phase"] != "ask":
                 return
+            if self.state.get("control") and not sent:
+                return  # before the form: the user gives the browser back when they are done there
             if (gw := self._gateway()) is None:
                 return
             try:
@@ -588,7 +591,8 @@ class Autopilot:
             payload = {"answers": {**self.state.get("drafts", {}), **given}, "declared": declared or {}, "by_user": True}
             if confirm_skill is not None:
                 payload["confirm_skill"] = confirm_skill
-            text = "Typing in the answers and checking the form"
+            asked = [q.get("key") for q in waiting.get("questions") or []]
+            text = "Reading what the site says" if asked in (["site_code"], ["after_send"], ["human_check"]) else "Typing in the answers and checking the form"
         self.state.update(phase="working", interrupt=None, restored=False, control=False)
         self._step(text)
         task_id = self.state["task_id"]

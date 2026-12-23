@@ -34,7 +34,7 @@ NUMBER_KEYS: dict[FactKey, type] = {FactKey.NOTICE_PERIOD_DAYS: int, FactKey.GRA
 LIST_KEYS = frozenset({FactKey.PREFERRED_LOCATIONS, FactKey.SKILLS})
 _ONE_COMPANY = re.compile(r"\b(join|this (role|job|company|position|team)|us|our|you want|why (do|would) you)\b")
 _ANY_COMPANY = re.compile(r"\bhear about\b|\breferr")
-NEVER_KEPT = frozenset({"upload", "confirm_next", "confirm_generated", "use_skill"})
+NEVER_KEPT = frozenset({"upload", "confirm_next", "confirm_generated", "use_skill", "no_submit"})
 
 
 @dataclass(frozen=True)

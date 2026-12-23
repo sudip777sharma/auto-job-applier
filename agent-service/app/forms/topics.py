@@ -37,8 +37,13 @@ def plain(text: str) -> str:
 
 
 def without_hints(text: str) -> str:
-    """The question without what stands in brackets: "(e.g. U.S. F-1, H-1B)", "(in LPA)"."""
-    return re.sub(r"\([^()]*\)", " ", text or "")
+    """The question without what stands in brackets: "(e.g. U.S. F-1, H-1B)", "(in LPA)", also with brackets inside it.
+    An explanation that is cut off ("(For purposes of this question, ...") ends the text."""
+    text = text or ""
+    while (shorter := re.sub(r"\([^()]*\)", " ", text)) != text:
+        text = shorter
+    head = text.split("(", 1)[0]
+    return head if len(head.split()) >= 4 else text
 
 
 # ------------------------------------------------------------------ a choice that only agrees
@@ -52,6 +57,12 @@ def only_agrees(options) -> str | None:
     """The one choice of a list that offers nothing but agreeing ("I Agree", "Acknowledge/Confirm"), or None."""
     real = [o for o in options if plain(o) not in _NOT_A_CHOICE and re.search(r"\w", o)]
     return real[0] if len(real) == 1 and (_AGREES.search(plain(real[0])) or re.search(r"\b(notice|policy|terms)\b", plain(real[0]))) else None
+
+
+def lists_genders(options) -> bool:
+    """Male and Female among the choices: whatever the question calls it, it asks for the gender."""
+    said = {plain(o) for o in options or ()}
+    return bool(said & {"male", "man"}) and bool(said & {"female", "woman"})
 
 
 # ------------------------------------------------------------------ yes, no, or not saying
@@ -308,6 +319,22 @@ def subject(label: str, *, company: str = "", techs: bool = False) -> FactKey | 
     if places and _PLACE_ASKED.search(t) and re.search(r"\b(?:work\w*|location)\b", t) and not _SHIFT.search(whole) and re.search(r"\b(?:are|would|can|will) you\b", t):
         return Ask.PLACE_OK
     return _place(t, whole, places)
+
+
+# Short labels that ask for one thing under many names. An answer saved under one of them is the answer to all.
+_PLACE_OF_STUDY = r"(?:school|college|university|institut(?:e|ion)|alma mater)"
+_ONE_THING = (
+    ("school", re.compile(rf"^(?:please )?(?:(?:enter|mention|name of|your|the|highest|last|latest|current) )*{_PLACE_OF_STUDY}(?: (?:or |and )?{_PLACE_OF_STUDY})*(?: name| attended| you attended| graduated from)*$|"
+                          rf"^(?:which|what) {_PLACE_OF_STUDY} (?:did|do|have) you (?:attend|attended|graduate from|go to|study (?:at|in))$|^where did you (?:study|graduate|go to college)$")),
+    ("discipline", re.compile(r"^(?:your |the )*(?:discipline|major|field of study|area of study|speciali[sz]ation|branch|stream|course of study)(?: of (?:study|degree))?$|^what (?:is|was) your (?:major|field of study|discipline|speciali[sz]ation)$")),
+    ("degree", re.compile(r"^(?:your |the |highest |latest )*(?:degree|level of education|educational qualification|degree (?:type|name|obtained|earned))(?: completed| obtained| earned)?$")),
+)
+
+
+def one_thing(question: str) -> str | None:
+    """"school" for "University", "College name" and "Which university did you attend?", else None."""
+    t = plain(without_hints(question))
+    return next((name for name, rx in _ONE_THING if rx.search(t)), None)
 
 
 def names_another_country(label: str, home: str) -> bool:

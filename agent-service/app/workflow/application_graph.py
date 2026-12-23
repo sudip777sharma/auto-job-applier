@@ -59,7 +59,7 @@ from app.browser.observer import actions_between, newer, parse_console
 from app.browser import steps
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.steps import step_of
-from app.llm.resume_answers import experience_answer, motivation_answer, question_kind
+from app.llm.resume_answers import ACHIEVEMENTS, experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, FormField, PageSnapshot, field_keys
 from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser,
                              SubmitAlreadyAttempted)
@@ -67,7 +67,7 @@ from app.core import activity
 from app.discovery.adapters import GenericAdapter
 from app.discovery.boards import FEEDS
 from app.forms.answers import follow_up_value, general_question, is_follow_up, may_keep, radio_groups
-from app.forms.choices import equivalent_option, real_options
+from app.forms.choices import equivalent_option, match_option, real_options
 from app.forms.classifier import FieldKind, agreement, classify, normalize_label, signature
 from app.forms.engine import fill_known_fields, fill_these, read_options, usable_fields
 from app.forms.inventory import UploadControl, hints_from_inventory, resume_controls, upload_controls, with_markers
@@ -77,6 +77,7 @@ from app.llm.client import LlmClient
 from app.llm.pick_choice import named_skills, pick_choice
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
 from app.profile.models import PERSONAL_KEYS, SENSITIVE_KEYS, CandidateProfile, FactKey, with_scheme
+from app.profile.education import education_answer
 from app.profile.recall import Recalled, recall
 from app.profile.store import find_approved_answer, has_approved_answer, list_items
 from app.profile.years import years_answer
@@ -622,9 +623,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 (alike := await asyncio.to_thread(recall, svc.conn, svc.embedder, question, state.get("company", ""))) and alike.sure:
             return (FillAction(ref, question, "textbox", alike.answer, None, f"approved_answer:{alike.id}"),
                     {"answer": alike.answer, "evidence": [], "source": "approved"}, "")
-        if svc.llm is None or svc.conn is None:
+        if svc.conn is None:
             return None, {}, "needs a written answer"
-        if kind := question_kind(question):
+        if (kind := question_kind(question)) and (svc.llm is not None or ACHIEVEMENTS.search(question)):  # those are the resume's own lines, no model needed
             # Built from the resume's own lines: the model only picks which ones (resume_answers.py).
             job = svc.conn.execute("SELECT j.description, a.analysis FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id "
                                    "WHERE j.id = %s", (state.get("job_id"),)).fetchone() if state.get("job_id") else None
@@ -863,6 +864,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                         checks[key] = worked[1]
                         extra.append(FillAction(ref, d.field.label, _field_type(d.field.role), worked[0], None, FROM_DATES,
                                                 choose=(lambda names, q=asked_as: next(iter(years_answer(dated, q, names, total=total) or ()), None))))
+                    elif d.field.role == "textbox" and (studied := education_answer(dated, asked_as)):
+                        remembered.add(ref)
+                        extra.append(FillAction(ref, d.field.label, "textbox", studied, None, "your education entry"))
                     elif d.field.role == "textbox" and (names := await asyncio.to_thread(named_skills, svc.conn, asked_as, skills_known)):
                         remembered.add(ref)
                         checks[key] = "From the skills on your resume"
@@ -1102,6 +1106,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     continue
             elif offered and q["ref"] in fields and q["outcome"] in {"needs_user", "user_only", "verification_failed"} and q.get("kind") != "credential" \
                     and svc.conn is not None and not q.get("proposed"):
+                # The list says more than the question does: "What do you identify as?" with Male and Female is about gender.
+                key_now = classify(probe, company=job.company).key if not q.get("saved") else None
+                if key_now and (fact := profile.fillable(key_now)) and (one := match_option(fact, tuple(offered), profile)[0]):
+                    picked[q["ref"]] = ([one], fact.source, "Your saved answer" if key_now in PERSONAL_KEYS or key_now in SENSITIVE_KEYS else "")
+                    continue
                 found = await asyncio.to_thread(recall, svc.conn, svc.embedder, q["label"], job.company) if may_keep(q["label"]) else None
                 if found and (one := equivalent_option(found.answer, offered)):
                     if found.sure:
@@ -1110,6 +1119,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     q.update(proposed=one, reason=_alike(found))
                 elif not q.get("kind") and (worked := await _years(q["label"], offered, "combobox")):
                     picked[q["ref"]] = ([worked[0]], FROM_DATES, worked[1])
+                    continue
                 elif not q.get("kind"):
                     chosen = await asyncio.to_thread(pick_choice, svc.conn, svc.llm, svc.embedder, q["label"], offered, skills=skills_known,
                                                      several=bool(_SEVERAL.search(q["label"])))

@@ -258,6 +258,24 @@ def test_a_code_the_site_mails_keeps_the_form_until_it_arrived(env, feed, monkey
         assert _sends(c) == 1, "the app pressed send once"
 
 
+def test_the_app_sees_that_it_arrived_also_while_the_user_has_control(env, feed, monkeypatch):
+    """24 December, MongoDB: he pressed Take control to type the code, as he was told to. He shouldn't have to give it back."""
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+        page.elements[-1].on_click = lambda p: p.texts.append("We sent a security code to your email. Enter the code to submit.")
+        assert _send_first(c, page, others=[JOBS[1]])["interrupt"]["questions"][0]["key"] == "site_code"
+        assert c.post("/api/auto/control", json={"action": "take"}).status_code == 200
+        time.sleep(0.5)
+        assert c.get("/api/auto/state").json()["control"] is True
+        page.texts, page.elements = ["Thank you for applying."], []
+        s = _until_job(c, "Beta")
+        assert s["results"][0]["sent"] is True and not s["control"] and s["phase"] == "review", s["results"]
+
+
 def test_skipping_while_the_site_waits_for_the_code_says_it_was_not_sent(env, feed):
     with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
         ready(c, env)

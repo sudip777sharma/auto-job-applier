@@ -146,3 +146,60 @@ def test_a_phone_country_that_shows_only_its_code_is_no_change_of_the_user_s():
     assert _users_changes(state, box("+91"), {"e1": "k"}, {}) == {}
     assert _users_changes(state, box("+1"), {"e1": "k"}, {}) == {"k": "+1"}
     assert _users_changes(state, box("Nepal +977"), {"e1": "k"}, {}) == {"k": "Nepal +977"}
+
+
+# ------------------------------------------------------------------ Rubrik's form, the same night
+
+
+STUDY = {"kind": "education", "title": "Bachelor of Technology, Electronics & Telecommunication Engineering", "organization": "Example University of Technology (EUT), Burla",
+         "start_date": "2019-08-01", "end_date": "2023-07-31"}
+
+
+@pytest.mark.parametrize("question, answer", [
+    ("University", "Example University of Technology"), ("College Name*", "Example University of Technology"), ("School/University", "Example University of Technology"),
+    ("Which university did you attend?", "Example University of Technology"), ("Degree", "Bachelor of Technology"), ("Major", "Electronics & Telecommunication Engineering"),
+    ("Field of study", "Electronics & Telecommunication Engineering"), ("University email", None), ("Are you a university student?", None), ("School of thought you follow", None),
+])
+def test_school_degree_and_field_from_the_education_entry(question, answer):
+    from app.profile.education import education_answer
+
+    assert education_answer([STUDY, *WORK], question) == answer
+
+
+def test_an_answer_for_school_answers_university_too(pg):
+    from app.profile.recall import recall
+    from app.profile.store import approve_answer
+
+    approve_answer(pg, "school", "Example University", [])
+    found = recall(pg, None, "University")
+    assert found.answer == "Example University" and found.sure and recall(pg, None, "University email") is None
+
+
+async def test_rubrik_s_form_asks_nothing(pg, tmp_path):
+    from tests.test_remembering import FIRST, form, resume, run
+
+    for key, value in (("full_name", "Asha Rao"), ("gender", "Female")):
+        repo_save(pg, key, value)
+    save_item(pg, ProfileItem(**STUDY, status=FactStatus.VERIFIED, source="user:synthetic"))
+    resume(pg, "Built REST APIs in Java")
+    doc = pg.execute("SELECT id FROM documents").fetchone()["id"]
+    pg.execute("INSERT INTO chunks (document_id, ordinal, section, text) VALUES (%s, 1, 'ACHIEVEMENTS', %s)", (doc, "\u2022 LeetCode: Knight | Peak Rating: 1802\n\u2022 Solved 800+ problems across platforms."))
+    pg.commit()
+    page = form(FIRST, ("Please Review the NDA and indicate your agreement by typing your full name below", ()), ("University", ()),
+                ("What do you identify as?", ("Male", "Female", "Prefer not to say")), ("Achievements/Accomplishments you are proud of", ()))
+    _, _, seen = await run(pg, tmp_path, page, "Acme", "r1")
+    if seen["kind"] == "needs_input":  # only the draft is confirmed; the island's flow types it in without asking
+        assert [(q["label"], q["outcome"]) for q in seen["questions"]] == [("Achievements/Accomplishments you are proud of", "confirm_generated")]
+        assert seen["questions"][0]["proposed"] == "LeetCode: Knight, Peak Rating: 1802. Solved 800+ problems across platforms."
+    assert page.find("e4").value == "Example University of Technology" and page.find("e5").selected == "Female"
+    assert not page.find("e3").value, "the agreement goes on the form with the press that sends"
+
+
+def test_an_explanation_in_brackets_is_not_the_question():
+    """Okta's question about relatives explains "personal relationship (including sexual and/or romantic ...)"."""
+    from app.forms.classifier import FieldKind, classify
+
+    label = ("To the best of your knowledge, do you have any family members / relatives or personal relationships at Okta or at any suppliers, partners, or vendors that have a business "
+             "relationship with Okta? (For purposes of this question, a \u201cfamily member\u201d is defined as close personal friends (including sexual and/or romantic relationships), close relatives")
+    found = classify(_field(label, options=("Yes", "No")), company="Okta")
+    assert found.kind is FieldKind.FACT and found.key is FactKey.KNOWS_SOMEONE, found
