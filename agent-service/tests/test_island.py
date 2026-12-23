@@ -251,3 +251,10 @@ def test_take_control_at_the_review_gives_a_fresh_review(env):
         c.post("/api/auto/reply", json={"approve": True})
         s = wait_phase(c, "done")
         assert "Thank you for applying" in page.texts
+
+
+def test_a_restart_without_a_new_browser_tab_still_opens_the_island(tmp_path):
+    from app.launcher import what_opens
+
+    assert what_opens(settings(tmp_path), no_open=True) == (False, True)
+    assert what_opens(settings(tmp_path, island=False), no_open=False) == (True, False)

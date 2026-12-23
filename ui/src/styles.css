@@ -130,3 +130,7 @@ body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.
 .jobs .go { width: 100%; margin-top: 12px; }
 .results li { padding: 5px 0; font-size: 14px; }
 .isle-body .foot { flex-wrap: wrap; }
+
+.isle-body .yesno { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.isle-body .yesno button { flex: 1 1 auto; min-width: 72px; }
+.isle-body .review > .row { position: sticky; bottom: -16px; background: #fff; padding: 10px 0; margin-bottom: 0; border-top: 1px solid #d3d8ea; }

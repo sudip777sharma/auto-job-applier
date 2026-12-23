@@ -179,9 +179,19 @@ const type = async (w, el, value) => {
     role: "", options: ["yes", "no"], outcome: "use_skill", reason: "On jobs.example you did this: Choose B.Tech.", proposed: null }] } };
   const t = world([offer]);
   await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
-  const opts = [...t.w.document.querySelectorAll("option")].map((o) => o.textContent);
-  check("offer: plain choices", opts.includes("Yes, do it") && opts.includes("No, I'll do it myself"), opts.join("|"));
+  const opts = [...t.w.document.querySelectorAll("[role=radio]")].map((o) => o.textContent);
+  check("offer: plain choices, one tap each", opts.includes("Yes, do it") && opts.includes("No, I'll do it myself"), opts.join("|"));
   check("offer: says what it would do", text(t.w).includes("On jobs.example you did this"), text(t.w));
+}
+
+{
+  const q = { ref: "e1", key: "k", label: "This is a 5 day work from office. Would that be comfortable for you?\u2731", role: "textbox", options: [], outcome: "needs_user",
+    reason: "this box only takes a number", tell: true, proposed: null };
+  const t = world([{ ...ask, interrupt: { ...ask.interrupt, questions: [q] } }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("yes or no: one tap for a typed answer", [...t.w.document.querySelectorAll(".yesno button")].map((b) => b.textContent).join() === "Yes,No");
+  check("asked again: says why", text(t.w).includes("this box only takes a number"));
+  check("the form's star is not part of the question", !text(t.w).includes("\u2731"));
 }
 
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);

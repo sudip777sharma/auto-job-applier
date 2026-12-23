@@ -66,3 +66,21 @@ export const USE_CHOICES: Record<string, string> = { yes: "Yes, do it", no: "No,
 // The island is the product's own window; if the app stops answering this many polls in a row
 // (one a second), the island closes itself.
 export const GONE_AFTER = 8;
+
+// A question for a text box that a plain Yes or No answers: "Would that be comfortable for you?"
+export function yesOrNo(question: string): boolean {
+  const last = question.replace(/[*\u2731]/g, "").trim().split(/(?<=[.!?])\s+/).at(-1) ?? "";
+  return /\?$/.test(last) && /^(?:(?:if so|also|and),? )?(?:are|is|do|does|did|can|could|have|has|will|would|were|was)\b/i.test(last) && !/\bor\b.*\?$/i.test(last);
+}
+
+// Which found jobs are ticked at first: the best one of each of the first three companies.
+export function firstTicks(jobs: { id: number; company: string }[], most = 3): number[] {
+  const seen = new Set<string>(), out: number[] = [];
+  for (const j of jobs) {
+    if (out.length >= most) break;
+    if (seen.has(j.company)) continue;
+    seen.add(j.company);
+    out.push(j.id);
+  }
+  return out;
+}

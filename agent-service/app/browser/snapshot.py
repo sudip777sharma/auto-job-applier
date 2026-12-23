@@ -255,7 +255,7 @@ def _question_above(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]
             continue
         title = _says(before[-2]) if len(before) > 1 and not _holds_field(before[-2]) else (loose[0] if loose else "")
         if choice and title and _norm(title) != _norm(node.name) and len(title) <= 200:
-            text = f"{title} {text}" if len(title) + len(text) <= 400 else title
+            text = f"{title.rstrip(' .:')}: {text}" if len(title) + len(text) <= 400 else title
         return text if len(text) <= _LONGEST_QUESTION else None
     return None
 

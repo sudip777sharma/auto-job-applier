@@ -58,7 +58,7 @@ def test_ashby_yes_no_buttons_are_one_question():
     assert visa.label.startswith("Will you now or in the future require sponsorship") and visa.options == ["Yes", "No"]
     assert visa.required and not visa.answered and f["e68"].button
     assert city.label == "Based out of Bangalore" and city.answered
-    assert groups["e107"].label.startswith("Data Consent Do you agree") and groups["e107"].required
+    assert groups["e107"].label.startswith("Data Consent: Do you agree") and groups["e107"].required
     assert groups["e90"].label == groups["e87"].label
     assert f["e62"].label == "Location"
 

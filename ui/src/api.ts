@@ -32,6 +32,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 // Where an answer can be kept for next time (the home screen's "Remember this" box).
 export interface Memory { kind: "fact" | "answer"; key: string | null; default: boolean; sensitive: boolean }
 export interface Question {
+  tell?: boolean; // the reason is news to the user, so show it
   ref: string; key?: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
   memory?: Memory | null;
   // user_only: a consent or a personal question is answered here by the user's own press; a password never is.

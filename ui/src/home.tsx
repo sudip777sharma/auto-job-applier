@@ -3,7 +3,7 @@
 // All text from job pages is rendered as text by React, never as markup.
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
-import { USE_CHOICES } from "./island-logic";
+import { USE_CHOICES, firstTicks } from "./island-logic";
 
 interface Step { text: string; started: number; ended?: number }
 export interface AutoState {
@@ -77,7 +77,7 @@ export function Home({ onDetails }: { onDetails: () => void }) {
 
 // The jobs the app found by itself. Ticked ones are filled one after another; each stops for a check before it is sent.
 export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b: unknown) => Promise<unknown>; busy: boolean }) {
-  const [on, setOn] = useState<Record<number, boolean>>(() => Object.fromEntries(found.jobs.map((j, i) => [j.id, i < 3])));
+  const [on, setOn] = useState<Record<number, boolean>>(() => Object.fromEntries(firstTicks(found.jobs).map((id) => [id, true])));
   const chosen = found.jobs.filter((j) => on[j.id]).map((j) => j.id);
   return (
     <div className="jobs">
@@ -142,6 +142,9 @@ export function OwnAnswer({ q, value, set }: { q: Question; value: string; set: 
   if (q.role === "checkbox" || q.role === "switch")
     return <div className="agree"><button type="button" aria-pressed={value === "true"} onClick={() => set(value === "true" ? "" : "true")}>
       {value === "true" ? "✓ You agreed. It will be ticked for you" : "I agree, tick it for me"}</button></div>;
+  if (q.options.length > 0 && q.options.length <= 3 && q.options.every((o) => o.length <= 34))
+    return <div className="yesno" role="radiogroup" aria-label={q.label}>{q.options.map((o) =>
+      <button key={o} type="button" role="radio" aria-checked={value === o} className={value === o ? "go" : "other"} onClick={() => set(o)}>{o}</button>)}</div>;
   if (q.options.length > 0)
     return <select id={`own-${q.ref}`} aria-label={q.label} value={value} onChange={(e) => set(e.target.value)}>
       <option value="">Choose</option>{q.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>;

@@ -329,10 +329,16 @@ def _print(health: dict[str, Any]) -> None:
         print(f"  {mark} {name:<9} {extra}")
 
 
+def what_opens(s: Settings, *, no_open: bool) -> tuple[bool, bool]:
+    """(the page in a browser, the island). After an update by itself the page isn't opened again; the island,
+    which closed with the old version, is."""
+    return not no_open, s.island
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Auto Job Applier launcher")
     parser.add_argument("--check", action="store_true", help="health check only")
-    parser.add_argument("--no-open", action="store_true", help="don't open the UI in a browser")
+    parser.add_argument("--no-open", action="store_true", help="don't open the page in a browser; the floating island still opens")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     os.environ.setdefault("AJA_FIND_JOBS_AT_START", "1")
@@ -369,10 +375,11 @@ def main() -> int:
     token = secrets.token_urlsafe(32)  # new every launch; the link below sets it as a cookie
     url = f"http://{s.api_host}:{s.api_port}/?k={token}"
     start_practice_site(s)
-    if not args.no_open:
+    page, island = what_opens(s, no_open=args.no_open)
+    if page:
         webbrowser.open(url)
     islands: list[subprocess.Popen] = []
-    if s.island and not args.no_open:
+    if island:
         threading.Thread(target=island_when_ready, args=(s, token, islands), daemon=True).start()
     print(f"\nAuto Job Applier: open {url}  (this link changes every launch; Ctrl+C to stop)")
     try:

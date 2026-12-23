@@ -123,6 +123,7 @@ class Question(TypedDict, total=False):
     reason: str
     proposed: str | None
     claims: list[dict[str, Any]]  # confirm_generated: each sentence with its sources
+    tell: bool  # the reason is news to the user ("this box only takes a number"), so the panel shows it
     kind: str  # user_only: "declaration" and "personal" can be answered in the panel, "credential" never
 
 
@@ -859,7 +860,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         for ref, why in unreadable.items():
             f = fields[ref]
             questions.append(Question(ref=ref, key=keys.get(ref, ""), label=f.label, role=f.role, options=[],
-                                      outcome="needs_user", reason=why, proposed=None))
+                                      outcome="needs_user", reason=why, proposed=None, tell=True))
         for m in report.mismatches:
             group = groups.get(m.action.ref)
             offered = group.options if group else list(m.options)
@@ -983,11 +984,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if f.required and f.role not in {"radio", "checkbox", "switch"} and _is_empty(f) and not f.disabled and f.landmark is None \
                     and f.frame_url is None and f.ref not in done and f.label:
                 questions.append(Question(ref=f.ref, key=keys.get(f.ref, ""), label=f.label, role=f.role, options=list(f.options),
-                                          outcome="needs_user", reason="the form needs this and it is still empty", proposed=None))
+                                          outcome="needs_user", reason="the form needs this and it is still empty", proposed=None, tell=True))
         for g in groups_now.values():
             if g.required and not g.answered and not any(m.ref in done for m in g.members):
                 questions.append(Question(ref=g.ref, key=g.key, label=g.label, role="radiogroup", options=g.options, outcome="needs_user",
-                                          reason="the form needs this and it is still empty", proposed=None))
+                                          reason="the form needs this and it is still empty", proposed=None, tell=True))
         if questions:
             await gateway.release_barrier()  # the user may need to act in the agent's browser
         filled_now = {a.ref for a in report.filled}

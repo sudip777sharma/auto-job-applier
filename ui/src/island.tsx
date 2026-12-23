@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
 import { AutoState, Jobs, NEXT_CHOICES, Now, own, OwnAnswer, Results, secs, Sources, split } from "./home";
-import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES } from "./island-logic";
+import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES, yesOrNo } from "./island-logic";
 
 declare global {
   interface Window { pywebview?: { api?: { fit?: (w: number, h: number) => void; quit?: () => void } } }
@@ -169,16 +169,22 @@ export function pages(questions: Question[]): Question[][] {
 }
 
 function Control({ q, value, set, enter }: { q: Question; value: string; set: (v: string) => void; enter?: () => void }) {
+  const say = (o: string) => (q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : q.outcome === "use_skill" ? USE_CHOICES[o] ?? o : o);
+  if (q.options.length > 0 && q.options.length <= 3 && q.options.every((o) => say(o).length <= 34))
+    return <div className="yesno" role="radiogroup" aria-label={q.label}>{q.options.map((o) =>
+      <button key={o} role="radio" aria-checked={value === o} className={value === o ? "go" : "other"} onClick={() => set(o)}>{say(o)}</button>)}</div>;
   if (q.options.length > 0)
     return <select id={`a-${q.ref}`} value={value} onChange={(e) => set(e.target.value)}>
       <option value="">Choose</option>
-      {q.options.map((o) => <option key={o} value={o}>
-        {q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : q.outcome === "use_skill" ? USE_CHOICES[o] ?? o : o}</option>)}
+      {q.options.map((o) => <option key={o} value={o}>{say(o)}</option>)}
     </select>;
   if (q.outcome === "needs_generation")
     return <textarea id={`a-${q.ref}`} value={value} onChange={(e) => set(e.target.value)} />;
-  return <input id={`a-${q.ref}`} type="text" value={value} onChange={(e) => set(e.target.value)}
-    onKeyDown={(e) => { if (e.key === "Enter") enter?.(); }} autoFocus={!!enter} />;
+  return <>
+    {yesOrNo(q.label) && <div className="yesno">{["Yes", "No"].map((x) =>
+      <button key={x} className={value === x ? "go" : "other"} onClick={() => set(x)}>{x}</button>)}</div>}
+    <input id={`a-${q.ref}`} type="text" value={value} onChange={(e) => set(e.target.value)}
+      onKeyDown={(e) => { if (e.key === "Enter") enter?.(); }} autoFocus={!!enter} /></>;
 }
 
 function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
@@ -220,7 +226,7 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
   if (screen.length === 0) return <div className="ask">{skillBox}{!learned && foot}</div>;
   const head = <>{at === 0 && skillBox}{screens.length > 1 && <p className="soft">Question {at + 1} of {screens.length}</p>}</>;
   const put = (q: Question) => (v: string) => setValues({ ...values, [q.ref]: v });
-  const name = (q: Question) => q.label || "A box without a name";
+  const name = (q: Question) => q.label.replace(/[*\u2731]/g, "").trim() || "A box without a name";
   const again = it.again ? "This is still open on the form. " : "";
 
   if (own(screen[0]))
@@ -244,7 +250,7 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
     <div className="ask">
       {head}
       <label className="what" htmlFor={`a-${q.ref}`}>{name(q)}</label>
-      {(q.outcome === "confirm_next" || q.outcome === "use_skill" || q.outcome === "verification_failed") && <p className="warn">{q.reason}</p>}
+      {(q.outcome === "confirm_next" || q.outcome === "use_skill" || q.outcome === "verification_failed" || q.tell) && <p className="warn">{q.reason}.</p>}
       <Control key={q.ref} q={q} value={values[q.ref]} set={put(q)} enter={next} />
       {q.outcome === "needs_generation" && <p className="warn">Your resume doesn't cover this, so it needs your words.</p>}
       {q.outcome === "needs_approval" && <p className="warn">This is sensitive. It is filled only for this application.</p>}
@@ -267,10 +273,11 @@ function Review({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }
   const changed = Object.fromEntries(drafted.filter((f) => edits[f.ref] !== f.value).map((f) => [f.ref, edits[f.ref]]));
   return (
     <div className="review">
+      <p className="soft">{(it.filled ?? []).length + (it.resume?.file ? 1 : 0)} things go in. Scroll to check them all.</p>
       <dl className="slip">
         {(it.filled ?? []).map((f) => (
           <div key={f.ref} className={f.source === "generated:confirmed" ? "written" : ""}>
-            <dt>{f.label || "A box without a name"}</dt>
+            <dt>{f.label.replace(/[*\u2731]/g, "").trim() || "A box without a name"}</dt>
             <dd>{f.source === "generated:confirmed"
               ? <><textarea aria-label={f.label} value={edits[f.ref]} onChange={(e) => setEdits({ ...edits, [f.ref]: e.target.value })} />
                   <span className="warn">Drafted from your resume. Change anything that isn't true.</span>
