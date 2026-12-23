@@ -134,3 +134,27 @@ body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.
 .isle-body .yesno { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 .isle-body .yesno button { flex: 1 1 auto; min-width: 72px; }
 .isle-body .review > .row { position: sticky; bottom: -16px; background: #fff; padding: 10px 0; margin-bottom: 0; border-top: 1px solid #d3d8ea; }
+
+.isle-body .slip.first { border-left: 4px solid #ffc23d; padding-left: 10px; margin-bottom: 14px; }
+.isle-body .review .what { font-size: 15px; margin: 10px 0 4px; }
+.isle-body .why { display: block; font-size: 13px; }
+.statements ul { margin: 0; padding-left: 18px; font-size: 13px; max-height: 150px; overflow: auto; overflow-wrap: anywhere; }
+.statements li { margin: 3px 0; }
+.isle-body .known .soft { display: block; font-size: 13px; }
+
+/* What is remembered: one line per thing, its value the most visible part. */
+.memory { max-width: 820px; }
+.memory .soft { color: #5a6082; font-size: 13px; }
+.memory section > input[type=text] { width: 100%; }
+.memory ul { list-style: none; margin: 0; padding: 0; }
+.memory li { display: flex; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid #e5e7eb; }
+.memory li:first-child { border-top: 0; }
+.memory .said { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.memory .name { color: #5a6082; }
+.memory .value { font-size: 16px; font-weight: 600; white-space: pre-wrap; }
+.memory .do { display: flex; gap: 8px; align-items: flex-start; flex: none; }
+.memory .do button { background: #fff; border: 1px solid #aab1d3; border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+.memory .do .primary { background: #28358f; border-color: #28358f; color: #fff; }
+.memory .do .danger { background: #b3372b; border-color: #b3372b; color: #fff; }
+.memory details summary { font-size: 13px; color: #5a6082; }
+@media (max-width: 560px) { .memory li { flex-direction: column; gap: 8px; } }

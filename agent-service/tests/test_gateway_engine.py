@@ -38,7 +38,7 @@ async def test_batch_fill_uses_one_fill_call(gateway, fake_mcp, profile):
     assert page.find("e13").checked and not page.find("e16").checked
     assert page.find("e20").checked and not page.find("e21").checked
     assert not page.find("e25").checked  # declaration untouched
-    assert page.find("e18").value is None  # CTC waits for approval
+    assert page.find("e18").value == "12"  # saved pay goes in like any other answer; the review shows it
 
 
 async def test_partial_fill_failure_is_detected_and_retried(gateway, fake_mcp, profile):

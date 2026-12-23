@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from app.api import actions
 from app.api.runtime import Runtime
-from app.autopilot.memory import memory_for, remember
+from app.autopilot.memory import learn_from_sent, memory_for, remember
 from app.browser.domains import set_domain
 from app.browser.gateway import SubmitLedger
 from app.core import activity
@@ -50,6 +50,10 @@ FINISHED = {
     "stuck": "I couldn't finish this form. Open Details to see where it stopped.",
     "closed": "That job is closed. Nothing was filled in.",
 }
+
+
+# Said when something in the app itself broke, so that nobody looks for the reason at the company.
+FAULT = "A fault in the app stopped this form, not the company. Nothing was sent. You can fill it again"
 
 
 class FlowError(Exception):
@@ -96,7 +100,7 @@ def idle() -> dict[str, Any]:
             "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False,
             "found": None,  # what the last search for jobs brought
             # Filling the chosen jobs one after another: those still to do, which one this is, and how the others went.
-            "queue": [], "filling": None, "results": []}
+            "queue": [], "filling": None, "results": [], "fault": False}
 
 
 class Autopilot:
@@ -169,6 +173,17 @@ class Autopilot:
             await one(work)
             # The chosen jobs, one after another: when one is over, whatever way, the next one starts.
             while self.state.get("filling") and self.state["phase"] in OVER:
+                if self.state.get("fault"):
+                    now = self.state["filling"]
+                    if not now.get("again"):  # the app's own fault: once more, with a new connection to the browser
+                        await self.rt.renew_browser()
+                        self.state.update(phase="working", message="", fault=False, filling={**now, "again": True})
+                        self._step("That stopped because of a fault in the app. Trying this form once more")
+                        await one(self._fill_chosen(now["id"]))
+                        continue
+                    if self.state["results"] and self.state["results"][-1].get("fault"):
+                        self._stop_queue()  # two forms in a row: the next ones would go the same way
+                        return
                 if (job := self._next_job()) is None:
                     return
                 await one(self._fill_chosen(job["id"]))
@@ -190,7 +205,21 @@ class Autopilot:
         waiting = saved and saved["interrupt"]
         if waiting:
             self.state["restored"] = True
-            self._show(waiting)
+            sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(task_id)
+            if waiting.get("paused") or sent:
+                self._show(waiting)
+                return
+            # The browser lost the form with the restart, and the app may know more now than when it asked: open the
+            # form again, fill what it can, and ask only what is still open.
+            self._step("Opening the form again")
+            again: dict[str, Any] = {"reread": True} if waiting["kind"] == "approve_submit" else {"answers": {}, "by_user": True}
+            self.state.update(phase="working", interrupt=None, control=False)
+
+            async def work() -> None:
+                actions.resume_application(self.rt, task_id, again)
+                await self._follow()
+
+            self._launch(work())
             return
         status = (saved or {}).get("values", {}).get("status") if saved else None
         if status not in FINISHED:
@@ -275,12 +304,24 @@ class Autopilot:
         self.run_id = self.store.create(self.state)
         self._launch(self._fill_chosen(chosen[0]["id"]))
 
+    def _result(self) -> dict[str, Any]:
+        """How the current job went, for the list the user sees."""
+        now = self.state["filling"]
+        return {"id": now["id"], "title": now["title"], "company": now["company"], "message": self.state["message"],
+                "sent": self.state["message"] == FINISHED["submitted"], "fault": bool(self.state.get("fault"))}
+
+    def _stop_queue(self) -> None:
+        """A fault stopped two forms in a row. The rest is left as it is, so it can be filled once this is fixed."""
+        left = len(self.state["queue"])
+        self.state.update(results=[*self.state["results"], self._result()], filling=None, queue=[])
+        self._finish("failed", "A fault in the app, not at the companies, stopped two forms in a row. Nothing was sent for them. "
+                     + (f"I haven't touched the other {left}. " if left else "") + "Close the app and start it again, then fill them once more")
+
     def _next_job(self) -> dict[str, Any] | None:
         """Note how the job that just ended went, and make the next one current. None when all are done."""
         s = self.state
         now = s["filling"]
-        results = [*s["results"], {"id": now["id"], "title": now["title"], "company": now["company"], "message": s["message"],
-                                   "sent": s["message"] == FINISHED["submitted"]}]
+        results = [*s["results"], self._result()]
         if not s["queue"]:
             sent = sum(r["sent"] for r in results)
             s.update(filling=None, results=results)
@@ -419,7 +460,9 @@ class Autopilot:
             return
         if task["status"] == "error":
             log.warning("application %s stopped: %s", self.state["task_id"], task["error"])
-            return self._finish("failed", self._give_up(self.state["task_id"], str(task["error"] or "")))
+            message = self._give_up(self.state["task_id"], str(task["error"] or ""))
+            self.state["fault"] = message == FAULT
+            return self._finish("failed", message)
         status = (task["result"] or {}).get("status") or task["status"]
         self._finish("done", FINISHED.get(status, f"Finished: {status}"))
 
@@ -429,9 +472,9 @@ class Autopilot:
         with self.rt.pool.connection() as c:
             repo.set_status(c, task_id, "submitted_unconfirmed" if sent else "failed")
         if sent:
-            return "I pressed send once and then the browser stopped answering. Check your mail or the company's page before trying again"
+            return "I pressed send once and then lost contact with the browser. Check your mail or the company's page before trying again"
         technical = not why or re.search(r"\w+_\w+|###|Error:|Traceback|\bexception\b", why)
-        return "The agent's browser stopped answering in the middle. Nothing was sent. You can fill this one again" if technical else why
+        return FAULT if technical else why
 
     def _type_drafts(self, waiting: dict[str, Any]) -> bool:
         """Keep the drafts written from the resume; True when they are all that was asked.
@@ -500,20 +543,25 @@ class Autopilot:
         if self.state.get("control"):  # answering is handing back too
             if (gw := self._gateway()) is not None:
                 gw.hand_back()
+        company = (self.state.get("job") or {}).get("company") or ""
         if waiting["kind"] == "approve_submit":
             edits = {ref: v.strip() for ref, v in (edits or {}).items() if v.strip()}
-            if edits:  # changed drafts are typed in again and reviewed again
+            if edits:  # typed in again and reviewed again; what was wrong once shouldn't be wrong on the next form
                 payload, text = {"answers": edits}, "Typing in your changes"
+                self._learn_changes(waiting, edits, company)
             elif approve is None:
                 raise FlowError(422, "Choose submit or cancel")
             else:
                 payload = {"approve": approve, "nonce": waiting.get("nonce")}
                 text = "Submitting" if approve else "Cancelling"
+                if approve:
+                    with self.rt.pool.connection() as c:
+                        learn_from_sent(c, waiting.get("filled") or [], company)
         else:
             given = {ref: v.strip() for ref, v in (answers or {}).items() if v and v.strip()}
-            with self.rt.pool.connection() as c:
-                self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []),
-                                                (self.state.get("job") or {}).get("company") or "")
+            with self.rt.pool.connection() as c:  # a personal answer comes as "declared"; a consent does too, and is never kept
+                self.state["saved"] += remember(c, waiting.get("questions") or [], {**given, **{r: str(v) for r, v in (declared or {}).items() if v}},
+                                                set(remember_refs or []), company)
             payload = {"answers": {**self.state.get("drafts", {}), **given}, "declared": declared or {}, "by_user": True}
             if confirm_skill is not None:
                 payload["confirm_skill"] = confirm_skill
@@ -527,6 +575,14 @@ class Autopilot:
             await self._follow()
 
         self._launch(work())
+
+    def _learn_changes(self, waiting: dict[str, Any], edits: dict[str, str], company: str) -> None:
+        """A value the user corrected on the review replaces what was remembered for it."""
+        questions = [{"ref": f["ref"], "label": f["label"], "role": f.get("role") or "textbox", "options": f.get("options") or [], "outcome": "needs_user"}
+                     for f in waiting.get("filled") or [] if f["ref"] in edits]
+        keep = {q["ref"] for q in questions if (m := memory_for(q)) and m.default}
+        with self.rt.pool.connection() as c:
+            self.state["saved"] += remember(c, questions, edits, keep, company)
 
     # ------------------------------------------------------------ the user takes control
 

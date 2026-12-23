@@ -1,0 +1,4994 @@
+[
+[
+"First Name",
+"6sense",
+[],
+"first_name"
+],
+[
+"Last Name",
+"6sense",
+[],
+"last_name"
+],
+[
+"Email",
+"6sense",
+[],
+null
+],
+[
+"Phone",
+"6sense",
+[],
+null
+],
+[
+"Resume/CV",
+"6sense",
+[],
+null
+],
+[
+"Cover Letter",
+"6sense",
+[],
+null
+],
+[
+"LinkedIn Profile",
+"6sense",
+[],
+"linkedin_url"
+],
+[
+"Website",
+"6sense",
+[],
+null
+],
+[
+"Longitude",
+"6sense",
+[],
+null
+],
+[
+"Latitude",
+"6sense",
+[],
+null
+],
+[
+"Location",
+"6sense",
+[],
+null
+],
+[
+"VeteranStatus",
+"6sense",
+[
+"I don't wish to answer",
+"I identify as one or more of the classifications of a protected veteran",
+"I am not a protected veteran"
+],
+"veteran"
+],
+[
+"Race",
+"6sense",
+[
+"Decline To Self Identify",
+"Two or More Races",
+"Native Hawaiian or Other Pacific Islander",
+"White",
+"Hispanic or Latino",
+"Black or African American",
+"Asian",
+"American Indian or Alaskan Native"
+],
+"ethnicity"
+],
+[
+"Gender",
+"6sense",
+[
+"Decline To Self Identify",
+"Female",
+"Male"
+],
+"gender"
+],
+[
+"How many years of total experience do you have in full-stack development?",
+"6sense",
+[
+"0-3 years",
+"4-6 years",
+"6-9 years",
+"9+ years"
+],
+null
+],
+[
+"How many years of hands-on experience do you have in Python development?",
+"6sense",
+[
+"0-2 years",
+"3-6 years",
+"6+ years"
+],
+null
+],
+[
+"Total years of experience building products with the React library?",
+"6sense",
+[],
+null
+],
+[
+"Current CTC (Fixed)?",
+"6sense",
+[],
+null
+],
+[
+"Expected CTC (Fixed)?",
+"6sense",
+[],
+null
+],
+[
+"Official Notice Period?",
+"6sense",
+[],
+"notice_period_days"
+],
+[
+"Current Location?",
+"6sense",
+[],
+"current_city"
+],
+[
+"Would you be comfortable working in a hybrid mode, with 2–3 days a week working from the office?",
+"6sense",
+[
+"- Yes",
+"- No"
+],
+"office_work"
+],
+[
+"LinkedIn Profile link?",
+"Airbnb",
+[],
+"linkedin_url"
+],
+[
+"Current location?",
+"Airbnb",
+[],
+"current_city"
+],
+[
+"Current company name?",
+"Airbnb",
+[],
+"current_company"
+],
+[
+"How many years of work experience do you have ?",
+"Airbnb",
+[
+"0 - 6 years",
+"6 - 12 years",
+"12+ years"
+],
+"total_experience_years"
+],
+[
+"Explain in brief what motivated you to apply for this role?",
+"Airbnb",
+[],
+null
+],
+[
+"How did you hear about this job?",
+"Airbnb",
+[],
+"heard_about"
+],
+[
+"Please identify your gender.",
+"Airbnb",
+[
+"Male",
+"Female",
+"Other",
+"Decline To Self Identify"
+],
+"gender"
+],
+[
+"Consent to Privacy Notice (Airbnb Global Capability Center Private Limited)",
+"Airbnb",
+[
+"I have read and consent to the Privacy Notice."
+],
+"agree"
+],
+[
+"Have you been employed by Airbnb/Airbnb Global Capability Center/Airseva (previously)?",
+"Airbnb",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have any immediate blood relatives (parents/siblings/spouse/offspring) working or under consideration for employment at Airbnb?",
+"Airbnb",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"Are you legally authorized to work in the country where the job is located?",
+"Airbnb",
+[
+"Yes, I am currently legally authorized to work in the country where the job is located.",
+"No, I am not currently legally authorized to work in the country where the job is located."
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require company sponsorship to retain or extend your work authorization in the country where the job is located?",
+"Airbnb",
+[
+"Yes, I will require immigration sponsorship now to legally work in the country where the j",
+"Yes, I will require immigration sponsorship in the future to legally work in the country w",
+"No, I do not and will not require immigration sponsorship to legally work in the country w"
+],
+"visa_sponsorship"
+],
+[
+"Total years of experience in software engineering?",
+"6sense",
+[],
+"total_experience_years"
+],
+[
+"How many years of people management experience do you have?",
+"6sense",
+[
+"Less than 2 years",
+"2-4 years",
+"5-8 years",
+"8+ years"
+],
+null
+],
+[
+"Which of the following areas have you led engineering teams in? (Select all that apply)",
+"6sense",
+[
+"- Platform Engineering",
+"- APIs / Backend Systems",
+"- Distributed Systems",
+"- Data Pipelines / Data Infrastructure",
+"- Infrastructure / Cloud Engineering",
+"- None of the above"
+],
+null
+],
+[
+"Are you comfortable conducting code reviews and architectural discussions in Python or Java?",
+"6sense",
+[
+"- Yes",
+"- No"
+],
+null
+],
+[
+"Current CTC? (Fixed)",
+"6sense",
+[],
+null
+],
+[
+"Expected CTC? (Fixed)",
+"6sense",
+[],
+null
+],
+[
+"Notice Period?",
+"6sense",
+[],
+"notice_period_days"
+],
+[
+"Are you legally authorized to work in the country in which the job you are applying for is located for any employer?",
+"Anaplan",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require visa sponsorship for employment at Anaplan?*",
+"Anaplan",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Legal First Name",
+"Anaplan",
+[],
+"first_name"
+],
+[
+"Legal Last Name",
+"Anaplan",
+[],
+"last_name"
+],
+[
+"Preferred First Name",
+"Anaplan",
+[],
+"first_name"
+],
+[
+"Preferred Last Name",
+"Anaplan",
+[],
+"last_name"
+],
+[
+"Address Line 1",
+"Anaplan",
+[],
+null
+],
+[
+"Address Line 2",
+"Anaplan",
+[],
+null
+],
+[
+"City",
+"Anaplan",
+[],
+null
+],
+[
+"Zip/Postal Code",
+"Anaplan",
+[],
+null
+],
+[
+"State/Province",
+"Anaplan",
+[],
+null
+],
+[
+"Are you currently authorized to work in the city/country where this position is located?",
+"Appian",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"If yes, will you now or in the future require Appian to file a petition or application for employment-based visa status on your behalf to begin or continue employment with our company?  \n   \n(Please note that if you are in F-1 OPT/STEM OPT, H-1B, H-4 EAD, L-2 EAD, or other EAD conferring status such as DACA, TPS, humanitarian parole, U4U, family-based adjustment of status pending, etc. you must an",
+"Appian",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"How did you hear about Appian?",
+"Appian",
+[],
+"heard_about"
+],
+[
+"Have you been employed by Appian before?",
+"Appian",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Do you meet all of the Basic Qualifications for this role as specified in the job description?",
+"Appian",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you meet the Preferred Qualifications for this role as specified in the job description?",
+"Appian",
+[
+"Yes – all",
+"Yes – some",
+"No"
+],
+null
+],
+[
+"Do you have [X] or greater years of experience?",
+"Appian",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"What is the highest level of education you have obtained?",
+"Appian",
+[
+"High School Diploma/GED",
+"Associate’s Degree",
+"Bachelor’s Degree or Equivalent",
+"Master’s Degree or Equivalent",
+"Doctoral/Professional Degree",
+"Other/International Equivalent"
+],
+null
+],
+[
+"Are you able to meet all job requirements and perform all functions of this role, including those related to in-person attendance, with or without reasonable accommodations or adjustments?",
+"Appian",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you open to an in-person interview for Round 1?",
+"Black Duck",
+[],
+null
+],
+[
+"How many years of experience do you have in Linux?",
+"Black Duck",
+[],
+null
+],
+[
+"How many years of experience do you have in Docker and Kubernetes?",
+"Black Duck",
+[],
+null
+],
+[
+"Which cloud platforms have you worked with?",
+"Black Duck",
+[],
+null
+],
+[
+"Experience on LoadRunner, JMeter, or other performance testing tools?",
+"Black Duck",
+[],
+null
+],
+[
+"Which Scripting language have you worked with?",
+"Black Duck",
+[],
+null
+],
+[
+"Could you please specify which databases you have worked on?",
+"Black Duck",
+[],
+null
+],
+[
+"Which Performance monitoring tools have you used?",
+"Black Duck",
+[],
+null
+],
+[
+"Please help us with your current compensation?",
+"Black Duck",
+[],
+"current_ctc"
+],
+[
+"Expected Compensation?",
+"Black Duck",
+[],
+"expected_ctc"
+],
+[
+"Are you currently residing in Bangalore?",
+"Black Duck",
+[],
+"based_in"
+],
+[
+"This role require face to face interview in Bangalore.",
+"Black Duck",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Most Recent Employer",
+"Celonis",
+[],
+"current_company"
+],
+[
+"Most Recent Job Title",
+"Celonis",
+[],
+"current_title"
+],
+[
+"Are you legally authorized to work in the country you are applying to?",
+"Celonis",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require immigration sponsorship for employment visa status?",
+"Celonis",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Salary Expectation",
+"Celonis",
+[],
+"expected_ctc"
+],
+[
+"Preferred Start Date",
+"Celonis",
+[],
+"notice_period_days"
+],
+[
+"I confirm, that I have read the Celonis Privacy Notice for the handling of my personal data in the application process.",
+"Celonis",
+[
+"I confirm"
+],
+"agree"
+],
+[
+"I confirm the information provided in this application, including but not limited to my resume and the above information, is true and correct. I understand that false statements or material omissions of any kind during the hiring process may result in the rescinding of any offer of employment or dismissal once employed.",
+"Celonis",
+[
+"I confirm"
+],
+"agree"
+],
+[
+"Please indicate your gender identity",
+"Celonis",
+[
+"Man",
+"Woman",
+"Nonbinary/Genderqueer",
+"I prefer to self-describe",
+"I prefer not to answer"
+],
+"gender"
+],
+[
+"What does \"The Best Team Wins\" mean to you?",
+"Celonis",
+[
+"\"The Best Team Wins\" means to me...",
+"I prefer not to answer"
+],
+null
+],
+[
+"Total years of Data Engineering experience?",
+"Cohere Health",
+[
+"0-3",
+"4-7",
+"8-12",
+"12+"
+],
+null
+],
+[
+"Years of hands-on experience with US healthcare Insurance.",
+"Cohere Health",
+[
+"> 3 yrs",
+"4 - 6 Yrs"
+],
+null
+],
+[
+"Years of experience with healthcare claims and authorization datasets.(Insurance)",
+"Cohere Health",
+[
+"> 3 Years",
+"4 - 6 Years"
+],
+null
+],
+[
+"Rate your PySpark/Spark experience.",
+"Cohere Health",
+[
+"Basic",
+"Intermediate",
+"Advanced"
+],
+null
+],
+[
+"Have you built production pipelines on AWS using S3, Glue, and Athena?",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"What is your notice period?",
+"Cohere Health",
+[
+"Immediate Joiner",
+"30-45 days",
+"60 days",
+"90 days",
+"90+ days"
+],
+"notice_period_days"
+],
+[
+"What is your Current CTC Fixed?",
+"Cohere Health",
+[],
+null
+],
+[
+"What is your expected fixed CTC?",
+"Cohere Health",
+[],
+null
+],
+[
+"Are you at least 18 years of age?",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+"over_18"
+],
+[
+"How did you hear about us?",
+"Cohere Health",
+[
+"Company Website",
+"LinkedIn",
+"Indeed",
+"BuiltIn",
+"Referred by current employee"
+],
+"heard_about"
+],
+[
+"Have you been previously employed at Cohere Health or ZignaAI?",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Do any of your current or former family members work at Cohere Health?",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"If you answered \"yes\" to the above, what is the name of the employee? If you answered \"no\", please type \"N/A.\"",
+"Cohere Health",
+[],
+null
+],
+[
+"What is your legal mailing address?",
+"Cohere Health",
+[],
+null
+],
+[
+"In which of the following locations do you live?",
+"Cohere Health",
+[
+"United States",
+"Hyderabad, Telangana, India"
+],
+"current_city"
+],
+[
+"I understand that if I receive an offer of employment from Cohere Health, a background check will be performed on my behalf.",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"I HAVE READ THE CERTIFICATION ABOVE AND UNDERSTAND AND AGREE TO ITS TERMS. Please type your name and the date.",
+"Cohere Health",
+[],
+null
+],
+[
+"How many years of hands-on DevOps and cloud infrastructure experience do you have?",
+"Cohere Health",
+[
+"5-6 yrs",
+"6-7 yrs",
+"7-8 yrs",
+"8-9 yrs",
+"9+ yrs"
+],
+null
+],
+[
+"Which Infrastructure as Code tools (Terraform, CloudFormation, Chef, Puppet) have you used in production? Share an example of a manual process you automated and the impact it had.",
+"Cohere Health",
+[],
+null
+],
+[
+"How have you used Terraform to manage production infrastructure? Explain how you structured modules, managed remote state and locking, handled multiple environments, and dealt with configuration drift.",
+"Cohere Health",
+[],
+null
+],
+[
+"The work location is Hyderabad. Would you be comfortable working?",
+"Cohere Health",
+[
+"Yes",
+"No"
+],
+"place_ok"
+],
+[
+"What is your Current CTC?",
+"Cohere Health",
+[],
+"current_ctc"
+],
+[
+"What is your Expected CTC?",
+"Cohere Health",
+[],
+"expected_ctc"
+],
+[
+"What is your current Notice Period?",
+"Cohere Health",
+[
+"Immediate Joiner",
+"0-15 days",
+"30 days",
+"60 days",
+"90 days",
+"Currently serving notice period"
+],
+"notice_period_days"
+],
+[
+"What is your current and expected CTC?",
+"Cohere Health",
+[],
+"current_and_expected_pay"
+],
+[
+"How Many years of Overall Experience you have?",
+"Cohere Health",
+[
+"3 to 4 Years",
+"4 to 5 years",
+"5 to 6 Years",
+"6 to 8 Years"
+],
+"total_experience_years"
+],
+[
+"What is your Current CTC ( Mention in LPA)",
+"Cohere Health",
+[],
+"current_ctc"
+],
+[
+"What is your Expected CTC? (Mention in LPA)",
+"Cohere Health",
+[],
+"expected_ctc"
+],
+[
+"What is your Notice Period? (Given an Opportunity how soon can you join us)",
+"Cohere Health",
+[
+"Immediate",
+"30 Days",
+"45 Days",
+"60 Days",
+"90 Days"
+],
+"notice_period_days"
+],
+[
+"How many years of hands-on experience do you have with PySpark/Spark in a production environment?",
+"Cohere Health",
+[],
+null
+],
+[
+"Have you personally implemented or optimized an Apache Iceberg, Delta Lake, or Hudi table format in production?",
+"Cohere Health",
+[],
+null
+],
+[
+"Which AWS data services have you used hands-on?",
+"Cohere Health",
+[],
+null
+],
+[
+"How many years have you used dbt and/or Airflow to build and orchestrate production pipelines?",
+"Cohere Health",
+[],
+null
+],
+[
+"Linkedin Profile URL",
+"Coinbase",
+[],
+"linkedin_url"
+],
+[
+"Have you previously been employed by Coinbase in any capacity?",
+"Coinbase",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Please confirm receipt of the above linked Global Data Privacy Notice and US Arbitration Agreement.",
+"Coinbase",
+[
+"Confirmed"
+],
+"agree"
+],
+[
+"I understand that Coinbase may use AI tools to assist in the application and interview process.",
+"Coinbase",
+[
+"Yes"
+],
+null
+],
+[
+"Which of the following best describes how you use AI tools today?",
+"Coinbase",
+[
+"I am opposed to using AI tools in my workflow and prefer traditional/manual workflows.",
+"I do not use AI tools for my work but I am not against it.",
+"I have experimented with AI tools (professionally and/or personally).",
+"I regularly use AI tools to speed up existing tasks (e.g., drafting, summarizing, debuggin",
+"I design or automate workflows with AI tools (e.g., building agents, integrating AI into t"
+],
+null
+],
+[
+"Are you legally authorized to work in the country where this position is located?",
+"Coinbase",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Are you a current government official or were you a government official in the last five years (e.g., employee of a government agency or a government owned/controlled company, holder of public office or a civil service position)?",
+"Coinbase",
+[
+"No, I am not a current or former Government Official",
+"Yes, I am a current Government Official",
+"Yes, I am a former Government Official"
+],
+null
+],
+[
+"Are you a close relative of a government official (i.e., child/step-child, spouse/partner, parent/guardian, aunt/uncle, first cousin, in-law)?",
+"Coinbase",
+[
+"Yes, I am a relative of a government official.",
+"No, I am not a relative of a government official."
+],
+null
+],
+[
+"To your knowledge, do you or a close relative currently hold a role, have a significant financial interest in, or maintain a close personal relationship with a senior leader at a company connected to Coinbase that could create an actual or perceived conflict of interest?",
+"Coinbase",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"To your knowledge, were you referred to this position by a senior leader or decision‑maker at a current or prospective institutional client, business partner, or vendor of Coinbase?",
+"Coinbase",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How many years of experience do you have in overall?",
+"Capco",
+[
+"0-6.5yrs",
+"6.5-10yrs",
+"10-15yrs",
+"15yrs+"
+],
+"total_experience_years"
+],
+[
+"How many years of experience you have in AI/ML?",
+"Capco",
+[],
+null
+],
+[
+"What is your official notice period? If you are serving notice, please mention official last working day.",
+"Capco",
+[],
+"notice_period_days"
+],
+[
+"LinkedIn Profile Link",
+"Capco",
+[],
+"linkedin_url"
+],
+[
+"Current CTC?",
+"Capco",
+[],
+"current_ctc"
+],
+[
+"Expected CTC?",
+"Capco",
+[
+"less than 8 LPA",
+"more than 8 LPA",
+"less than 15 LPA",
+"more than 15 LPA",
+"Less or equal to 26 LPA",
+"More than 26 LPA"
+],
+"expected_ctc"
+],
+[
+"Current Location",
+"Capco",
+[
+"Bengaluru",
+"Other"
+],
+"current_city"
+],
+[
+"Total Year Experience?",
+"Capco",
+[],
+"total_experience_years"
+],
+[
+"How many years of experience do you have with Pyhton?",
+"Capco",
+[],
+null
+],
+[
+"Are you associated with anyone at Contentstack, Raw Engineering, or Surfboard Ventures (family member, significant other, etc)?",
+"Contentstack",
+[],
+"knows_someone_there"
+],
+[
+"Have you ever worked at Contentstack or any of its affiliated companies before?",
+"Contentstack",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Do you have experience in DevOps and SRE?",
+"Contentstack",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have experience in the B2B/SaaS industry?",
+"Contentstack",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Total Experinece",
+"Contentstack",
+[],
+"total_experience_years"
+],
+[
+"Available to join (Please mention in days)",
+"Contentstack",
+[],
+"notice_period_days"
+],
+[
+"Country",
+"Commvault",
+[],
+null
+],
+[
+"Current Company",
+"Commvault",
+[],
+"current_company"
+],
+[
+"Current Job Title",
+"Commvault",
+[],
+"current_title"
+],
+[
+"Work Experience",
+"Commvault",
+[],
+null
+],
+[
+"Additional Skills",
+"Commvault",
+[],
+null
+],
+[
+"Certifications or Licenses",
+"Commvault",
+[],
+null
+],
+[
+"Willingness to relocate",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Have you previously worked for this organization",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Are you at least 18 years or older?",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"over_18"
+],
+[
+"Are you eligible to work in the country for which this role is located (for example, as a citizen, permanent resident, or holder of a valid work visa)?",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you require Commvault to sponsor a work visa or work authorization for you to be employed in the country where the role is located?",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"If yes, please confirm which type of Visa would be required",
+"Commvault",
+[],
+null
+],
+[
+"Do you have a family member who works at Commvault?",
+"Commvault",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"If yes, please provide the name",
+"Commvault",
+[],
+null
+],
+[
+"Total Years of experience",
+"Contentstack",
+[],
+"total_experience_years"
+],
+[
+"Relevant years of experience in automation testing",
+"Contentstack",
+[],
+null
+],
+[
+"Relevant years of experience in Playwright",
+"Contentstack",
+[],
+null
+],
+[
+"Relevant years of experience in Nodejs and Selenium",
+"Contentstack",
+[],
+null
+],
+[
+"Do you have experience in API testing?",
+"Contentstack",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Notice Period (Please mention if you're serving NP)",
+"Contentstack",
+[],
+"notice_period_days"
+],
+[
+"Do you have experience in testing LLM or agent-based systems, evals, MCP or similar tool-calling interfaces, and AI-assisted test automation approaches?",
+"Contentstack",
+[],
+null
+],
+[
+"Will you require sponsorship for employment visa status now or in the future?",
+"Coinbase",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Are you subject to any agreement or obligation with a current or former employer, including a non-compete or non-solicitation agreement, that may restrict your ability to join Commvault or perform this role?",
+"Commvault",
+[
+"Yes",
+"No",
+"Unsure"
+],
+null
+],
+[
+"If you answered \"yes\" to above question, please provide additional context.",
+"Commvault",
+[],
+null
+],
+[
+"Capco Job Candidate Privacy Notice Acknowledgement",
+"Capco",
+[
+"Acknowledge"
+],
+"agree"
+],
+[
+"How many years of work experience you have in Scala?",
+"Capco",
+[
+"0-1yr",
+"1-2yrs",
+"2-3yrs",
+"3-4yrs",
+"4yrs+"
+],
+null
+],
+[
+"How comfortable are you with writing SQL/Hive queries for data validation?",
+"Capco",
+[
+"Beginner",
+"Intermediate",
+"Advanced"
+],
+null
+],
+[
+"Do you have experience in Spark/ Pyspark?",
+"Capco",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have experience in Python/ Java/ Go?",
+"Capco",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have knowledge in Core Java?",
+"Capco",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How many years of experience you have in Hadoop/ Hive/ Big Data Technoligies?",
+"Capco",
+[
+"0-1yr",
+"1-2yrs",
+"2-3yrs",
+"3-4yrs",
+"4-5yrs",
+"5yrs+"
+],
+null
+],
+[
+"How many years of experience you have in Python/ Spark/ Pyspark?",
+"Capco",
+[],
+null
+],
+[
+"if you are shortlisted in the first round of the interview, the second round will be conducted Face-to-Face (In-Person) at the location mentioned below. Please note that F2F attendance is mandatory to proceed further in the selection process.\n\nKindly confirm your willingness to attend the in-person interview and share your preferred location from the options provided below:",
+"Capco",
+[
+"Bangalore (Electronic City / Sarjapura) - Monday to Friday",
+"Pune(Hinjewadi) - Monday to Friday",
+"Not available for F2F"
+],
+null
+],
+[
+"What is your current location?",
+"Capco",
+[],
+"current_city"
+],
+[
+"What is your preferred location?",
+"Capco",
+[
+"Bengaluru",
+"Pune",
+"Gurugram",
+"Chennai",
+"Hyderabad",
+"Mumbai",
+"Others"
+],
+"preferred_locations"
+],
+[
+"Are you currently working?",
+"Capco",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"What is current/ last payroll company name?",
+"Capco",
+[],
+"current_company"
+],
+[
+"Please mention holding offer details (DOJ, Location, CTC), if any.",
+"Capco",
+[],
+null
+],
+[
+"What is your official notice period?",
+"Capco",
+[],
+"notice_period_days"
+],
+[
+"How soon you can join us?",
+"Capco",
+[
+"Immediate",
+"15 Days - 30 days",
+"30 Days - 45 days",
+"45 Days - 60 days",
+"60 days - 90 days",
+"90days+"
+],
+"notice_period_days"
+],
+[
+"What is your Current CTC (Fixed and Var)?",
+"Capco",
+[],
+null
+],
+[
+"If you are serving notice, please mention official last working day.",
+"Capco",
+[],
+"last_working_day"
+],
+[
+"What is your Expected CTC in terms of INR?",
+"Capco",
+[],
+"expected_ctc"
+],
+[
+"Are you ready to work in Hybrid Mode/ 2 days WFO?",
+"Capco",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"Do you have any UAN discrepancies, overlapping employment periods, or have you ever absconded from any organization?",
+"Capco",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Languages",
+"Commvault",
+[
+"NA"
+],
+null
+],
+[
+"Do you have experience in Backend development?",
+"Contentstack",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have hands on experience in building backend services and APIs?",
+"Contentstack",
+[],
+null
+],
+[
+"Do you have experience with distributed systems, REST and gRPC APIs, event-driven architecture, and cloud  infrastructure?",
+"Contentstack",
+[],
+null
+],
+[
+"What's your preferred first name?",
+"Couchbase",
+[],
+"first_name"
+],
+[
+"Are you willing to relocate to the office in which this role is based?",
+"Couchbase",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Are you legally authorized to work in the country in which this role is based?",
+"Couchbase",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Do you have hands on experience on Troubleshoot and solve customer issues on their deployments (on-prem and cloud)? Describe it.",
+"Couchbase",
+[],
+null
+],
+[
+"Do you have a Strong Unix/Linux administration? Describe it.",
+"Couchbase",
+[],
+null
+],
+[
+"Do you have experience with SQL Or NoSQL databases? Describe it.",
+"Couchbase",
+[],
+null
+],
+[
+"What is your current compensation? (Like Base, Bonus and RSU)",
+"Couchbase",
+[],
+"current_ctc"
+],
+[
+"Do you have a hands on experience on System Programming, Can you elaborate?",
+"Couchbase",
+[],
+null
+],
+[
+"Do you have experience in Distributed Systems? Can elaborate on this?",
+"Couchbase",
+[],
+null
+],
+[
+"What is the primary primary programming language? how many years? (Golang OR Java  OR C++ )",
+"Couchbase",
+[],
+null
+],
+[
+"What is your current Compensation (Base, Bonus, RSU)? And what is your notice period?",
+"Couchbase",
+[],
+"pay_and_notice"
+],
+[
+"Are you legally authorized to work in India?",
+"Domino",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Point of Data Transfer",
+"Domino",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"Depending on your previous experience, Domino may choose to consider you for other positions within the company. Do you allow for Domino to use the information submitted in this application for that purpose?",
+"Domino",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"I certify that the information provided in this application is true and correct to the best of my knowledge. I understand that any false statements or omissions may result in disqualification from employment consideration or, if employed, in termination.",
+"Datadog",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"I understand my application will be processed in accordance with Datadog’s Candidate Privacy Policy.",
+"Datadog",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you legally authorised to work full-time in the country where this job is based?",
+"Datadog",
+[
+"Yes, no restriction.",
+"Yes, but I will need sponsorship in the future.",
+"No, I need sponsorship now."
+],
+"work_authorization"
+],
+[
+"In what cities are you available to work?",
+"Datadog",
+[],
+"preferred_locations"
+],
+[
+"How did you hear about this opportunity?",
+"Datadog",
+[],
+"heard_about"
+],
+[
+"Total year of experience?",
+"Druva",
+[],
+"total_experience_years"
+],
+[
+"Relevant experience as a Sales Engineer?",
+"Druva",
+[],
+null
+],
+[
+"Current company name",
+"Druva",
+[],
+"current_company"
+],
+[
+"Current CTC \n Pls mention the Split",
+"Druva",
+[],
+"current_ctc"
+],
+[
+"Expected CTC",
+"Druva",
+[],
+"expected_ctc"
+],
+[
+"Notice period\nCurrent notice period duration:\nEarliest possible joining date:",
+"Druva",
+[],
+"notice_period_days"
+],
+[
+"Current location :",
+"Druva",
+[],
+"current_city"
+],
+[
+"Are you open to relocation to Pune? (Yes/No)",
+"Druva",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Do you have any relatives or close family members currently employed with Druva?",
+"Druva",
+[],
+"knows_someone_there"
+],
+[
+"How many years of experience do you have in customer-facing technical roles, and how many years specifically in Sales Engineering or Pre-Sales?",
+"Druva",
+[],
+null
+],
+[
+"What experience do you have with cloud platforms such as AWS, Azure or Google Cloud?",
+"Druva",
+[],
+null
+],
+[
+"Have you worked with channel partners, resellers or distributors? If yes, what kind of technical support or enablement did you provide?",
+"Druva",
+[],
+null
+],
+[
+"How many years of experience do you have in Sales Engineering / Pre-Sales?",
+"Druva",
+[],
+null
+],
+[
+"What kind of customers have you worked with—enterprise, mid-market, SMB, etc.?",
+"Druva",
+[],
+null
+],
+[
+"Are you ready to work in US shift  (evening shift)?",
+"Druva",
+[],
+null
+],
+[
+"Please confirm whether any of the below applies to you.  Select all that apply.\n\nNote: This information will only be used to ensure compliance with U.S. sanctions and export controls.",
+"Databricks",
+[
+"Citizen or permanent resident of Cuba, Iran, North Korea, or Syria",
+"Ordinarily a resident of Cuba, Iran, North Korea, Syria or the Crimea, Donetsk, Luhansk, Z",
+"Ordinarily a resident of Russia or Belarus and not willing to relocate for a Databricks ro",
+"None of the above"
+],
+null
+],
+[
+"If you selected a response to the prior question other than “none of the above,” please confirm whether any of the following also applies to you.  Select all that apply.",
+"Databricks",
+[
+"U.S. citizen",
+"U.S. non-citizen national",
+"U.S. permanent resident (Green Card holder)",
+"Individual granted asylum in the U.S.",
+"Individual granted refugee status in the U.S.",
+"Individual granted citizenship in a country other than Cuba, Iran, North Korea, or Syria",
+"Individual granted permanent residency in a country other than Cuba, Iran, North Korea, or",
+"None of these apply to me",
+"Not applicable (i.e., I selected “none of the above” for the prior question)"
+],
+null
+],
+[
+"Do you currently or have you previously worked for Databricks in the past?",
+"Databricks",
+[
+"No",
+"Yes - I currently work at Databricks",
+"Yes - Previous Full-Time Employee",
+"Yes - Previous Contractor",
+"Yes - Previous Intern"
+],
+"worked_here"
+],
+[
+"How many years of hands-on experience do you have in software product development?",
+"Druva",
+[],
+null
+],
+[
+"Which programming languages have you worked with professionally?",
+"Druva",
+[],
+null
+],
+[
+"How many years of hands-on experience do you have building microservices or distributed systems?",
+"Druva",
+[],
+null
+],
+[
+"Do you have hands on experience designing and developing microservices and REST/gRPC APIs?",
+"Druva",
+[],
+null
+],
+[
+"Have you built or maintained distributed systems or high-scale SaaS backend services in production?",
+"Druva",
+[],
+null
+],
+[
+"Which cloud platforms have you worked with hands on?",
+"Druva",
+[],
+null
+],
+[
+"Are you currently based in Pune?",
+"Druva",
+[],
+"based_in"
+],
+[
+"Current CTC :",
+"Druva",
+[],
+"current_ctc"
+],
+[
+"Expected CTC :",
+"Druva",
+[],
+"expected_ctc"
+],
+[
+"Notice Period :",
+"Druva",
+[],
+"notice_period_days"
+],
+[
+"Are you legally authorized to work in the country in which you are applying?",
+"Databricks",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Do you now or will you in the future need sponsorship for employment visa status in the country in which you are applying?",
+"Databricks",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Do you have hands-on experience owning end-to-end data and AI architectures in production (including ingestion, Spark transformation, cloud storage, orchestration, and ML/AI integration) within a consultative or customer-facing role? Please summarize your most relevant project.",
+"Databricks",
+[],
+null
+],
+[
+"Which of the following core Spark and production engineering concepts do you have hands-on experience implementing for external clients or internal stakeholders?",
+"Databricks",
+[
+"Production ETL/ELT pipelines (Batch & Streaming)",
+"Spark runtime internals optimization & performance tuning (e.g., data skew, spill)",
+"Deploying Spark within cloud ecosystems (AWS, Azure, or GCP)",
+"Implementing CI/CD and MLOps workflows alongside Spark pipelines"
+],
+null
+],
+[
+"Current firm you're part of?",
+"Databricks",
+[],
+"current_company"
+],
+[
+"Have you previously worked for Everpure (formerly Pure Storage)?",
+"Everpure",
+[
+"No",
+"Yes",
+"Current Contractor",
+"Former Contractor"
+],
+"worked_here"
+],
+[
+"Who is your current (or most recent) employer?",
+"Everpure",
+[],
+"current_company"
+],
+[
+"What is your current (or most recent) title?",
+"Everpure",
+[],
+"current_title"
+],
+[
+"Personal Information Policy",
+"Everpure",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"Does the deemed export rule affect your employment by Everpure?",
+"Everpure",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you authorized to work in the country you are applying to work in?",
+"Everpure",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require sponsorship for employment visa status?",
+"Everpure",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"What is your full legal name?",
+"GHX",
+[],
+"full_name"
+],
+[
+"Total Experience?",
+"GHX",
+[],
+"total_experience_years"
+],
+[
+"Relevant experience in Application Support role?",
+"GHX",
+[],
+null
+],
+[
+"Do you have experience with alert monitoring or application health check monitoring? If yes, briefly describe your experience.",
+"GHX",
+[],
+null
+],
+[
+"Do you have basic knowledge of SFTP, Linux commands, or Windows RDP? If yes, briefly describe your knowledge.",
+"GHX",
+[],
+null
+],
+[
+"Current CTC",
+"GHX",
+[],
+"current_ctc"
+],
+[
+"Notice Period",
+"GHX",
+[],
+"notice_period_days"
+],
+[
+"Do you have any friends or relatives currently working at GHX? If yes, please mention their name?",
+"GHX",
+[],
+"knows_someone_there"
+],
+[
+"Are you comfortable working rotational shifts and rotational week-offs, including one-way cab facility during night shifts?",
+"GHX",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"When you apply for a job on this site, the personal information in your application is collected and processed as described in the GHX Privacy Policy (See hyperlink below). The Privacy Policy also describes your rights with respect to your personal information and how to exercise your rights. Please review the Privacy Policy carefully, and if you do not agree to processing of your personal informa",
+"GHX",
+[
+"I Consent"
+],
+"agree"
+],
+[
+"Applicants and employees are evaluated without regard to any protected characteristic under applicable law.  Depending on the applicable jurisdiction, protected characteristics may include race, color, national origin, age, religion, disability, gender, gender identity, sexual orientation, marital status, military or veteran status, or other similar characteristics. I certify that the information ",
+"GHX",
+[
+"I Consent"
+],
+"agree"
+],
+[
+"Overall Years of Experience",
+"GHX",
+[],
+"total_experience_years"
+],
+[
+"Total years of experience in Python, AI, ML and LLM",
+"GHX",
+[],
+null
+],
+[
+"How many years have you done production prompt engineering (classification/extraction), and walk us through your most complex prompt—what edge cases did you handle and how did you test it?",
+"GHX",
+[],
+null
+],
+[
+"How many years building evaluation pipelines for AI systems, and describe your approach—what metrics did you track and how did you catch regressions in production?",
+"GHX",
+[],
+null
+],
+[
+"How many years orchestrating multi-agent or multi-step LLM workflows in production, and describe your biggest failure—what went wrong and how did you fix it?",
+"GHX",
+[],
+null
+],
+[
+"How many years working with LLM APIs (OpenAI, Anthropic, Azure) in production, and tell us about a time you had to optimize costs or handle rate limits—what did you change?",
+"GHX",
+[],
+null
+],
+[
+"If serving or served notice period, what is your last working day (LWD)?",
+"GHX",
+[],
+"last_working_day"
+],
+[
+"If you’re not currently based in Hyderabad, would you be open to relocating to Hyderabad for a full-time?",
+"GHX",
+[
+"Yes",
+"No",
+"Already in Hyderabad"
+],
+"willing_to_relocate"
+],
+[
+"Would you be comfortable with a hybrid work model (3 days work from office)? Also, the shift timing for this role is 2:00 PM IST to 11:00 PM IST, and cab drop facility will be provided. Would that work for you?",
+"GHX",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"LinkedIn, Portfolio, GitHub etc",
+"GHX",
+[],
+"linkedin_url"
+],
+[
+"What is your notice period ?",
+"Glance",
+[],
+"notice_period_days"
+],
+[
+"Total years of experience in Cybersecurity, Security Operations or Incident Response? Describe your most complex incident—threat, detection, response, and improvements made.",
+"GHX",
+[],
+null
+],
+[
+"Total years of experience working with security tools (DLP, IDS/IPS, Email Security, Cloud Security)? Name specific tools you deployed, configured, or monitored and what threats you detected.",
+"GHX",
+[],
+null
+],
+[
+"Total years of experience conducting security investigations or forensics? Describe one investigation you led—evidence collected, root cause determination, and outcome.",
+"GHX",
+[],
+null
+],
+[
+"Total years of experience with security metrics, measurement, or process automation? Give one example—metric defined, measurement approach, and how you used it to improve operations.",
+"GHX",
+[],
+null
+],
+[
+"Which AI tools (e.g., GitHub Copilot, Claude, Cursor) do you use daily in your development work, and for what tasks?",
+"GHX",
+[],
+null
+],
+[
+"Would you be comfortable with a hybrid work model (3 days work from office)? Also, the shift timing for this role is 2:00 PM IST to 11:00 PM IST (Flexible), and cab drop facility will be provided. Would that work for you?",
+"GHX",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Please input the total years of experience you have that are relevant for this role.",
+"Glean",
+[],
+null
+],
+[
+"What is your current country of residence?",
+"GitLab",
+[],
+"country"
+],
+[
+"Will you now or in the future require sponsorship for a visa to remain in your current location?",
+"GitLab",
+[
+"No",
+"Yes, Netherlands Highly Skilled Migrant Visa",
+"Yes, Ireland Highly Skilled Worker Visa",
+"Yes, EU Blue Card",
+"Yes, USMCA Professional (TN) Visa (USA)",
+"Yes, F-1 Visa OPT (USA)",
+"Yes, but not one of the visas listed here"
+],
+"visa_sponsorship"
+],
+[
+"Are you subject to any employment agreements and/or post-employment restrictions with your current employer or a past employer?",
+"GitLab",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"It is important to us to create an accessible and inclusive interview experience. Please let us know if there are any adjustments we can make to assist you during the hiring and interview process.",
+"GitLab",
+[],
+null
+],
+[
+"Have you previously worked at or consulted for GitLab?",
+"GitLab",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"How long have you managed engineers who report directly to you?",
+"GitLab",
+[
+"I lead technically but have no direct reports",
+"Less than 1 year",
+"1 to 3 years",
+"3 to 5 years",
+"More than 5 years"
+],
+null
+],
+[
+"Which best describes what your current or most recent team builds?",
+"GitLab",
+[
+"A product sold to customers: CI/CD, build systems, or artifact and package registries",
+"A product sold to customers: software supply chain security, signing, certificates or key ",
+"A product sold to customers: application security scanning (SAST, SCA, DAST)",
+"A product sold to customers in another area",
+"An internal build, release or developer platform",
+"Internal security: product security, AppSec, infrastructure security, detection and respon",
+"Something else"
+],
+null
+],
+[
+"Who mainly uses what your team builds?",
+"GitLab",
+[
+"Paying customers outside the company",
+"Users of an open-source project",
+"Engineering teams inside the company",
+"Security or compliance teams inside the company",
+"None of the above"
+],
+null
+],
+[
+"Which of these has a team you managed designed and shipped itself? Select all that apply.",
+"GitLab",
+[
+"Artifact signing or signature verification",
+"Build provenance or attestation generation",
+"A package or artifact registry, or a dependency proxy",
+"A CI/CD or build system",
+"Detection or blocking of malicious packages",
+"None of these"
+],
+null
+],
+[
+"Tell us about one system from the previous question that your team built: what it does, your own role, and who uses it",
+"GitLab",
+[],
+null
+],
+[
+"What's the name you'd prefer us to use throughout the interview process?",
+"GitLab",
+[],
+null
+],
+[
+"Please choose the country in which you are located.",
+"GitLab",
+[],
+"country"
+],
+[
+"Are you currently based in Bangalore?",
+"GitLab",
+[
+"Yes",
+"No"
+],
+"based_in"
+],
+[
+"Address Line 2 (Optional)",
+"Fivetran",
+[],
+null
+],
+[
+"Province/State",
+"Fivetran",
+[],
+null
+],
+[
+"Postal/Zip Code",
+"Fivetran",
+[],
+null
+],
+[
+"What is your Preferred Pronoun?",
+"Fivetran",
+[
+"He, Him",
+"She, Her",
+"They, Them",
+"No Preference"
+],
+"pronouns"
+],
+[
+"If you were referred for this role, please share the name of the employee that referred you",
+"Fivetran",
+[],
+null
+],
+[
+"Are you currently or have you ever provided services to Fivetran (or any of its global subsidiaries or affiliated entities) as a consultant or independent contractor, or through an employment agency or placement firm of any kind?",
+"Fivetran",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Do you have the right to work in the country for which you are applying?",
+"Fivetran",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require sponsorship for an employment visa in order to work in the country for which you are applying?",
+"Fivetran",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"By submitting this application, I acknowledge that I have read and understand Fivetran's Applicant Privacy Notice regarding the collection, use, and sharing of my personal information for recruitment and hiring purposes.",
+"Fivetran",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"How did you hear about Fivetran + dbt Labs?",
+"Fivetran",
+[],
+"heard_about"
+],
+[
+"How did you hear about Glean?",
+"Glean",
+[],
+"heard_about"
+],
+[
+"What AI tools are you currently using today and how are you using them?",
+"Glean",
+[],
+null
+],
+[
+"This role is based in Bangalore. Which of the following describes you?",
+"GitLab",
+[
+"Based in Bangalore",
+"Willing to relocate to Bangalore",
+"Need fully remote / can't relocate"
+],
+null
+],
+[
+"Have you added your full legal name and surname (including any middle names)?",
+"Graphcore",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Which of our offices would you prefer to work from?",
+"Graphcore",
+[
+"Austin, Texas, USA",
+"Bengaluru, India",
+"Bristol, UK",
+"Cambridge, UK",
+"Gdańsk, Poland",
+"Hsinchu, Taiwan",
+"London, UK",
+"Milpitas, California",
+"Taipei, Taiwan"
+],
+"preferred_locations"
+],
+[
+"Would you need to relocate to work regularly from one of these Offices?",
+"Graphcore",
+[
+"Yes",
+"No",
+"Unsure"
+],
+null
+],
+[
+"How did you first hear about Graphcore?",
+"Graphcore",
+[],
+"heard_about"
+],
+[
+"What is your total years of experience? (excluding internships)",
+"HackerRank",
+[
+"0-2",
+"2-3",
+"3-4",
+"5-7",
+"7+"
+],
+"total_experience_years"
+],
+[
+"This role requires a rotational role covering a 24x7 support window, including mornings, evenings, and weekends. Shifts rotate weekly. Are you fully flexible to work any shift assigned?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you familiar with REST APIs and what HTTP status codes mean?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Describe a situation where you had to explain a technical problem to someone non-technical. How did you approach it and what was the outcome?",
+"HackerRank",
+[],
+null
+],
+[
+"Tell me about a time you had to figure something out without a clear answer. How did you navigate it?",
+"HackerRank",
+[],
+null
+],
+[
+"Where are you currently located?",
+"HackerRank",
+[],
+"current_city"
+],
+[
+"Would you be open to relocating to Bangalore?",
+"HackerRank",
+[
+"Yes, I am open to relocating",
+"No, I am not open to relocating",
+"I already live in Bangalore"
+],
+"willing_to_relocate"
+],
+[
+"Can you work in the Bangalore office 3 days a week at a minimum?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"What are your salary expectations around the role? (mention in numbers)",
+"HackerRank",
+[],
+"expected_ctc"
+],
+[
+"How many years of professional or research experience do you have in Deep Learning, Machine Learning, or Applied AI Research?",
+"HackerRank",
+[
+"0 to 1 years of experience",
+"1 to 2 years of experience",
+"2 to 3 years of experience",
+"3 to 4 years of experience",
+"5+ years"
+],
+null
+],
+[
+"Have you implemented or reproduced a research paper, including building a neural architecture from scratch in PyTorch or JAX (without relying on high-level pre-trained wrappers)?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have research output such as peer-reviewed publications, preprints, or substantive open-source contributions in AI/ML?",
+"HackerRank",
+[
+"Yes, publications",
+"Yes, open-source contributions",
+"Both",
+"None"
+],
+null
+],
+[
+"Have you fine-tuned a model using parameter-efficient methods (e.g., LoRA, QLoRA) or applied knowledge distillation in a project or job?",
+"HackerRank",
+[
+"Yes, in production or research work",
+"Yes, in coursework or tutorials",
+"No"
+],
+null
+],
+[
+"Would you be open to relocating to Bangalore (if not already in Bangalore) & work from office three times a week?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Do you have any current offers you are considering?",
+"HackerRank",
+[],
+null
+],
+[
+"What are your salary expectations around the role?",
+"HackerRank",
+[],
+"expected_ctc"
+],
+[
+"What would be your Notice Period?",
+"HackerRank",
+[],
+"notice_period_days"
+],
+[
+"How many years of professional experience do you have in DevOps or Infrastructure Engineering?",
+"HackerRank",
+[
+"0",
+"1",
+"2",
+"3",
+"4",
+"5",
+"6",
+"7+"
+],
+null
+],
+[
+"Have you worked in production environments using AWS, Kubernetes (EKS), and Terraform?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you proficient in automation and CI/CD specifically using Python/Bash and Jenkins (or similar tools)?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have experience managing Linux systems and monitoring with tools like ELK, Prometheus, or New Relic?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Can you share in detail how you’re using AI tools to enhance your daily development workflow with specific examples?",
+"HackerRank",
+[],
+null
+],
+[
+"Are you able to work from our Bangalore office for a minimum of three days per week?",
+"HackerRank",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"What is your Notice Period",
+"Harness",
+[],
+"notice_period_days"
+],
+[
+"Base Salary Currency",
+"IMC",
+[
+"INR",
+"USD",
+"EUR"
+],
+null
+],
+[
+"What is your most recent base salary?",
+"IMC",
+[],
+null
+],
+[
+"What is your most recent bonus pay/unvested stock option? (in INR)",
+"IMC",
+[],
+null
+],
+[
+"What is your non - compete period? (in months)",
+"IMC",
+[],
+null
+],
+[
+"Years of Experience Relevant Experience (ie. similar to the skills mentioned in the Job Description)",
+"IMC",
+[],
+null
+],
+[
+"Privacy Statement",
+"IMC",
+[
+"I Agree"
+],
+"agree"
+],
+[
+"Do you consent to your application being evaluated with AI-assisted tool",
+"IMC",
+[
+"Opt in — Yes, I consent to AI-assisted evaluation of my application.",
+"Opt out — No, please review my application by human assessment only."
+],
+null
+],
+[
+"Confidentiality Acknowledgement",
+"IMC",
+[
+"I Agree"
+],
+"agree"
+],
+[
+"What is your gender/gender identity?",
+"IMC",
+[
+"Female",
+"Male",
+"Other",
+"Choose not to disclose"
+],
+"gender"
+],
+[
+"Which programming languages are you comfortable with?",
+"Instawork",
+[
+"Python",
+"Java",
+"GoLang",
+"Javascript",
+"Others"
+],
+null
+],
+[
+"Which cloud infrastructure platforms have you worked on?",
+"Instawork",
+[
+"Amazon Web Services",
+"Google Cloud Ptatform",
+"Microsoft Azure",
+"Others"
+],
+null
+],
+[
+"What's your GitHub profile? Or references to other open source contributions?",
+"Instawork",
+[],
+"github_url"
+],
+[
+"Do you have any publications (blog posts, articles on research journals, etc)? If yes, please add links in the response below.",
+"Instawork",
+[],
+null
+],
+[
+"Where are you based out of?",
+"Instawork",
+[],
+"current_city"
+],
+[
+"Are you open to WFO 5 days/week ?",
+"Instawork",
+[],
+"office_work"
+],
+[
+"Current Company?",
+"InMobi",
+[],
+"current_company"
+],
+[
+"Current Compensation?",
+"InMobi",
+[],
+"current_ctc"
+],
+[
+"Do you have Dynamics 365 (Finance and Operations) experience? This is a mandate skillset.",
+"InMobi",
+[],
+null
+],
+[
+"What is your notice period? or how soon can you join us?",
+"InMobi",
+[],
+"notice_period_days"
+],
+[
+"Non-compete/Notice period comments",
+"Jump Trading",
+[],
+null
+],
+[
+"Will you require sponsorship for work authorization in the future?",
+"Jump Trading",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Review our Notice at Collection to learn how we will process your personal data.",
+"Jump Trading",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"Are you legally authorized to work in your country of residence?",
+"LaunchDarkly",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"If yes, what country?",
+"LaunchDarkly",
+[],
+null
+],
+[
+"Do you now, or will you in the future, require sponsorship for employment visa status to work legally for LaunchDarkly in the country the job is located in?",
+"LaunchDarkly",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Where is your permanent (City, Country) work location?",
+"LaunchDarkly",
+[],
+null
+],
+[
+"Were you referred to this role by a current employee?",
+"LaunchDarkly",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"If yes, please provide the full name and work email of the LaunchDarkly employee who referred you.",
+"LaunchDarkly",
+[],
+null
+],
+[
+"Pronouns",
+"Motive",
+[
+"She/her",
+"He/him",
+"They/them",
+"El/Ellos",
+"Ella/Ellas",
+"Elle/Elles",
+"Other"
+],
+"pronouns"
+],
+[
+"Are you open to a hybrid role based in Bangalore?",
+"Motive",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"If you are currently serving your notice period, when would be your last working day?",
+"Motive",
+[],
+"last_working_day"
+],
+[
+"What is your current fixed annual CTC (in INR)?",
+"Motive",
+[],
+"current_ctc"
+],
+[
+"What is your expected fixed annual CTC (in INR)?",
+"Motive",
+[],
+"expected_ctc"
+],
+[
+"Are you based in or ready to relocate to Bangalore for a hybrid role?",
+"Motive",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"How would you describe your gender identity? (mark all that apply)",
+"Motive",
+[
+"Male",
+"Female",
+"I don't wish to answer"
+],
+"gender"
+],
+[
+"Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially limits one or more of your major life activities, including mobility, communication and learning?",
+"Motive",
+[
+"Yes",
+"No",
+"I prefer to self-describe",
+"I don't wish to answer"
+],
+"disability"
+],
+[
+"State / Province / Region",
+"Nasdaq",
+[],
+null
+],
+[
+"Postal / ZIP Code",
+"Nasdaq",
+[],
+null
+],
+[
+"Current Country",
+"Nasdaq",
+[],
+"country"
+],
+[
+"Have you ever worked for Nasdaq or any of its subsidiaries or affiliates?",
+"Nasdaq",
+[
+"Former Employee",
+"Former Intern",
+"Current Contingent Worker",
+"Former Contingent Worker",
+"N/A"
+],
+"worked_here"
+],
+[
+"If you answered Yes, please explain and indicate the position, location, and dates of application or employment.",
+"Nasdaq",
+[],
+null
+],
+[
+"Do you have any contractual or policy restrictions (e.g.: non-competition, non-solicitation, non-disclosure clauses, or an employment agreement restriction) with your current or any previous employer that could limit your availability to work for Nasdaq?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"If you answered Yes, please describe those agreements or policies.",
+"Nasdaq",
+[],
+null
+],
+[
+"If you answered Yes, please attach a copy of the agreements or policies.",
+"Nasdaq",
+[],
+null
+],
+[
+"Are you currently authorized to work in the country for which you are applying?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"If you answered Yes, you may voluntarily disclose what type of work permit you currently hold and when it expires. (Optional)",
+"Nasdaq",
+[],
+null
+],
+[
+"Are you a U.S. citizen, U.S. national, a U.S. lawful permanent resident alien (“U.S. green card holder”), an individual granted U.S. asylee status, or an individual admitted as a U.S. refugee?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Please list each country where you hold citizenship, including any dual-citizenship status.",
+"Nasdaq",
+[],
+null
+],
+[
+"Please list each country during the past five years where you held permanent resident status but were not a citizen. If you are a citizen of an EU member state and have only lived in other EU member states during the past five years or have only lived in countries where you hold citizenship, please enter \"None.\"",
+"Nasdaq",
+[],
+null
+],
+[
+"Please list each country during the past five years where you resided but were not a citizen or permanent resident – for example, under a student visa or work visa that did not provide permanent residence. If you are a citizen of an EU member state and have only lived in other EU member states during the past five years or have only lived in countries where you hold citizenship or permanent reside",
+"Nasdaq",
+[],
+null
+],
+[
+"Do you currently hold or plan to register any securities licenses or registrations?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Have you ever had any (or pending) disciplinary actions taken, or sanctions imposed against you, by the Financial Industry Regulatory Authority (FINRA), the U.S. Securities and Exchange Commission, any related state agency, or national securities exchange, in relation to any violation of the law, applicable rules or ethical standards governing conduct in the securities business?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you willing to report to the office at least 3 days a week (or, if different, the specific number of days indicated in the job posting you are applying to fill)?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"Do you have any outside business activities?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"If you answered Yes, please indicate the details of your outside business activities. If you answered No, enter N/A",
+"Nasdaq",
+[],
+null
+],
+[
+"Can you please provide your expected salary range? (Optional)",
+"Nasdaq",
+[],
+"expected_ctc"
+],
+[
+"Job Applicant Data Protection Notice",
+"Nasdaq",
+[
+"Job Applicant Data Protection Notice"
+],
+"agree"
+],
+[
+"Would you like Nasdaq to keep your application details and contact you about other job opportunities in the future?",
+"Nasdaq",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Terms and Conditions",
+"Nasdaq",
+[
+"Yes, I have read and consent to the terms and conditions"
+],
+"agree"
+],
+[
+"Preferred Name",
+"MongoDB",
+[],
+"first_name"
+],
+[
+"Would you like to stay up to date with MongoDB Culture and Careers content?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How did you learn about this job?",
+"MongoDB",
+[],
+"heard_about"
+],
+[
+"If you answered MongoDB Employee, MongoDB Event, or Other, please specify here:",
+"MongoDB",
+[],
+null
+],
+[
+"Receive alerts for similar jobs?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Will you now or in the future require employment sponsorship?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Have you ever worked at MongoDB before?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Gender Identity (Select one)",
+"MongoDB",
+[
+"Female",
+"Male",
+"Non Binary",
+"I want to self describe",
+"I don't wish to answer"
+],
+"gender"
+],
+[
+"Would you like to receive MongoDB company and product news?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Current country of residence",
+"New Relic",
+[],
+"country"
+],
+[
+"State",
+"New Relic",
+[],
+null
+],
+[
+"LinkedIn URL or personal website",
+"New Relic",
+[],
+"linkedin_url"
+],
+[
+"Have you ever been employed by New Relic?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Are you currently working at New Relic?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Are you now authorized to work for New Relic in the country where this position is located?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Do you now or will you in the future require sponsorship for or assistance with an employment visa, authorization, or permit to work for or continue to work for New Relic in this role (e.g. U.S. F-1, H-1B, TN, E-3, or other non-immigrant visa category)?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"I agree to the processing of my personal data in accordance with New Relic's Applicant Privacy Policy.",
+"New Relic",
+[
+"Yes"
+],
+null
+],
+[
+"How many years of experience you have in Distributed Systems",
+"Netskope",
+[],
+null
+],
+[
+"Can you write a brief synopsis about the work you are most proud of ?",
+"Netskope",
+[],
+null
+],
+[
+"Understanding of Networking concepts - TCP/IP, SSL/TLS, IPSec, GRE, VPN",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Experience with algorithms, data structures, complexity analysis, and software design",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Experience in one or more of the programming languages: Java, Python, Go",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Hands-on experience with Ansible, Kubernetes, SQL and NoSQL datastores, CI/CD",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Hands-on experience working with openstack , AWS or GCP cloud and automation",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Experience with SumoLogic, Grafana/Prometheus and Elastic Stack.",
+"Netskope",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"To help us better understand how you would like to be addressed, please feel free to share your personal pronouns by selecting an option below, or skip to the next question:",
+"Netskope",
+[
+"she/her/hers",
+"he/him/his",
+"they/them/theirs",
+"Self-Describe",
+"Prefer not to say"
+],
+"pronouns"
+],
+[
+"Do you require employment sponsorship?",
+"MongoDB",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Are you willing to relocate to Hyderabad for this role?",
+"New Relic",
+[
+"I'm based in Hyderabad",
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Are you willing to take up Hybrid model of working (3 days from office)?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"Do you have experience in managing a team, not just from a technical standpoint but also from a People Management/Leadership perspective?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Can you join the team within 30 days after completing the interview process?",
+"New Relic",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have atleast 2 or more years of experience of managing direct reportees?",
+"New Relic",
+[
+"Yes",
+"No",
+"As a lead, but not as a people manager"
+],
+null
+],
+[
+"Do you have the legal right to work in the country where you are applying to work?",
+"Netskope",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require a work permit, visa or additional right to work support for the country where you are applying to work?",
+"Netskope",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"How many years of full-time professional experience do you have?",
+"Observe.AI",
+[],
+"total_experience_years"
+],
+[
+"What is your current compensation (Fixed+Variable) ?",
+"Observe.AI",
+[],
+"current_ctc"
+],
+[
+"Are you legally authorized to work in the country you reside?",
+"Okta",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require Visa Sponsorship?",
+"Okta",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"To the best of your knowledge, do you have any family members / relatives or personal relationships at Okta or at any suppliers, partners, or vendors that have a business relationship with Okta?\n\n(For purposes of this question, a “family member / relative or personal relationship” is defined as close personal friends (including sexual and/or romantic relationships), close relatives (spouse, partne",
+"Okta",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"If yes, please identify name of person / vendor and describe relationship / association:",
+"Okta",
+[],
+null
+],
+[
+"Do you have any outside business activity(ies) (advisory, consulting, or board roles, or side businesses) that you would continue engaging in or plan to engage in if you joined Okta in this role?",
+"Okta",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"If yes, please describe:",
+"Okta",
+[],
+null
+],
+[
+"Have you been employed by Okta, Inc. or any of its subsidiaries in the past?",
+"Okta",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"I acknowledge and agree to the processing of my personal data in accordance with Okta's privacy policy and personnel privacy policy (see below).",
+"Okta",
+[
+"I acknowledge"
+],
+"agree"
+],
+[
+"By checking this box, you consent to Okta using your data to evaluate your candidacy for this role and any other current or future roles that may be a fit for your profile. You may request the removal of your data at any time by contacting greenhouse@okta.com.",
+"Okta",
+[
+"Yes"
+],
+null
+],
+[
+"What is your current location? Are you open to relocating to Gurgaon?",
+"Payoneer",
+[],
+null
+],
+[
+"What is your current CTC & expected CTC (in INR)?",
+"Payoneer",
+[],
+"current_and_expected_pay"
+],
+[
+"What is your Notice Period?",
+"Payoneer",
+[],
+"notice_period_days"
+],
+[
+"What is your current annual base compensation?",
+"Payoneer",
+[],
+null
+],
+[
+"What is your expected annual base compensation?",
+"Payoneer",
+[],
+null
+],
+[
+"What is your current location? Are you willing to relocate to Gurgram?",
+"Payoneer",
+[],
+null
+],
+[
+"How many years of hands-on Salesforce experience do you have?",
+"Payoneer",
+[],
+null
+],
+[
+"How many years of hands-on experience do you have with Salesforce Flow, including Screen Flows and Record-Triggered Flows?",
+"Payoneer",
+[],
+null
+],
+[
+"Have you independently delivered an end-to-end Salesforce solution, from understanding the business requirement through development/configuration, testing and production deployment?",
+"Payoneer",
+[],
+null
+],
+[
+"I read and understood the privacy policy",
+"Payoneer",
+[
+"Yes"
+],
+null
+],
+[
+"Do you have hands-on experience with Agentforce and/or Salesforce Data Cloud?",
+"Payoneer",
+[],
+null
+],
+[
+"Are you open to relocating to or working from our Gurgaon office?",
+"Payoneer",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"We are looking to close this position urgently. What would be your earliest joining date?",
+"Payoneer",
+[],
+"notice_period_days"
+],
+[
+"Kindly state your CURRENT annual base salary in INR.",
+"Payoneer",
+[],
+null
+],
+[
+"Kindly state your EXPECTED annual base salary in INR.",
+"Payoneer",
+[],
+null
+],
+[
+"Non-Disclosure Agreement",
+"Ping Identity",
+[
+"I Agree"
+],
+"agree"
+],
+[
+"Upon hire, can you provide verification of your identity and legal right to work in the country where this job is located?",
+"Ping Identity",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you now or in the future require sponsorship to work in the country where this job is located?",
+"Ping Identity",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Have you ever worked with Ping Identity or ForgeRock in the past?",
+"Ping Identity",
+[],
+"worked_here"
+],
+[
+"Do you have any relatives employed by Ping Identity? If yes, provide their name below.",
+"Ping Identity",
+[],
+"knows_someone_there"
+],
+[
+"Have you ever worked in Identity and Access Management (IAM)?",
+"Ping Identity",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Total Years of Experience",
+"Razorpay",
+[],
+"total_experience_years"
+],
+[
+"Current Career Stage",
+"Razorpay",
+[
+"Experienced Professional",
+"College Grads / Fresher",
+"Student / College Intern"
+],
+null
+],
+[
+"Current Industry",
+"Razorpay",
+[],
+null
+],
+[
+"Current Designation",
+"Razorpay",
+[
+"Experienced Professional",
+"College Grads / Fresher",
+"Student / College Intern"
+],
+"current_title"
+],
+[
+"Website / Portfolio",
+"Sahaj Software",
+[],
+"portfolio_url"
+],
+[
+"Years of Experience",
+"Sahaj Software",
+[],
+"total_experience_years"
+],
+[
+"Desired Salary",
+"Sahaj Software",
+[],
+"expected_ctc"
+],
+[
+"Online privacy notice",
+"Sahaj Software",
+[
+"Acknowledged"
+],
+"agree"
+],
+[
+"I acknowledge that I have read Rubrik’s Candidate Privacy Notice and understand that the information I submit as part of this application will be used in accordance with this policy.",
+"Rubrik",
+[
+"Yes"
+],
+null
+],
+[
+"Please Review the NDA and indicate your agreement by typing your full name below",
+"Rubrik",
+[],
+null
+],
+[
+"What is the name of your current employer?",
+"Rubrik",
+[],
+"current_company"
+],
+[
+"Are you currently or have you ever been employed by Rubrik or contracted to provide services to Rubrik?",
+"Rubrik",
+[
+"I have never been employed by Rubrik or contracted to provide services to Rubrik",
+"I am currently a full/part-time employee for Rubrik",
+"I am a currently a contractor for Rubrik",
+"I was previously a full/part-time employee for Rubrik",
+"I was previously a contractor for Rubrik"
+],
+"worked_here"
+],
+[
+"Are you authorized to lawfully work for Roku in the country to which you are applying?",
+"Roku",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Do you now, or will you in the future, require employment visa sponsorship or support (e.g., H-1B, O-1, TN, etc. in the US or relevant work visa outside of the US, including renewals and transfers) to work lawfully for Roku in the country to which you are applying?",
+"Roku",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"The Mutual Arbitration Agreement (\"Arbitration Agreement\") is legally binding on you and the company and waives your right to bring covered claims as a class, in court, or before a jury. By selecting \"I Have Read and Agree to the Mutual Arbitration Agreement\" and clicking \"Submit,\" I confirm I accessed and reviewed the Arbitration Agreement at the link below, and I knowingly and voluntarily accept",
+"Roku",
+[
+"I Agree I Have Read and Agree to the Mutual Arbitration Agreement"
+],
+"agree"
+],
+[
+"How many Kubernetes clusters have you managed?",
+"Roku",
+[
+"0-5",
+"5-10",
+"10-15",
+"15+"
+],
+null
+],
+[
+"Have you used AI to help with Kubernetes or infrastructure work specifically?",
+"Roku",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Will you now or in the future require Samsara to commence (“sponsor”) an immigration case in order to employ you?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you currently legally authorized to work in the country in which this job is based (e.g. you are a citizen, you have a visa, etc.)?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"At Samsara, we encourage employees to bring their whole selves to work (this includes applicants too!) Feel free to share your preferred name and pronouns (she/her, they/them, he/him, ze/zir etc.).",
+"Samsara",
+[],
+"pronouns"
+],
+[
+"Processing of Personal Data",
+"Samsara",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"What is the zip code of your primary residence?",
+"Samsara",
+[],
+null
+],
+[
+"Have you previously worked at Samsara?",
+"Samsara",
+[
+"Yes, as a full-time employee",
+"Yes, as a contractor",
+"No"
+],
+"worked_here"
+],
+[
+"Where have you learned about Samsara? Select all that apply.",
+"Samsara",
+[],
+"heard_about"
+],
+[
+"If you selected 'Other' for where you learned about Samsara, please share additional details.",
+"Samsara",
+[],
+null
+],
+[
+"AI Policy for Interviewers",
+"Samsara",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How many years of experience do you have in a Network Engineer role?",
+"Samsara",
+[
+"0-1 years",
+"2-4 years",
+"5+ years"
+],
+null
+],
+[
+"How many years of experience do you have maintaining Cisco Meraki Infrastructure?",
+"Samsara",
+[
+"0-1 years",
+"2-4 years",
+"5+ years"
+],
+null
+],
+[
+"How many years of experience do you have troubleshooting network issues?",
+"Samsara",
+[
+"0-1 years",
+"2-4 years",
+"5+ years"
+],
+null
+],
+[
+"How many years of experience do you have working with network diagnostic and analysis tools?",
+"Samsara",
+[
+"0-1 years",
+"2-4 years",
+"5+ years"
+],
+null
+],
+[
+"What is your highest level of education?",
+"Samsara",
+[
+"High School Diploma",
+"Bachelor’s",
+"Master’s",
+"PhD"
+],
+null
+],
+[
+"Are you willing to work onsite at the company office in Bangalore 3 days a week?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+"office_work"
+],
+[
+"How do you identify? (gender identity)",
+"Samsara",
+[],
+"gender"
+],
+[
+"How do you identify? (race/ethnicity)",
+"Samsara",
+[],
+"ethnicity"
+],
+[
+"If you are based in the US, what is your veteran status?",
+"Samsara",
+[
+"I am a protected veteran",
+"I am not a protected veteran ",
+"I prefer to self describe",
+"I don't wish to answer"
+],
+"veteran"
+],
+[
+"Do you have a physical or mental disability, impairment, or condition that substantially limits major life activity?",
+"Samsara",
+[
+"Yes, I have a disability (or previously had a disability) ",
+"No, I don’t have a disability",
+"I prefer to self describe",
+"I don't wish to answer"
+],
+"disability"
+],
+[
+"Notice Period (In Days)",
+"Sigmoid",
+[],
+"notice_period_days"
+],
+[
+"Total Professional Experience",
+"Sigmoid",
+[],
+"total_experience_years"
+],
+[
+"Relevant Professional Experience",
+"Sigmoid",
+[],
+null
+],
+[
+"Current CTC (In Lakhs - INR)",
+"Sigmoid",
+[],
+"current_ctc"
+],
+[
+"Expected CTC (In Lakhs - INR)",
+"Sigmoid",
+[],
+"expected_ctc"
+],
+[
+"Did you know about Sigmoid before our reach-out?",
+"Sigmoid",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How did you come to know about Sigmoid?",
+"Sigmoid",
+[],
+"heard_about"
+],
+[
+"What is the one word that comes to your mind when you think of Sigmoid as a place to work?",
+"Sigmoid",
+[],
+null
+],
+[
+"Location Preference",
+"Sigmoid",
+[
+"Bengaluru",
+"Hyderabad",
+"Other - Not Listed"
+],
+"preferred_locations"
+],
+[
+"[Relocation] Samsara will not provide relocation assistance for this role. Do you require relocation assistance?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"[Compensation] Do you accept the listed salary range for this position?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How many years of industry experience do you have in software development?",
+"Samsara",
+[
+"4-6 years",
+"7-12 years"
+],
+"total_experience_years"
+],
+[
+"Current Employer (if applicable)",
+"Samsara",
+[],
+"current_company"
+],
+[
+"Please enter your GitHub or personal projects link",
+"Samsara",
+[],
+"github_url"
+],
+[
+"How many years of professional software engineering experience do you have?",
+"Samsara",
+[
+"Less than 5 years",
+"5–6 years",
+"7–10 years",
+"10+ years"
+],
+"total_experience_years"
+],
+[
+"Do you have professional, hands-on experience building and maintaining both frontend and backend systems in a production environment?",
+"Samsara",
+[
+"Yes, experience with both frontend and backend",
+"Primarily frontend, with some backend exposure",
+"Primarily backend, with some frontend exposure",
+"No experience with both"
+],
+null
+],
+[
+"Are you currently based in Bangalore, or willing to relocate to Bangalore and work from the office at least 2 days per week?",
+"Samsara",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"How many years of experience do you have debugging, optimizing, and maintaining complex software systems in a professional environment?",
+"SingleStore",
+[
+"Less than 3 years",
+"3–5 years",
+"6–8 years",
+"9+ years"
+],
+null
+],
+[
+"What is the highest level of education you have completed?",
+"SingleStore",
+[
+"Undergraduate studies (not completed degree)",
+"Bachelor’s degree",
+"Graduate / Master’s degree",
+"PhD / Doctorate"
+],
+null
+],
+[
+"Which programming languages have you used professionally?",
+"SingleStore",
+[
+"Golang",
+"Python",
+"Java",
+"C++",
+"Rust",
+"JavaScript / TypeScript",
+"Other"
+],
+null
+],
+[
+"How did you hear about this opportunity? If you were referred by a current employee or contact, please provide their full name and email address.",
+"SingleStore",
+[],
+"heard_about"
+],
+[
+"What is your current notice period with your employer?",
+"Smartsheet",
+[
+"Immediate",
+"30 days",
+"60 days",
+"90 days"
+],
+"notice_period_days"
+],
+[
+"Please share your expected total CTC in INR (Lakhs per annum).",
+"Smartsheet",
+[],
+"expected_ctc"
+],
+[
+"In our pursuit of AI-driven advancements, how would you rate your overall familiarity with artificial intelligence (AI) concepts and tools?",
+"Smartsheet",
+[
+"1 - Not familiar at all",
+"2 - Slightly familiar (e.g., have read about AI but no hands-on experience)",
+"3 - Moderately familiar (e.g., used AI tools like ChatGPT, Gemini, Copilot, Midjourney, et",
+"4 - Very familiar (e.g., regularly incorporate AI tools personally and/or professionally i",
+"5 - Expert level (e.g., build or train AI models, work with ML frameworks, led organizatio"
+],
+null
+],
+[
+"Do you know anyone who works at Smartsheet?",
+"Smartsheet",
+[],
+"knows_someone_there"
+],
+[
+"Applicant Privacy Notice",
+"Smartsheet",
+[
+"I acknowledge receipt of the Applicant Privacy Notice."
+],
+"agree"
+],
+[
+"Are you currently based in Bangalore? This is a hybrid- working with 3-day-in-office.\nAre you willing to relocate to Bangalore?",
+"Smartsheet",
+[],
+"willing_to_relocate"
+],
+[
+"I identify my gender as:",
+"Smartsheet",
+[
+"Male",
+"Female",
+"Non-binary (inclusive of bigender, agender, androgynous, gender fluid, or gender non-confo",
+"I don't wish to answer"
+],
+"gender"
+],
+[
+"I identify as transgender:",
+"Smartsheet",
+[
+"No",
+"Yes",
+"I don't wish to answer"
+],
+"transgender"
+],
+[
+"I identify my race / ethnicity as (select all that apply):",
+"Smartsheet",
+[],
+"ethnicity"
+],
+[
+"My veteran status is:",
+"Smartsheet",
+[
+"Yes, I am a veteran",
+"No, I am not a veteran",
+"I don't wish to answer"
+],
+"veteran"
+],
+[
+"Candidate Privacy Policy",
+"Starburst",
+[
+"Acknowledge/Confirm"
+],
+"agree"
+],
+[
+"Briefly explain your experience or interest in building systems that enhance the developer experience or software development and delivery process?",
+"Starburst",
+[],
+null
+],
+[
+"Are you based in Bangalore and available for face-to-face interview?",
+"Smartsheet",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you willing to relocate to Bangalore, as this is a 3-day-a-week in-office role.",
+"Smartsheet",
+[],
+"willing_to_relocate"
+],
+[
+"Do you currently, or will you in the future, require visa sponsorship to work in the country where this position is based?",
+"Scopely",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Have you ever worked for Scopely Inc. or a subsidiary or affiliate in the past?",
+"Scopely",
+[],
+"worked_here"
+],
+[
+"If yes, please provide the name used during your employment and the approximate dates.",
+"Scopely",
+[],
+null
+],
+[
+"Will you require relocation support?",
+"Scopely",
+[
+"Yes – I would be relocating for this role. (Choose this option if you do not currently res",
+"No – I am already based in the required location. (Choose this option if you already live ",
+"No - I am not willing to relocate."
+],
+null
+],
+[
+"How did you hear about Scopely?",
+"Scopely",
+[],
+"heard_about"
+],
+[
+"Website (Github, personal site, etc.)",
+"Starburst",
+[],
+null
+],
+[
+"What location do you intend to work out of?",
+"Starburst",
+[],
+"work_country"
+],
+[
+"How many years of professional experience do you have in DevOps, Cloud Engineering, or Infrastructure Engineering?",
+"SingleStore",
+[
+"Less than 4 years",
+"4–8 years",
+"More than 8 years"
+],
+null
+],
+[
+"Do you have hands-on experience managing and troubleshooting Kubernetes clusters in a production environment?",
+"SingleStore",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"How many years as Technical/Engineering Manager?",
+"Smartsheet",
+[],
+null
+],
+[
+"What is your current compensation?",
+"Smartsheet",
+[],
+"current_ctc"
+],
+[
+"What are your salary expectations?",
+"Smartsheet",
+[],
+"expected_ctc"
+],
+[
+"Canada Province/Territory",
+"Scopely",
+[],
+null
+],
+[
+"How many years of experience you have?",
+"Sumo Logic",
+[
+"0-2",
+"2-4",
+"4-6",
+"6+"
+],
+"total_experience_years"
+],
+[
+"How long is the official notice period?",
+"Sumo Logic",
+[
+"Immediate joiner",
+"30 days",
+"45 days",
+"60 days",
+"90 days"
+],
+"notice_period_days"
+],
+[
+"Current CTC with breakup",
+"Sumo Logic",
+[],
+"current_ctc"
+],
+[
+"Are you open to work from Noida?",
+"Sumo Logic",
+[
+"Yes",
+"No"
+],
+"place_ok"
+],
+[
+"How many years of total experience do you have in software engineering and engineering management?",
+"Sumo Logic",
+[],
+null
+],
+[
+"How many years of experience do you have leading or managing software engineering teams, including hiring, mentoring, and performance management?",
+"Sumo Logic",
+[],
+null
+],
+[
+"This role is based in Bengaluru and requires working from the office three days per week. Are you currently based in Bengaluru?",
+"Turing",
+[
+"Yes",
+"No"
+],
+"based_in"
+],
+[
+"Years of hands-on Databricks production experience?",
+"Sumo Logic",
+[],
+null
+],
+[
+"Experience designing and maintaining production-grade data pipelines?",
+"Sumo Logic",
+[],
+null
+],
+[
+"Working knowledge of AWS, particularly S3 and IAM.",
+"Sumo Logic",
+[],
+null
+],
+[
+"Your country of residence",
+"Turing",
+[],
+"country"
+],
+[
+"Will you require sponsorship or other assistance or support to be authorized to, or otherwise, work from your country of residence?",
+"Turing",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Your authorization to work in the country where you live.",
+"Turing",
+[
+"I am authorized to work in the country due to my nationality.",
+"I am authorized to work in the country based on a valid work permit and do not need a comp",
+"I am authorized to work in the country based on a valid work permit which needs to be spon",
+"I am not authorized to work in the country and need visa support."
+],
+"work_authorization"
+],
+[
+"Current CTC  ( Fixed, Variable, Stocks)",
+"Sumo Logic",
+[],
+"current_ctc"
+],
+[
+"Share your experience briefly in cost optimisation or FinOps?",
+"Sumo Logic",
+[],
+null
+],
+[
+"Describe the largest batch-scheduling or workflow migration you led through production cutover. How many jobs were involved, which scheduler was being replaced, what did you personally own, and how did you verify the legacy jobs could be retired?",
+"Turing",
+[],
+null
+],
+[
+"Describe a Temporal workflow you designed or coded for production. What was one difficult decision involving versioning, determinism, retries, idempotency or worker scaling? Explain what you chose and what happened in production.",
+"Turing",
+[],
+null
+],
+[
+"Have you designed the target-state architecture and led the migration of enterprise batch jobs or scheduled workflows from a legacy scheduling platform to a modern orchestration platform, including job dependencies, parallel execution, production cutover and legacy decommissioning?",
+"Turing",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Do you have strong technical expertise in both Python and SQL, with experience designing and troubleshooting complex, data-intensive batch processing systems?",
+"Turing",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Please select the country where you currently reside.",
+"Stripe",
+[],
+"country"
+],
+[
+"Please select the country or countries you anticipate working in for the role in which you are applying.",
+"Stripe",
+[],
+"work_country"
+],
+[
+"Are you authorized to work in the location(s) you selected in your previous response?",
+"Stripe",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Will you require Stripe to sponsor you for a work permit now or in the future for the location(s) you selected in in your previous response?",
+"Stripe",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"If this role offers the option to work from a remote location, do you plan to work remotely?",
+"Stripe",
+[
+"Yes, I intend to work remotely.",
+"No, I intend to work from an office location."
+],
+null
+],
+[
+"Have you ever been employed by Stripe or a Stripe affiliate?",
+"Stripe",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Who is your current or previous employer?",
+"Stripe",
+[],
+"current_company"
+],
+[
+"What is your current or previous job title?",
+"Stripe",
+[],
+"current_title"
+],
+[
+"Do you opt-in to receive WhatsApp messages from Stripe Recruiting?",
+"Stripe",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Are you legally authorized to work in the country where this job is located?",
+"Toast",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"Do you now, or will you ever, require employment sponsorship to work in the country where this job is located?",
+"Toast",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"By selecting \"I agree\", I understand that the information I have provided as part of this job application will be processed in accordance with Toast's Applicant Privacy Statement.",
+"Toast",
+[
+"I agree"
+],
+"agree"
+],
+[
+"What's your postal code?",
+"Toast",
+[],
+null
+],
+[
+"Which backend languages have you worked with professionally?",
+"Toast",
+[
+"Java",
+"Kotlin",
+"Other"
+],
+null
+],
+[
+"what is your current location",
+"Toast",
+[],
+"current_city"
+],
+[
+"Are you fine with Chennai Location",
+"Toast",
+[
+"Yes",
+"No"
+],
+"place_ok"
+],
+[
+"Are you fine with 2 days in office?",
+"Toast",
+[],
+"office_work"
+],
+[
+"How did you hear about Twilio?",
+"Twilio",
+[
+"Careers Website",
+"LinkedIn",
+"Twitter",
+"Glassdoor",
+"Indeed",
+"Twilio Blog",
+"Conference or Event",
+"Content (e.g. videos, ads, billboards etc)",
+"Other"
+],
+"heard_about"
+],
+[
+"Are you legally authorized to work in the country in which this role is located?",
+"Twilio",
+[
+"Yes",
+"No"
+],
+"work_authorization"
+],
+[
+"What is the source of your right to work where this role is listed?",
+"Twilio",
+[
+"Citizen or permanent resident where this role is listed",
+"Citizen of a country with an unlimited right to work where this role is listed",
+"Valid visa with permission to work with any employer where this role is listed",
+"I do not currently have an unlimited right to work where this role is listed and will requ"
+],
+null
+],
+[
+"By clicking the \"Acknowledge\" button, you acknowledge that Twilio processes data in accordance with the Twilio Applicant Privacy Policy.",
+"Twilio",
+[
+"Acknowledge"
+],
+"agree"
+],
+[
+"By checking this box, I confirm I have read, reviewed and understood the guidelines outlined in the Candidate AI Responsible Use Policy. I affirm that all the information and materials I submit throughout my application and candidacy will reflect my own work and experience.",
+"Twilio",
+[
+"Acknowledge"
+],
+"agree"
+],
+[
+"Voluntary Self-Identification of Gender",
+"Twilio",
+[
+"Male",
+"Female",
+"Transgender",
+"Gender Nonconforming ",
+"I don't wish to answer"
+],
+"gender"
+],
+[
+"Have you been enrolled in WorldQuant University in the past 12 months?",
+"WorldQuant",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Have you ever been employed by WorldQuant?",
+"WorldQuant",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Work Authorization",
+"Waymo",
+[
+"I am authorized to work for any employer in the country in which this position is based.",
+"I require, or in the future will require, Waymo's sponsorship to obtain work authorization",
+"My status to work in the country in which this position is based is unknown."
+],
+"work_authorization"
+],
+[
+"Please review and acknowledge our Candidate Privacy Policy linked below:",
+"Waymo",
+[
+"I acknowledge that I have read and understood the terms of the Waymo Applicant and Candida"
+],
+"agree"
+],
+[
+"Are you a current or former Alphabet employee, intern, vendor, contractor, or temp (including Google and other Alphabet subsidiaries)?",
+"Waymo",
+[
+"Current Alphabet Employee or Intern",
+"Former Alphabet Employee or Intern",
+"Current or Former member of Alphabet extended workforce",
+"Never worked at Alphabet"
+],
+null
+],
+[
+"If yes, please provide your LDAP.",
+"Waymo",
+[],
+null
+],
+[
+"Please provide the state/region in which you currently reside.",
+"Waymo",
+[
+"New York",
+"Illinois",
+"Another State in the US",
+"APAC",
+"EMEA",
+"Other"
+],
+"state"
+],
+[
+"Please provide your full legal name as it appears on your government ID",
+"Waymo",
+[],
+"full_name"
+],
+[
+"To ensure a fair and accurate assessment of each candidate's unique capabilities, Waymo prohibits the use of unauthorized outside assistance during the interview process. This includes, but is not limited to, artificial intelligence (AI) tools, generative software, or third-party resources, unless explicitly authorized by the hiring team. By submitting this application, you acknowledge and agree t",
+"Waymo",
+[
+"I acknowledge the above policies"
+],
+"agree"
+],
+[
+"Are you subject to any active non-compete, non-solicitation, or similar restrictive agreement with a current or former employer?",
+"Waymo",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Have you been employed by Yext in the past?",
+"Yext",
+[
+"Yes",
+"No"
+],
+"worked_here"
+],
+[
+"Desired salary",
+"Yext",
+[],
+"expected_ctc"
+],
+[
+"Will you now or in the future require visa sponsorship for employment visa status?",
+"Yext",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"Prospective Talent and Job Applicant Privacy Notice",
+"Yext",
+[
+"Confirm"
+],
+"agree"
+],
+[
+"Are you open for relocation?",
+"Yext",
+[
+"Yes",
+"No"
+],
+"willing_to_relocate"
+],
+[
+"Current address",
+"Yext",
+[],
+null
+],
+[
+"Current Employer",
+"Yext",
+[],
+"current_company"
+],
+[
+"Years of Experience: Total Amount",
+"Yext",
+[],
+"total_experience_years"
+],
+[
+"Years of Experience: Relevant Experience",
+"Yext",
+[],
+null
+],
+[
+"Current Title",
+"Yext",
+[],
+"current_title"
+],
+[
+"Are you currently serving notice period",
+"Yext",
+[
+"Yes",
+"No"
+],
+"serving_notice"
+],
+[
+"Skill Sets",
+"Yext",
+[],
+null
+],
+[
+"Current Fixed Remuneration",
+"Yext",
+[],
+null
+],
+[
+"Current Variable Remuneration",
+"Yext",
+[],
+null
+],
+[
+"Highest Qualification",
+"Yext",
+[
+"High School Diploma",
+"GED",
+"Associate Degree",
+"Bachelor's Degree",
+"Master's Degree",
+"Doctoral Degree"
+],
+null
+],
+[
+"University",
+"Yext",
+[],
+null
+],
+[
+"Are you comfortable with Hyderabad as a job location?",
+"Zenoti",
+[
+"Yes",
+"No"
+],
+"place_ok"
+],
+[
+"What makes you most interested in this opportunity?",
+"YugabyteDB",
+[],
+null
+],
+[
+"How would you describe your racial/ethnic background? (mark all that apply)",
+"YugabyteDB",
+[],
+"ethnicity"
+],
+[
+"How would you describe your sexual orientation? (mark all that apply)",
+"YugabyteDB",
+[
+"Asexual",
+"Bisexual and/or pansexual",
+"Gay",
+"Heterosexual",
+"Lesbian",
+"Queer",
+"I prefer to self-describe",
+"I don't wish to answer"
+],
+"sexual_orientation"
+],
+[
+"Do you identify as transgender?",
+"YugabyteDB",
+[
+"Yes",
+"No",
+"I prefer to self-describe",
+"I don't wish to answer"
+],
+"transgender"
+],
+[
+"Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), and learning?",
+"YugabyteDB",
+[
+"Yes",
+"No",
+"I prefer to self-describe",
+"I don't wish to answer"
+],
+"disability"
+],
+[
+"Are you a veteran or active member of the United States Armed Forces?",
+"YugabyteDB",
+[
+"Yes, I am a veteran or active member",
+"No, I am not a veteran or active member",
+"I prefer to self-describe",
+"I don't wish to answer"
+],
+"veteran"
+],
+[
+"What is your notice Period ?",
+"Zenoti",
+[],
+"notice_period_days"
+],
+[
+"What is your current Location ?",
+"Zenoti",
+[],
+"current_city"
+],
+[
+"Have you worked in a product company before ?",
+"Zenoti",
+[],
+null
+],
+[
+"What is your Legal First Name?",
+"ZoomInfo",
+[],
+"first_name"
+],
+[
+"What is your Legal Last Name?",
+"ZoomInfo",
+[],
+"last_name"
+],
+[
+"What is your Preferred First Name?",
+"ZoomInfo",
+[],
+"first_name"
+],
+[
+"What is your Preferred Last Name?",
+"ZoomInfo",
+[],
+"last_name"
+],
+[
+"Do you have any friends or relatives currently employed at ZoomInfo?",
+"ZoomInfo",
+[
+"Yes",
+"No"
+],
+"knows_someone_there"
+],
+[
+"Who is your current/most recent employer?",
+"ZoomInfo",
+[],
+"current_company"
+],
+[
+"What is your current/most recent job title?",
+"ZoomInfo",
+[],
+"current_title"
+],
+[
+"Home address",
+"Zuora",
+[],
+null
+],
+[
+"Your personal data will be transferred to Zuora, Inc. (as Data Controller) in the United States and affiliates in accordance with Zuora’s Global Applicant Privacy Policy. Please confirm you have reviewed this policy.",
+"Zuora",
+[
+"Yes, I have reviewed Zuora's Global Applicant Privacy Policy"
+],
+"agree"
+],
+[
+"If you selected Other please tell us how you learned about this job.",
+"Zscaler",
+[],
+null
+],
+[
+"Do you require a work permit, visa or additional right to work support for the country where you are applying to work?",
+"Zscaler",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+],
+[
+"If yes, please advise what support is needed:",
+"Zscaler",
+[],
+null
+],
+[
+"Do you currently work for, or have you previously worked for Zscaler?",
+"Zscaler",
+[
+"Yes, I currently work for Zscaler",
+"Yes, I have previously worked for Zscaler",
+"No, I have never worked for Zscaler"
+],
+"worked_here"
+],
+[
+"Zscaler Confidential Information",
+"Zscaler",
+[
+"I Agree"
+],
+"agree"
+],
+[
+"Zscaler Privacy Policy",
+"Zscaler",
+[
+"I Agree"
+],
+"agree"
+],
+[
+"Have you been involved in procurement or contract award activities involving Zscaler as a government employee or official?",
+"Zscaler",
+[
+"Yes",
+"No"
+],
+null
+],
+[
+"Home Address",
+"Zscaler",
+[],
+null
+],
+[
+"Sex",
+"Zscaler",
+[
+"Male",
+"Female",
+"I don't wish to answer"
+],
+"gender"
+],
+[
+"In what city and state is your primary residence? (e.g. San Jose, CA)",
+"Zscaler",
+[],
+"current_city"
+],
+[
+"Do you, now or in the future, require a work permit, visa, or additional right to work support for the country where you are applying to work?",
+"Zscaler",
+[
+"Yes",
+"No"
+],
+"visa_sponsorship"
+]
+]

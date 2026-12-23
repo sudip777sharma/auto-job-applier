@@ -16,7 +16,8 @@ from app.core.errors import DomainNotApproved, PolicyViolation, ToolCallFailed
 from app.browser.observer import InventoryField, parse_console
 from app.forms.classifier import normalize_label
 from app.forms.inventory import with_markers
-from app.forms.planner import FillAction, FillPlan, Hint, build_plan, match_option
+from app.forms.choices import match_option
+from app.forms.planner import FillAction, FillPlan, Hint, JobContext, build_plan
 from app.forms.verify import Mismatch, verify_fill
 from app.matching.places import is_place, other_names, pick_city
 from app.profile.models import CandidateProfile, FactKey
@@ -33,6 +34,7 @@ class FillReport:
     seconds: float = 0.0
     fill_error: str | None = None
     field_errors: dict[str, str] = field(default_factory=dict)
+    choices: dict[str, tuple[str, ...]] = field(default_factory=dict)  # ref -> what a dropdown offered when it was opened
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\[[0-9;]*m")
@@ -161,7 +163,8 @@ async def read_options(gateway: BrowserGateway, ref: str, label: str) -> list[st
 
 async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
                               choose=None) -> tuple[bool, str | None, str, tuple[str, ...]]:
-    """Open, type, pick, verify. Returns (ok, observed value, reason, the choices when none matched).
+    """Open, read the list, pick, verify; type only into a list that has to be searched.
+    Returns (ok, observed value, reason, the choices when none matched).
 
     ``choose`` picks one of the listed choices for a value that isn't written the same way there
     ("60 days" where the list says "2 months"); it returns None rather than guess.
@@ -169,37 +172,56 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
     async def type_in(text: str) -> None:
         await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
                                     "value": text}])
+    wanted = normalize_label(action.value)
+
+    def pick(options: list) -> list:
+        """The one option that says the value, by its words, then by its meaning, then by how it begins."""
+        exact = [n for n in options if normalize_label(_name(n)) == wanted]
+        if len(exact) == 1:
+            return exact
+        names = tuple(dict.fromkeys(x for x in map(_name, options) if x))
+        if choose and names and (one := choose(names)):
+            return [n for n in options if _name(n) == one][:1]
+        return exact or [n for n in options if normalize_label(_name(n)).startswith(wanted)]
+
+    place = action.key in PLACES or is_place(action.value)
     try:
         await gateway.click(action.ref, action.label or "dropdown")
-        await type_in(action.value)
+        options = [] if place else await _open_options(gateway, wait=OPTION_READ_SECONDS)
+        hits = pick(options)
+        if len(hits) != 1 and 0 < len(options) <= MAX_OPTIONS:  # the whole list is there, and the value isn't in it
+            await gateway.close_menu()
+            return False, None, f"{action.value!r} isn't one of the choices; please pick it yourself", tuple(
+                dict.fromkeys(x for x in map(_name, options) if x))
+        if len(hits) != 1:
+            await type_in(action.value)
+            options = await _open_options(gateway)
     except (ToolCallFailed, PolicyViolation) as exc:
         return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}", ()
-    wanted = normalize_label(action.value)
-    options = await _open_options(gateway)
-    exact = [n for n in options if normalize_label(_name(n)) == wanted]
-    if not exact and (action.key in PLACES or is_place(action.value)):
-        # A city search lists the same name in other states, and parts of the city, and may know only one of its names.
-        for spelling in ["", *other_names(action.value)[:2]]:
-            if spelling:
-                if not options and not _NOTHING_FOUND.search((await gateway.snapshot()).text_content()):
-                    break  # the list never came; another spelling won't bring it
-                try:
-                    await type_in(spelling)
-                except (ToolCallFailed, PolicyViolation):
+    if len(hits) != 1:
+        exact = [n for n in options if normalize_label(_name(n)) == wanted]
+        if not exact and place:
+            # A city search lists the same name in other states, and parts of the city, and may know only one of its names.
+            for spelling in ["", *other_names(action.value)[:2]]:
+                if spelling:
+                    if not options and not _NOTHING_FOUND.search((await gateway.snapshot()).text_content()):
+                        break  # the list never came; another spelling won't bring it
+                    try:
+                        await type_in(spelling)
+                    except (ToolCallFailed, PolicyViolation):
+                        break
+                    options = await _open_options(gateway)
+                if city := pick_city(action.value, [_name(n) for n in options]):
+                    exact = [n for n in options if _name(n) == city][:1]
                     break
-                options = await _open_options(gateway)
-            if city := pick_city(action.value, [_name(n) for n in options]):
-                exact = [n for n in options if _name(n) == city][:1]
-                break
-    hits = exact or [n for n in options if normalize_label(_name(n)).startswith(wanted)]
+        hits = exact or pick(options)
     if len(hits) != 1:
         try:  # leave the box as we found it rather than with half-typed text, and look at the whole list
             await type_in("")
             await gateway.click(action.ref, action.label or "dropdown")
             everything = await _open_options(gateway, wait=OPTION_READ_SECONDS)
             names = tuple(dict.fromkeys(x for x in map(_name, everything) if x))
-            pick = choose(names) if choose and names else None
-            hits = [n for n in everything if pick and _name(n) == pick]
+            hits = pick(everything)
             if len(hits) != 1:
                 await gateway.close_menu()
                 why = f"{action.value!r} isn't one of the choices" if names else f"no option matching {action.value!r} appeared"
@@ -208,23 +230,28 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
         except (ToolCallFailed, PolicyViolation) as exc:
             return False, None, f"no option matching {action.value!r} appeared in the dropdown ({str(exc)[:80]})", ()
     picked = _name(hits[0])
+    offered = tuple(dict.fromkeys(x for x in map(_name, options) if x))
+    offered = offered if len(offered) <= MAX_OPTIONS and not place else ()
     try:
         await gateway.click(hits[0].ref, picked or action.value)
     except (ToolCallFailed, PolicyViolation) as exc:
         return False, None, f"couldn't pick the option: {str(exc)[:120]}", ()
     after = await gateway.snapshot()
+    if any(n.role == "option" and n.ref for n in after.nodes()):  # "Select all that apply" stays open for the next choice
+        await gateway.close_menu()
+        after = await gateway.snapshot()
     field = next((f for f in after.form_fields() if f.ref == action.ref), None)
     observed = (field.value or field.display) if field else None
     parent = after.parent_of(action.ref)
     shown = " ".join(parent_texts(parent)) if parent else ""
     if (observed and normalize_label(observed) == normalize_label(picked)) or \
             normalize_label(picked or action.value) in normalize_label(shown):
-        return True, observed or picked, "picked from the dropdown", ()
+        return True, observed or picked, "picked from the dropdown", offered
     # A phone's country box shows only "+91" after "India +91" was picked: fine when what it shows is
     # part of the picked option and of no other option in the list.
     seen = _tokens(observed or shown)
     if seen and seen <= _tokens(picked) and not any(seen <= _tokens(_name(n)) for n in options if n.ref != hits[0].ref):
-        return True, picked, "picked from the dropdown", ()
+        return True, picked, "picked from the dropdown", offered
     return False, observed, "picked an option but the page doesn't show it as selected", ()
 
 
@@ -255,9 +282,11 @@ def parent_texts(node) -> list[str]:
 
 
 def _chooser(action: FillAction, profile: CandidateProfile):
-    """For a value from the profile: the choice that means the same ("2 months" for 60 days)."""
+    """The choice that means the same ("2 months" for 60 days, "No, I am not a veteran" for No)."""
+    if action.choose is not None:
+        return action.choose
     fact = profile.fillable(action.key) if action.key is not None else None
-    return (lambda names: match_option(fact, tuple(names))[0]) if fact is not None else None
+    return (lambda names: match_option(fact, tuple(names), profile)[0]) if fact is not None else None
 
 
 async def fill_known_fields(
@@ -269,8 +298,13 @@ async def fill_known_fields(
     snapshot: PageSnapshot | None = None,
     inventory: list[InventoryField] | None = None,
     max_attempts: int = 2,
+    job: JobContext = JobContext(),
+    settled: frozenset[str] = frozenset(),
 ) -> FillReport:
-    started = time.perf_counter()
+    """Fill what the profile and ``extra_actions`` answer, and see on the page that it is there.
+
+    ``settled``: boxes that still hold what an earlier round put in for the same value. Opening every list again
+    takes about a second each, and in a "select all that apply" list it would choose the same thing twice."""
     calls_before = len(gateway.metrics)
 
     snap = snapshot or await gateway.snapshot()
@@ -279,12 +313,25 @@ async def fill_known_fields(
         inventory = parse_console(await gateway.console()).inventory
     # The harness saw headings and bold lines ("Emergency contact") that the snapshot shows as plain text.
     fields = with_markers(fields, inventory)
-    by_ref = {f.ref: f for f in fields}
-    plan = build_plan(fields, profile, hints)
+    plan = build_plan(fields, profile, hints, job)
     extra = list(extra_actions or [])
     extra_refs = {a.ref for a in extra}
-    pending = [a for a in plan.actions if a.ref not in extra_refs] + extra
-    report = FillReport(plan=plan, snapshot=snap)
+    todo = [a for a in plan.actions if a.ref not in extra_refs] + extra
+    report = await fill_these(gateway, [a for a in todo if a.ref not in settled], fields, profile, max_attempts=max_attempts)
+    report.plan = plan
+    report.snapshot = report.snapshot or snap
+    report.browser_calls = len(gateway.metrics) - calls_before
+    return report
+
+
+async def fill_these(gateway: BrowserGateway, actions: list[FillAction], fields: list[FormField], profile: CandidateProfile, *,
+                     max_attempts: int = 2) -> FillReport:
+    """Put exactly these values in, look at the page again, and try once more what isn't there."""
+    started = time.perf_counter()
+    calls_before = len(gateway.metrics)
+    by_ref = {f.ref: f for f in fields}
+    pending = list(actions)
+    report = FillReport(plan=FillPlan())
     final: list[Mismatch] = []  # what a second try can't fix, from any round
 
     for _ in range(max_attempts):
@@ -297,8 +344,10 @@ async def fill_known_fields(
         await _press_choices(gateway, pressed, report)
         for a in custom:  # one at a time, after the batch, each isolated
             ok, observed, why, choices = await _pick_custom_option(gateway, a, _chooser(a, profile))
+            if choices:
+                report.choices[a.ref] = choices
             if ok:
-                report.filled.append(a if not observed or a.key is None else replace(a, value=observed))
+                report.filled.append(replace(a, value=observed) if observed and (a.key is not None or a.choose is not None) else a)
             else:
                 final.append(Mismatch(a, observed, why, choices))
         snap = await gateway.snapshot()

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from app.browser.snapshot import FormField
 from app.forms.classifier import normalize_label
+from app.forms.topics import stance
 
 # ------------------------------------------------------------------ radio groups are one question
 
@@ -102,9 +103,13 @@ _TYPE_THIS = re.compile(
         ["'“‘]?(?P<text>n\s*/\s*a|not\s+applicable|none|nil|no)["'”’]?""", re.I | re.X)
 
 
+# "If yes, please share their name" beside a No needs nothing, but the box is often required.
+_ONLY_IF_YES = re.compile(r"""^\W*if\s+(?:so|yes|you\s+(?:answered|selected|chose|said)\s*["'“‘]?yes|your\s+answer\s+(?:is|was)\s*["'“‘]?yes)\b""", re.I)
+
+
 def is_follow_up(question: str) -> bool:
-    """It says what to type for an answer above it, so it waits for that answer."""
-    return bool(_TYPE_THIS.search(question))
+    """It says what to type for an answer above it, or asks more only after a yes, so it waits for that answer."""
+    return bool(_TYPE_THIS.search(question) or _ONLY_IF_YES.search(question))
 
 
 def follow_up_value(question: str, above: str | None) -> str | None:
@@ -114,4 +119,4 @@ def follow_up_value(question: str, above: str | None) -> str | None:
     for m in _TYPE_THIS.finditer(question):
         if normalize_label(above).split(" ")[0:1] == [m["when"].lower()]:
             return re.sub(r"\s+", " ", m["text"]).replace(" / ", "/").upper() if "/" in m["text"] else m["text"]
-    return None
+    return "N/A" if _ONLY_IF_YES.search(question) and stance(above) == "no" else None

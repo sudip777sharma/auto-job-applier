@@ -160,18 +160,18 @@ def test_a_drafted_answer_can_be_edited_on_the_review_screen(env):
         assert "Thank you for applying" not in page.texts
 
 
-def test_sensitive_answers_are_kept_only_when_ticked(env):
+def test_pay_is_remembered_unless_the_user_unticks_it(env):
     make = env[0]
     with make(practice_page(salary=True)) as c:
         setup_profile(c, env)
         c.post("/api/auto/start", json={"url": ""})
         s = wait_phase(c, "ask")
         salary = next(q for q in s["interrupt"]["questions"] if q["label"] == SALARY)
-        assert salary["memory"]["sensitive"] and not salary["memory"]["default"]
+        assert salary["memory"]["sensitive"] and salary["memory"]["default"]
         answer_ask(c, s, {NOTICE: "about 2 or 3 weeks", SALARY: "12 LPA"}, keep={NOTICE})
         s = wait_phase(c, "review")
         keys = {f["key"] for f in c.get("/api/profile").json()["facts"]}
-        assert "expected_ctc" not in keys                                   # not ticked: not kept
+        assert "expected_ctc" not in keys                                   # unticked: not kept
         assert "notice_period_days" not in keys                             # not a single number: not kept
         assert any("needs a single number" in x for x in s["saved"])
 
@@ -187,12 +187,10 @@ def test_a_waiting_application_survives_a_restart(env):
     # The app restarts: new process, new browser on a blank page, same database and checkpoints.
     page.find("e5").value = page.find("e6").value = page.find("e7").value = ""
     with make(page, blank=True) as c:
-        s = c.get("/api/auto/state").json()
-        assert s["phase"] == "review" and s["restored"] and s["task_id"] == before["task_id"]
-        c.post("/api/auto/reply", json={"approve": True})
+        # The old review was for a page that no longer exists: the form is opened and filled again by itself.
         s = wait_phase(c, "review", "done")
-        # The old approval was for a page that no longer exists: the form is filled again and reviewed again.
-        assert s["phase"] == "review" and "Thank you for applying" not in page.texts
+        assert s["phase"] == "review" and s["restored"] and s["task_id"] == before["task_id"]
+        assert s["interrupt"]["nonce"] != before["interrupt"]["nonce"] and "Thank you for applying" not in page.texts
         assert page.find("e5").value == "Demo Candidate" and page.find("e7").value
         c.post("/api/auto/reply", json={"approve": True})
         assert wait_phase(c, "done")["message"].startswith("Submitted")
@@ -206,8 +204,8 @@ def test_a_question_waiting_before_a_restart_can_still_be_answered(env):
         c.post("/api/auto/start", json={"url": ""})
         wait_phase(c, "ask")
     with make(page, blank=True) as c:
-        s = c.get("/api/auto/state").json()
-        assert s["phase"] == "ask" and [q["label"] for q in s["interrupt"]["questions"]] == [NOTICE]
+        s = wait_phase(c, "ask")
+        assert [q["label"] for q in s["interrupt"]["questions"]] == [NOTICE]
         answer_ask(c, s, {NOTICE: "30"})
         s = wait_phase(c, "review")
         assert page.find("e6").value == "30" and page.find("e7").value   # the draft too, typed after reopening
@@ -236,7 +234,9 @@ def test_start_refuses_what_is_not_a_web_link_and_a_second_run(env):
     ("Why would you be a good fit for this role?", "answer", False),
     ("How did you hear about us?", "answer", True),            # the same everywhere
     ("Describe a project you are proud of.", "answer", True),
-    ("Expected CTC", "fact", False),                           # sensitive
+    ("Expected CTC", "fact", True),                            # asked once is enough, for pay too
+    ("Which is your current Location?", "fact", True),
+    ("Would you be open to a night shift?", "answer", True),
     ("Notice period (in days)", "fact", True),
 ])
 def test_where_an_answer_is_kept(label, kind, default):

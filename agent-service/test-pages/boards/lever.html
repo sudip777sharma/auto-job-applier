@@ -38,5 +38,16 @@ q("#location-input").addEventListener("input", (e) => {
     d.addEventListener("click", () => { q("#location-input").value = c; q("#selected-location").value = c; box.hidden = true; }); list.append(d); }
     box.hidden = !e.target.value; }, 300);
 });
-q("#btn-submit").addEventListener("click", () => { const f = q("#application-form"); if (f.reportValidity()) { document.body.innerHTML = "<h1>Application submitted!</h1><p>Thank you for applying.</p>"; } });
+// As on the real one: a moment after the click the site asks for a picture check, and only then takes the application.
+window.presses = 0;
+q("#btn-submit").addEventListener("click", () => {
+  window.presses++;
+  if (!q("#application-form").reportValidity()) return;
+  setTimeout(() => {
+    const frame = document.createElement("iframe");
+    frame.title = "hCaptcha challenge"; frame.id = "check"; frame.src = "/newassets.hcaptcha.com/check.html"; frame.style.cssText = "position:fixed;left:80px;top:40px;width:400px;height:300px;background:#fff";
+    document.body.append(frame);
+  }, 1800);
+});
+window.checkDone = () => { q("#check").remove(); setTimeout(() => { document.body.innerHTML = "<h1>Application submitted!</h1>"; }, 1500); };
 </script></body></html>

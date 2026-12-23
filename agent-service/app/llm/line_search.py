@@ -61,7 +61,7 @@ def topic_of(question: str) -> str:
     return f"{topic}. {more}".strip(". ") if more else topic
 
 
-def _embed(embedder: Embedder, texts: list[str]) -> list[list[float]]:
+def vectors_of(embedder: Embedder, texts: list[str]) -> list[list[float]]:
     new = [t for t in dict.fromkeys(texts) if (embedder.model, t) not in _vectors]
     if new:
         if len(_vectors) > 2000:
@@ -75,7 +75,7 @@ def order_for_job(embedder: Embedder, texts: list[str], target: str) -> list[int
     """The lines' positions, the ones that say most about this job first. Equal ones keep their place."""
     if len(texts) < 2:
         return list(range(len(texts)))
-    of_target, *vectors = _embed(embedder, [target, *texts])
+    of_target, *vectors = vectors_of(embedder, [target, *texts])
     want, words = set(skills_in(target)), _stems(target)
 
     def worth(i: int) -> float:
@@ -91,7 +91,7 @@ def pick_by_search(embedder: Embedder, lines: list[dict[str, Any]], target: str,
     if not lines:
         return Picked([], True)
     asked = topic_of(target) if question else target
-    of_target, *vectors = _embed(embedder, [asked, *(x["text"] for x in lines)])
+    of_target, *vectors = vectors_of(embedder, [asked, *(x["text"] for x in lines)])
     want, words = set(skills_in(target)), _stems(asked)
     scored = []
     for i, (line, v) in enumerate(zip(lines, vectors)):

@@ -8,6 +8,7 @@ The companies, names and answers are made up.
 
 from __future__ import annotations
 
+import base64
 import http.server
 import json
 import os
@@ -63,6 +64,31 @@ def test_ashby_yes_no_buttons_are_one_question():
     assert f["e62"].label == "Location"
 
 
+def test_what_is_asked_twice_is_the_applicants_twice():
+    """A real form asked for pay and notice period once as text and once as a list. The user was asked all six."""
+    from app.forms.planner import Outcome, build_plan, real_options, twins
+
+    snap, f = layout("lever_twice")
+    fields = snap.form_fields()
+    assert twins(fields) == {"e53": "e23"}, "two text boxes for the same pay: one question"
+    assert real_options(f["e63"].options) == ["< 10 LPA", "10 - 15 LPA", "15 - 20 LPA"]
+    plan = {d.field.ref: d for d in build_plan(fields, someone(current_ctc="9 LPA", expected_ctc="15 LPA", notice_period_days=60)).decisions}
+    values = {r: d.action.value for r, d in plan.items() if d.action}
+    assert values["e23"] == values["e53"] == "9 LPA" and values["e33"] == "15 LPA"
+    assert values["e63"] == "15 - 20 LPA" and values["e73"] == "60 days"
+    assert plan["e82"].outcome is Outcome.NEEDS_USER and "ambiguous" in plan["e92"].reason, "a name could be a referee's"
+
+
+@pytest.mark.parametrize(("said", "chosen"), [("9.5 LPA", "< 10 LPA"), ("1200000", "10 - 15 LPA"), ("12,00,000", "10 - 15 LPA"), ("15 lakhs", "15 - 20 LPA"),
+                                             ("30 LPA", None), ("as per company norms", None), ("12", "10 - 15 LPA")])
+def test_pay_is_matched_to_the_range_it_falls_in(said, chosen):
+    from app.forms.planner import match_option
+    from app.profile.models import CandidateFact, FactStatus
+
+    fact = CandidateFact(key=FactKey.EXPECTED_CTC, value=said, status=FactStatus.VERIFIED, source="user:synthetic")
+    assert match_option(fact, ("Select...", "< 10 LPA", "10 - 15 LPA", "15 - 20 LPA"))[0] == chosen
+
+
 def test_other_buttons_are_not_questions():
     snap, f = layout("ashby")
     assert {"e42", "e52", "e76", "e78", "e83"}.isdisjoint(f)
@@ -78,10 +104,11 @@ def test_a_form_that_is_still_coming_is_waited_for():
 
 # ----------------------------------------------------------------------- real Chromium
 
+FAMILIAR = "In our pursuit of AI-driven advancements, how would you rate your overall familiarity with artificial intelligence (AI) concepts and tools?"
 ANSWERS = {"This is a 5 day work from office. Would that be comfortable for you?": "Yes", "Based out of Bangalore": "Yes",
            "How many years of experience in Java do you have?": "2 - 3 years of experience", "Current company": "Demo Ltd",
            "Will you now or in the future require sponsorship or a work visa?": "No",
-           "Current CTC": "900000"}
+           "Current CTC": "900000", "How did you hear about us?": "LinkedIn", FAMILIAR: "4 - Very familiar (e.g., regularly incorporate AI tools into your work)"}
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -105,8 +132,9 @@ def someone(**facts):
     return CandidateProfile.from_facts([CandidateFact(key=k, value=v, status=FactStatus.VERIFIED, source="user:synthetic") for k, v in known.items()])
 
 
-async def _run(site, page, profile):
-    """Fill until the review, answering what is asked. Returns the review, every question, and what the page holds."""
+async def _run(site, page, profile, then=None, asked=None):
+    """Fill until the review, answering what is asked. Returns the review, every question, and what the page holds;
+    with ``then``, what that makes of the review instead."""
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.types import Command
 
@@ -119,7 +147,7 @@ async def _run(site, page, profile):
     root.mkdir(parents=True, exist_ok=True)
     resume = root / "Layout Demo.pdf"
     resume.write_bytes(b"%PDF-1.4\n%%EOF\n")
-    seen = {}
+    seen = {} if asked is None else asked
     try:
         async with connect(os.environ.get("AJA_MCP_URL", "http://127.0.0.1:8931/mcp")) as client:
             gateway = BrowserGateway(client, GatewayConfig(frozenset({"127.0.0.1"}), root, frozenset({".pdf"}), 10**6))
@@ -143,6 +171,8 @@ async def _run(site, page, profile):
                     else:
                         reply[q["ref"]] = ANSWERS.get(label, "Pune" if "City" in label else "x")
                 state = Command(resume={"answers": reply, "declared": declared})
+            if then is not None:
+                return await then(lambda reply: graph.ainvoke(Command(resume=reply), cfg), client, ask)
             held = await client.call("browser_evaluate", {"function": """() => 'GOT' + JSON.stringify({
                 boxes: Object.fromEntries([...document.querySelectorAll('input,select,textarea')].filter(x => !['file','hidden','checkbox','radio'].includes(x.type))
                     .map(x => [x.name || x.id, x.value])),
@@ -188,10 +218,64 @@ async def test_a_greenhouse_form_gets_its_city(boards, city):
 
 
 @pytest.mark.integration
+async def test_the_form_that_asked_twelve_questions_asks_one_and_agrees_with_the_press_that_sends(boards):
+    """24 Dec 2026, the user in front of twelve questions: "I gave him for the one job. It should have remembered it." """
+    me = someone(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="6.5 LPA", expected_ctc="10 LPA", gender="Male", transgender="No", veteran="No",
+                 ethnicity="South Asian (Bangladeshi / Indian / Nepali / Pakistani)", knows_someone_there="No")
+
+    async def send(go, client, ask):
+        assert [(a["value"], a["done"]) for a in ask["agree"]] == [("I acknowledge receipt of the Applicant Privacy Notice.", False), ("true", False)]
+        before = await client.call("browser_evaluate", {"function": "() => 'BEFORE' + JSON.stringify([!!got.notice, document.querySelector('#consent').checked])"})
+        assert "BEFORE[false,false]" in before, "nothing is agreed to before the press that sends"
+        out = await go({"approve": True, "nonce": ask["nonce"]})
+        held = await client.call("browser_evaluate", {"function": "() => 'SENT' + btoa(unescape(encodeURIComponent(JSON.stringify({...window.sent, presses: window.presses})))) + 'END'"})
+        return ask, out["status"], json.loads(base64.b64decode(held.split("SENT", 1)[1].split("END", 1)[0]))
+
+    asked = {}
+    ask, status, sent = await _run(boards, "greenhouse_full.html", me, then=send, asked=asked)
+    assert list(asked) == ["How did you hear about us?", FAMILIAR], "a pasted link doesn't say where it was found, and there is no resume here to pick by"
+    assert status == "submitted" and sent["presses"] == 1 and sent["consent"] is True and sent["notice"].startswith("I acknowledge")
+    assert sent["gender"] == ["Male"] and sent["trans"] == ["No"] and sent["veteran"] == ["No, I am not a veteran"] and sent["race"] == ["South Asian (Bangladeshi / Indian / Nepali / Pakistani)"]
+    assert sent["knows"] == "No"
+    shown = {f["label"].strip("* "): f for f in ask["filled"]}
+    assert shown["What is your current compensation"]["value"] == "6.5 LPA" and shown["I identify my gender as:"]["check"]
+
+
+@pytest.mark.integration
 async def test_a_required_box_that_stays_empty_is_asked_about(boards):
     ask, seen, page = await _run(boards, "greenhouse.html", someone(current_city="Atlantis"))
     assert "Location (City)" in seen, "the city isn't in the list, so the user is asked"
     assert ask["kind"] != "approve_submit" or not [e for e in ask["empty"] if e["required"]]
+
+
+@pytest.mark.integration
+async def test_a_check_that_opens_after_send_is_waited_for_and_send_is_pressed_once(boards, profile):
+    """The first real application: the picture check opened a moment after the click, the app had already looked, said
+    "didn't confirm" and opened the next job."""
+    async def send(go, client, ask):
+        out = await go({"approve": True, "nonce": ask["nonce"]})
+        assert "__interrupt__" in out, (out["status"], [e for e in out["events"][-4:]], out.get("notes"))
+        [q] = out["__interrupt__"][0].value["questions"]
+        assert q["key"] == "human_check" and "won't be sent again" in q["reason"]
+        await client.call("browser_evaluate", {"function": "() => { window.checkDone(); return 1 }"})  # the user does the check
+        out = await go({"answers": {}})
+        presses = await client.call("browser_evaluate", {"function": "() => 'PRESSED' + window.presses"})
+        return out["status"], "PRESSED1" in presses
+
+    assert await _run(boards, "lever.html", profile, then=send) == ("submitted", True)
+
+
+@pytest.mark.integration
+async def test_what_earlier_forms_wrote_in_the_page_log_does_not_stop_the_next_one(boards):
+    """24 Dec 2026: seven real forms in a row stopped at once with "Server-sent event exceeded the 1048576 byte limit"."""
+    from app.browser.mcp_client import connect
+
+    async with connect(os.environ.get("AJA_MCP_URL", "http://127.0.0.1:8931/mcp")) as client:
+        await client.call("browser_navigate", {"url": f"{boards}/greenhouse.html"})
+        await client.call("browser_evaluate", {"function": "() => { for (let i = 0; i < 150; i++) console.info('[AJA-FIELDS] ' + 'x'.repeat(20000)); return 1 }"})
+        assert len(await client.call("browser_console_messages", {"level": "info", "all": True})) > 2_000_000
+    ask, _, page = await _run(boards, "greenhouse.html", someone(current_city="Pune"))
+    assert ask["kind"] == "approve_submit" and page["got"]["city"] == "Pune, Maharashtra, India"
 
 
 def test_the_list_of_companies_is_well_formed():

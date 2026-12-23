@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Job Application for Backend Engineer at Acme</title>
+<!-- The form that asked the user twelve questions on 24 Dec 2026, as a made-up company's: every dropdown is a text box that
+     opens a list, "select all that apply" lists stay open after a choice, and send only works once both agreements are given. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:24px auto}.f{margin:14px 0}.lab{display:block;font-weight:600;margin-bottom:4px}input[type=text],input[type=email],input[type=tel]{padding:8px;width:100%;box-sizing:border-box}
+[role=listbox]{border:1px solid #aaa}[role=option]{padding:6px;cursor:pointer}.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}fieldset,[role=group]{border:0;padding:0}</style></head>
+<body><main><h1>Backend Engineer</h1><p>Bangalore</p><h2>Apply for this job</h2><p>*</p><p>indicates a required field</p>
+<div id="application">
+<div class="f"><div><label class="lab" for="first_name">First Name<span>*</span></label><input type="text" id="first_name" aria-required="true"></div></div>
+<div class="f"><div><label class="lab" for="last_name">Last Name<span>*</span></label><input type="text" id="last_name" aria-required="true"></div></div>
+<div class="f"><div><label class="lab" for="email">Email<span>*</span></label><input type="email" id="email" aria-required="true"></div></div>
+<fieldset class="f" aria-label="Phone"><div class="select" data-id="country" data-label="Country" data-required="1"></div>
+<div><label class="lab" for="phone">Phone<span>*</span></label><input type="tel" id="phone" aria-required="true"></div></fieldset>
+<div class="f select" data-id="city" data-label="Location (City)" data-required="1" data-search="1"></div>
+<div role="group" aria-label="Resume/CV" class="f"><div>Resume/CV</div><div><button type="button" id="attach">Attach</button><label class="vh" for="resume">Attach</label><input class="vh" type="file" id="resume"><p id="file">Accepted file types: pdf, doc, docx, txt, rtf</p></div></div>
+<div class="f select" data-id="notice" data-label="Applicant Privacy Notice" data-required="1"></div>
+<div class="f"><label class="lab" for="knows">Do you know anyone who works at Acme?<span>*</span></label><input type="text" id="knows" aria-required="true"></div>
+<div class="f select" data-id="heard" data-label="How did you hear about us?" data-required="1"></div>
+<div class="f select" data-id="ai" data-label="In our pursuit of AI-driven advancements, how would you rate your overall familiarity with artificial intelligence (AI) concepts and tools?" data-required="1"></div>
+<div class="f"><label class="lab" for="where">Which is your current Location?<span>*</span></label><input type="text" id="where" aria-required="true"></div>
+<div class="f"><label class="lab" for="now">What is your current compensation<span>*</span></label><input type="text" id="now" aria-required="true"></div>
+<div class="f"><label class="lab" for="then">What is your expected compensation?<span>*</span></label><input type="text" id="then" aria-required="true"></div>
+<p>Below is a set of voluntary demographic questions.</p>
+<div class="f select" data-id="gender" data-label="I identify my gender as:" data-required="1" data-multi="1"></div>
+<div class="f select" data-id="trans" data-label="I identify as transgender:" data-required="1" data-multi="1"></div>
+<div class="f select" data-id="race" data-label="I identify my race / ethnicity as (select all that apply):" data-required="1" data-multi="1"></div>
+<div class="f select" data-id="veteran" data-label="My veteran status is:" data-required="1" data-multi="1"></div>
+<div class="f"><label><input type="checkbox" id="consent" aria-required="true"> By checking this box, I consent to Acme collecting, storing, and processing my responses to the demographic data surveys above.*</label></div>
+<div class="f"><div><label class="lab" for="linkedin">LinkedIn Profile</label><input type="text" id="linkedin"></div></div>
+<button type="button" id="submit">Submit application</button></div></main>
+<script>
+const LISTS = { country: ["Afghanistan +93", "India +91", "British Indian Ocean Territory +246"], notice: ["I acknowledge receipt of the Applicant Privacy Notice."],
+  heard: ["Afrotech", "Employee Referral", "Google", "LinkedIn", "Other Job Board", "Acme Careers Site", "Acme Event", "Other"],
+  ai: ["1 - Not familiar at all", "2 - Slightly familiar (e.g., have read about AI but no hands-on experience)", "3 - Moderately familiar (e.g., used AI tools like ChatGPT)",
+    "4 - Very familiar (e.g., regularly incorporate AI tools into your work)", "5 - Expert level (e.g., build or train AI models)"],
+  gender: ["Male", "Female", "Non-binary (inclusive of bigender, agender)", "I don't wish to answer"], trans: ["No", "Yes", "I don't wish to answer"],
+  race: ["Alaska Native / American Indian / Native American", "East Asian (Chinese / Japanese / Korean)", "South Asian (Bangladeshi / Indian / Nepali / Pakistani)", "White / European", "I don't wish to answer"],
+  veteran: ["Yes, I am a veteran", "No, I am not a veteran", "I don't wish to answer"] };
+const CITIES = { bangalore: ["Bangalore, Karnataka, India", "Bangalore, Tamil Nadu, India", "Bangalore (East), Karnataka, India", "Bangalore (South), Karnataka, India"],
+  bengaluru: ["Bengaluru, Karnataka, India"], pune: ["Pune, Maharashtra, India", "Pune Cantonment, Maharashtra, India"] };
+window.got = {};
+for (const box of document.querySelectorAll(".select")) {
+  const { id, label, required, search, multi } = box.dataset;
+  box.innerHTML = `<div><label class="lab" id="${id}-label" for="${id}">${label}${required ? "<span>*</span>" : ""}</label><div><span role="log" class="vh"></span><div><div class="v"></div>
+    <input type="text" id="${id}" role="combobox" aria-expanded="false" aria-labelledby="${id}-label" autocomplete="off"></div><div class="menu"></div></div></div>`;
+  const input = box.querySelector("input"), menu = box.querySelector(".menu"), shown = box.querySelector(".v"); let timer;
+  const close = () => { menu.innerHTML = ""; input.setAttribute("aria-expanded", "false"); };
+  const draw = (names) => { menu.innerHTML = `<div role="listbox">${names.length ? names.map((n) => `<div role="option">${n}</div>`).join("") : "<div>No options</div>"}</div>`; input.setAttribute("aria-expanded", "true"); };
+  const open = () => { clearTimeout(timer); const q = input.value.trim().toLowerCase();
+    if (!search) return draw(LISTS[id].filter((n) => n.toLowerCase().includes(q)));
+    if (!q) return close(); menu.innerHTML = "<div role=listbox><div>Loading...</div></div>"; timer = setTimeout(() => draw(CITIES[q] || []), 700); };
+  input.addEventListener("input", open); input.addEventListener("mousedown", () => (menu.innerHTML ? close() : open()));
+  input.addEventListener("keydown", (e) => e.key === "Escape" && close());
+  menu.addEventListener("mousedown", (e) => { const o = e.target.closest("[role=option]"); if (!o) return; e.preventDefault(); input.value = "";
+    if (multi) { got[id] = [...(got[id] || []), o.textContent]; shown.innerHTML = got[id].map((v) => `<span><span>${v}</span><button type="button" aria-label="Remove ${v}">x</button></span>`).join("");
+      return draw(LISTS[id].filter((n) => !got[id].includes(n))); }
+    got[id] = o.textContent; shown.textContent = id === "country" ? o.textContent.replace(/.*(\+\d+)/, "$1") : o.textContent; close(); });
+  input.addEventListener("blur", () => { input.value = ""; close(); });
+}
+document.querySelector("#phone").addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").replace(/^91(?=\d{10})/, ""); e.target.value = d.length === 10 ? `${d.slice(0, 5)} ${d.slice(5)}` : d; });
+document.querySelector("#attach").onclick = () => document.querySelector("#resume").click();
+// The uploader loads a moment after the page: a file given to it earlier is lost, as on the real one.
+let uploader; setTimeout(() => { uploader = true; }, 2500);
+document.querySelector("#resume").onchange = (e) => { const name = e.target.files[0].name; e.target.value = "";
+  if (!uploader) { document.querySelector("#file").textContent = "Cannot read properties of undefined (reading 'uploadFile')"; return; }
+  setTimeout(() => { got.resume = name; document.querySelector("#file").textContent = name; }, 900); };
+window.presses = 0;
+document.querySelector("#submit").onclick = () => { window.presses++; window.sent = { ...got, consent: document.querySelector("#consent").checked, knows: document.querySelector("#knows").value };
+  if (!got.notice || !document.querySelector("#consent").checked) return; document.body.innerHTML = "<h1>Thank you for applying</h1>"; };
+</script></body></html>

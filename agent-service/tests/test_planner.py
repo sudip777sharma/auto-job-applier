@@ -32,9 +32,10 @@ def test_unverified_skill_box_left_alone(profile):
     assert by_label(plan_for(profile))["Python"].outcome is Outcome.SKIPPED
 
 
-def test_sensitive_value_needs_approval_even_when_verified(profile):
+def test_saved_pay_is_filled_without_asking_again(profile):
+    """The user, 24 Dec: "your current CTC, I gave him for the one job. It should have remembered it, right?" """
     d = by_label(plan_for(profile))["Expected CTC (LPA)"]
-    assert d.outcome is Outcome.NEEDS_APPROVAL and d.action.value == "12"
+    assert d.outcome is Outcome.FILL and d.action.value == "12"
 
 
 def test_declaration_is_user_only(profile):
@@ -75,10 +76,10 @@ def test_experience_range_options(profile):
     assert plan.decisions[0].action.value == "2-3 years"
 
 
-def test_boundary_experience_is_ambiguous():
+def test_a_value_on_the_border_goes_to_the_range_it_begins():
     p = CandidateProfile.from_facts([fact(FactKey.TOTAL_EXPERIENCE_YEARS, 3)])
     plan = build_plan([_field("Total Experience", "combobox", ["2-3 years", "3-5 years"])], p)
-    assert plan.decisions[0].outcome is Outcome.NEEDS_USER and "several" in plan.decisions[0].reason
+    assert plan.decisions[0].outcome is Outcome.FILL and plan.decisions[0].action.value == "3-5 years"
 
 
 def test_notice_period_options_need_exact_match(profile):

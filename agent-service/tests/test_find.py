@@ -298,11 +298,57 @@ def test_a_run_that_breaks_says_so_plainly_and_the_job_can_be_tried_again(env, f
         c.post("/api/auto/fill", json={"jobs": [job]})
         s = wait_phase(c, "failed", "done", "review", "ask")
         assert s["phase"] == "failed" and "Nothing was sent" in s["message"] and "browser_" not in s["message"], s["message"]
-        assert [r["status"] for r in env[3].execute("SELECT status FROM applications").fetchall()] == ["failed"]
+        assert [r["status"] for r in env[3].execute("SELECT status FROM applications").fetchall()] == ["failed", "failed"], "tried twice by itself"
         broken.clear()
         assert _pick(c) == job, "it is listed again"
         c.post("/api/auto/fill", json={"jobs": [job]})
         assert wait_phase(c, "review", "ask", "failed", "done")["phase"] == "review"
+
+
+def _breaks(c, when):
+    """Every call that fills a form fails the way a broken connection does, as long as ``when()`` is true."""
+    real, tried = c.mcp.call, []
+
+    async def call(name, arguments):
+        if name == "browser_fill_form" and when():
+            tried.append(name)
+            raise RuntimeError("browser_fill_form: Server-sent event exceeded the 1048576 byte limit")
+        return await real(name, arguments)
+
+    c.mcp.call = call
+    return tried
+
+
+def test_a_fault_of_the_app_is_tried_once_more_by_itself(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        tried = _breaks(c, lambda: len(tried) == 0)
+        c.post("/api/auto/fill", json={"jobs": [_pick(c)]})
+        s = wait_phase(c, "review", "ask", "failed", "done")
+        assert s["phase"] == "review" and len(tried) == 1, (s["phase"], s["message"])
+        assert "Trying this form once more" in " ".join(x["text"] for x in s["steps"]) and s["job"]["company"] == "Acme"
+        assert [r["status"] for r in env[3].execute("SELECT status FROM applications ORDER BY id").fetchall()][0] == "failed"
+
+
+def test_two_forms_stopped_by_the_app_end_the_round_and_the_rest_stays_listed(env, feed):
+    """The night of 23 December: one fault stopped seven forms in a row, and the user was told they were done."""
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({j.url: form(j) for j in JOBS})
+        tried = _breaks(c, lambda: True)
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found", "failed", "done")
+        jobs = {j["company"]: j["id"] for j in s["found"]["jobs"]}
+        c.post("/api/auto/fill", json={"jobs": [jobs["Acme"], jobs["Beta"], jobs["Gamma"]]})
+        s = wait_phase(c, "failed", "done", "review", "ask")
+        assert s["phase"] == "failed" and "not at the companies" in s["message"] and "other 1" in s["message"], s["message"]
+        assert "browser_" not in s["message"] and "Nothing was sent" in s["message"]
+        assert [(r["company"], r["sent"], r["fault"]) for r in s["results"]] == [("Acme", False, True), ("Beta", False, True)]
+        assert len(tried) == 4, "two tries for each of the two forms, none for the third"
+        c.post("/api/auto/find")
+        again = wait_phase(c, "found", "failed", "done")
+        assert set(jobs.values()) == {j["id"] for j in again["found"]["jobs"]}, "all three can be filled later"
 
 
 def test_a_form_left_behind_does_not_hide_its_job(env, feed):

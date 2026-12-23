@@ -10,9 +10,15 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 
 from app.browser.gateway import ToolSpec
 from app.core.errors import ToolCallFailed
+
+
+# One answer can hold a long page or its whole log. The library stops at 1 MB and then ends the call, and with it the
+# form being filled. The browser tool runs on this computer, so there is nothing to protect against here.
+MAX_ANSWER_BYTES = 64 * 1024 * 1024
 
 
 class FastMcpToolClient:
@@ -37,5 +43,5 @@ async def connect(url: str, timeout_seconds: float = 30.0) -> AsyncIterator[Fast
     if not url.startswith(("http://", "https://")):
         # fastmcp treats non-URL strings as local scripts to execute.
         raise ValueError("MCP target must be an http(s) URL")
-    async with Client(url, timeout=timeout_seconds) as client:
+    async with Client(StreamableHttpTransport(url, max_sse_event_size=MAX_ANSWER_BYTES), timeout=timeout_seconds) as client:
         yield FastMcpToolClient(client)

@@ -12,8 +12,8 @@ const require = createRequire(import.meta.url);
 const { JSDOM } = require(process.argv[2]);
 
 const bundle = await build({
-  stdin: { contents: 'import { createRoot } from "react-dom/client"; import { act } from "react"; import { Island } from "./src/island";' +
-    'import { createElement } from "react"; globalThis.__mount = (el) => act(() => createRoot(el).render(createElement(Island)));' +
+  stdin: { contents: 'import { createRoot } from "react-dom/client"; import { act } from "react"; import { Island } from "./src/island"; import { Memory } from "./src/memory";' +
+    'import { createElement } from "react"; globalThis.__mount = (el, page) => act(() => createRoot(el).render(createElement(page === "memory" ? Memory : Island)));' +
     'globalThis.__act = act;', resolveDir: path.join(here, ".."), loader: "tsx" },
   bundle: true, write: false, format: "iife", jsx: "automatic", define: { "process.env.NODE_ENV": '"development"' },
   loader: { ".css": "empty" },
@@ -32,8 +32,10 @@ function world(states) {
   w.pywebview = { api: { fit: (a, b) => fits.push([a, b]), quit: () => { quit += 1; } } };
   w.fetch = async (url, init = {}) => {
     if (down) throw new TypeError("Failed to fetch");
-    if ((init.method ?? "GET") === "POST") { sent.push({ url, body: JSON.parse(init.body) }); i = Math.min(i + 1, states.length - 1); }
-    const body = url.startsWith("/api/auto/state") ? states[i] : { ok: true };
+    const method = init.method ?? "GET";
+    if (method === "POST") { sent.push({ url, body: JSON.parse(init.body) }); i = Math.min(i + 1, states.length - 1); }
+    if (method === "PUT" || method === "DELETE") sent.push({ url, method, body: init.body ? JSON.parse(init.body) : null });
+    const body = url.startsWith("/api/auto/state") ? states[i] : url === "/api/memory" ? states[0].memory : { ok: true };
     return { ok: true, status: 200, text: async () => JSON.stringify(body) };
   };
   w.eval(bundle.outputFiles[0].text);
@@ -192,6 +194,65 @@ const type = async (w, el, value) => {
   check("yes or no: one tap for a typed answer", [...t.w.document.querySelectorAll(".yesno button")].map((b) => b.textContent).join() === "Yes,No");
   check("asked again: says why", text(t.w).includes("this box only takes a number"));
   check("the form's star is not part of the question", !text(t.w).includes("\u2731"));
+}
+
+// 8. A personal answer is said once and remembered; it goes in the reply's "declared" part, and so does what to remember.
+{
+  const mem = { kind: "fact", key: "gender", default: true, sensitive: true };
+  const mine = [{ ref: "g1", label: "I identify my gender as:", role: "combobox", options: ["Male", "Female"], outcome: "user_only", kind: "personal", reason: "A personal question", proposed: null, memory: mem },
+    { ref: "g2", label: "My veteran status is:", role: "combobox", options: ["Yes", "No", "I don't wish to answer"], outcome: "user_only", kind: "personal", reason: "A personal question", proposed: null, memory: { ...mem, key: "veteran" } }];
+  const t = world([{ ...ask, interrupt: { ...ask.interrupt, questions: mine } }, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("personal: both on one screen", text(t.w).includes("gender") && text(t.w).includes("veteran"), text(t.w));
+  check("personal: remembered unless unticked, on this computer", t.w.document.querySelector(".keep input")?.checked === true && text(t.w).includes("on this computer"), text(t.w));
+  await click(t.w, "Male"); await click(t.w, "No"); await click(t.w, "Continue");
+  const r = t.sent.at(-1)?.body;
+  check("personal: sent as the user's own words, with what to remember", r?.declared.g1 === "Male" && r?.declared.g2 === "No" && r?.remember.join() === "g1,g2", JSON.stringify(r));
+}
+
+// 9. The review: what to look at comes first, any value can be changed there, and what pressing send agrees to is said in full.
+{
+  const full = { ...review, interrupt: { ...review.interrupt, filled: [
+    { ref: "e5", label: "Full Name", value: "Demo Candidate", source: "profile", role: "textbox", options: [] },
+    { ref: "e9", label: "Rate your Java", value: "Advanced", source: "picked: Built APIs", role: "combobox", options: ["Basic", "Intermediate", "Advanced", "Expert"], check: "I picked this from your resume: Built APIs" }],
+    agree: [{ label: "I agree to the processing of my personal data.", value: "true", done: false }] } };
+  const t = world([full, { ...base, phase: "working" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("review: what the app picked comes first, with its reason", text(t.w).indexOf("Rate your Java") < text(t.w).indexOf("Full Name") && text(t.w).includes("I picked this from your resume"), text(t.w));
+  check("review: says word for word what sending agrees to", text(t.w).includes("Sending also agrees to this") && text(t.w).includes("I agree to the processing of my personal data."), text(t.w));
+  check("review: the button says so too", !!button(t.w, "Agree and send") && !button(t.w, "Submit application"), text(t.w));
+  await click(t.w, "Change");
+  const list = t.w.document.querySelector("select");
+  check("review: a value is changed by choosing from the form's own list", list?.value === "Advanced" && list.options.length === 5, list?.outerHTML);
+  await t.w.__act(async () => { list.value = "Expert"; list.dispatchEvent(new t.w.Event("change", { bubbles: true })); });
+  await click(t.w, "Type my changes");
+  check("review: the change goes on the form before anything is sent", t.sent.at(-1)?.body.edits?.e9 === "Expert" && t.sent.at(-1)?.body.approve === undefined, JSON.stringify(t.sent.at(-1)));
+}
+
+// 10. What the app remembers can be opened from the island, changed, and forgotten (with a second press).
+{
+  const t = world([{ ...base, phase: "idle", steps: [], job: null }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  await click(t.w, "▾");
+  await click(t.w, "What I remember about you");
+  check("memory: the island opens the page", t.sent.at(-1)?.url === "/api/open" && t.sent.at(-1)?.body.to === "/?page=memory", JSON.stringify(t.sent));
+}
+{
+  const memory = {
+    facts: [{ key: "current_ctc", name: "Current pay", value: "7 LPA", where: "You said it on a form", since: "2026-12-24T02:16:00", personal: false, used: true, before: [{ value: "6 LPA", until: "2026-12-24T02:16:00" }] }],
+    answers: [{ id: 5, question: "are you open to night shifts", answer: "No", company: "Acme", used: 2, since: "2026-12-24T02:16:00", by_app: false, before: [] }] };
+  const t = world([{ ...base, phase: "idle", memory }]);
+  await t.w.__mount(t.w.document.getElementById("root"), "memory"); await tick(t.w, 50);
+  check("memory: shows the value, where it came from and what it was before", ["Current pay", "7 LPA", "You said it on a form", "6 LPA", "Are you open to night shifts", "Used 2 times since"].every((x) => text(t.w).includes(x)), text(t.w));
+  await click(t.w, "Change");
+  await type(t.w, t.w.document.querySelector(".memory li input"), "8 LPA");
+  await click(t.w, "Save");
+  check("memory: a change is saved", t.sent.at(-1)?.url === "/api/memory/facts/current_ctc" && t.sent.at(-1)?.body.value === "8 LPA", JSON.stringify(t.sent));
+  const forget = () => t.w.__act(async () => { [...t.w.document.querySelectorAll(".memory li")].at(-1).querySelector("button:last-child").click(); });
+  await forget(); await tick(t.w, 50);
+  check("memory: forgetting asks once", t.sent.length === 1 && text(t.w).includes("Forget it for good?"), JSON.stringify(t.sent));
+  await forget(); await tick(t.w, 50);
+  check("memory: then it is gone", t.sent.at(-1)?.method === "DELETE" && t.sent.at(-1)?.url === "/api/memory/answers/5", JSON.stringify(t.sent));
 }
 
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);

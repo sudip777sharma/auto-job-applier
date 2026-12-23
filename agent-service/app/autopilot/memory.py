@@ -1,13 +1,15 @@
-"""Keeping the answers the user gives while applying, so the next form doesn't ask again.
+"""Keeping the answers the user gives while applying, so that no form asks for them again.
 
-Facts go to the profile, reusable written answers to the approved answers. A fact that
-is sensitive (salary, date of birth, work authorization) is kept only when the user
-ticks the box, and the planner still asks before each use (Outcome.NEEDS_APPROVAL).
-A written answer that names one company ("Why do you want to join us?") is not kept by
-default, so it can't turn up on another company's form. A choice ("Are you at least 18?")
-is kept under the question without the company's name; when its true answer can differ by
-company ("Have you worked here before?") the next form only suggests it (application_graph).
-Consents, declarations, personal questions and identity numbers are never kept.
+The user, 24 Dec 2026: "I gave him for the one job. It should have remembered it, right?" So everything is kept unless
+the user unticks it, pay and personal answers (gender, ethnicity) too, on this computer only. A saved answer goes in
+without a question and stands on the review before anything is sent; changing it there changes what is remembered.
+
+Facts go to the profile. Any other answer is kept under its question, without the company's name, and found again by
+the question's words or its meaning (app/profile/recall.py). An answer that is only this form's way of saying a saved
+fact ("11 - 15 LPA") is kept under the question and doesn't replace the fact.
+
+Never kept: consents and declarations, passwords and codes, identity numbers, health, and a follow-up like "If yes,
+which one?", which means nothing without the question above it.
 """
 
 from __future__ import annotations
@@ -20,9 +22,11 @@ import psycopg
 
 from app.browser.snapshot import FormField
 from app.forms.answers import general_question, may_keep
+from app.forms.choices import YES_NO_KEYS, duration_days, lakhs
 from app.forms.classifier import FieldKind, classify, normalize_label
+from app.forms.topics import stance
 from app.profile import store as pstore
-from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem, with_scheme
+from app.profile.models import PERSONAL_KEYS, SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem, with_scheme
 from app.storage import repository as repo
 
 NUMBER_KEYS: dict[FactKey, type] = {FactKey.NOTICE_PERIOD_DAYS: int, FactKey.GRADUATION_YEAR: int,
@@ -30,7 +34,7 @@ NUMBER_KEYS: dict[FactKey, type] = {FactKey.NOTICE_PERIOD_DAYS: int, FactKey.GRA
 LIST_KEYS = frozenset({FactKey.PREFERRED_LOCATIONS, FactKey.SKILLS})
 _ONE_COMPANY = re.compile(r"\b(join|this (role|job|company|position|team)|us|our|you want|why (do|would) you)\b")
 _ANY_COMPANY = re.compile(r"\bhear about\b|\breferr")
-NEVER_KEPT = frozenset({"user_only", "upload", "confirm_next", "confirm_generated"})
+NEVER_KEPT = frozenset({"upload", "confirm_next", "confirm_generated", "use_skill"})
 
 
 @dataclass(frozen=True)
@@ -46,27 +50,32 @@ class Memory:
 
 
 def _field(question: dict[str, Any]) -> FormField:
-    return FormField(ref=str(question.get("ref", "")), role=str(question.get("role", "textbox")),
+    role = str(question.get("role", "textbox"))
+    return FormField(ref=str(question.get("ref", "")), role="combobox" if role == "radiogroup" else role,
                      label=question.get("label") or "", value=None, placeholder=None, checked=None, disabled=False,
-                     required=False, invalid=False)
+                     required=False, invalid=False, options=tuple(question.get("options") or ()))
 
 
 def memory_for(question: dict[str, Any]) -> Memory | None:
     """Where an answer to this question can be kept; None when it must never be stored."""
     label = question.get("label") or ""
-    if question.get("outcome") in NEVER_KEPT or not label.strip():
+    if question.get("outcome") in NEVER_KEPT or question.get("kind") in {"credential", "declaration"} or not label.strip():
         return None
+    if question.get("outcome") == "user_only" and question.get("kind") != "personal":
+        return None  # something to do in the browser, not a question
     found = classify(_field(question))
-    if found.kind is FieldKind.FACT and found.key:
-        sensitive = found.key in SENSITIVE_KEYS
-        return Memory("fact", found.key, default=not sensitive, sensitive=sensitive)
+    if found.kind in {FieldKind.CREDENTIAL, FieldKind.DECLARATION}:
+        return None
+    personal = found.kind is FieldKind.PROTECTED_ATTRIBUTE
+    if found.key and found.kind in {FieldKind.FACT, FieldKind.PROTECTED_ATTRIBUTE} and not question.get("saved"):
+        return Memory("fact", found.key, default=True, sensitive=found.key in SENSITIVE_KEYS or personal)
+    if not may_keep(label):
+        return None
     if found.kind is FieldKind.FREE_TEXT_QUESTION:
         text = normalize_label(label)
         return Memory("answer", None, default=bool(_ANY_COMPANY.search(text)) or not _ONE_COMPANY.search(text),
                       sensitive=False)
-    if found.kind is FieldKind.UNKNOWN and may_keep(label):
-        return Memory("answer", None, default=True, sensitive=False)
-    return None  # credentials, declarations and protected attributes are never kept
+    return Memory("answer", None, default=True, sensitive=personal)
 
 
 def typed_value(key: FactKey, value: str) -> FactValue | None:
@@ -74,11 +83,17 @@ def typed_value(key: FactKey, value: str) -> FactValue | None:
     value = value.strip()
     if not value:
         return None
+    if key is FactKey.NOTICE_PERIOD_DAYS and (days := duration_days(value)) is not None:
+        return days  # "2 months" is 60 days, not 2
     if key in NUMBER_KEYS:
         numbers = re.findall(r"\d+(?:\.\d+)?", value)
         return NUMBER_KEYS[key](float(numbers[0])) if len(numbers) == 1 else None
     if key in LIST_KEYS:
         return [p.strip() for p in value.split(",") if p.strip()] or None
+    if key in {FactKey.CURRENT_CTC, FactKey.EXPECTED_CTC} and (amount := lakhs(value)) is not None:
+        return f"{amount:g} LPA"  # one way of writing it, so that each form gets its own unit
+    if key in YES_NO_KEYS and (said := stance(value)) in {"yes", "no"}:
+        return said.capitalize()  # "No, I am not a veteran" is No on every other form
     return with_scheme(key, value)
 
 
@@ -93,7 +108,8 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
             continue
         if memory.kind == "answer":
             free_text = classify(_field(q)).kind is FieldKind.FREE_TEXT_QUESTION
-            pstore.approve_answer(conn, q["label"] if free_text else general_question(q["label"], company)[0], value, [])
+            pstore.approve_answer(conn, q["label"] if free_text else general_question(q["label"], company)[0], value, [],
+                                  options=q.get("options") or [], company=company)
         else:
             assert memory.key is not None
             stored = typed_value(memory.key, value)
@@ -111,3 +127,26 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
             conn.commit()
         out.append(q["label"])
     return out
+
+
+# Values the app chose or wrote, which the user then read on the review and sent: as good as the user's own words.
+_LEARNED = ("picked:", "generated:confirmed")
+
+
+def learn_from_sent(conn: psycopg.Connection, filled: list[dict[str, Any]], company: str = "") -> int:
+    """After the user pressed send: keep what the app had worked out for this form, for the next one that asks it."""
+    kept = 0
+    for f in filled:
+        if not str(f.get("source", "")).startswith(_LEARNED) or not str(f.get("value") or "").strip():
+            continue
+        question, about_them = general_question(f["label"], company)
+        memory = memory_for({"label": f["label"], "role": f.get("role", "textbox"), "options": f.get("options") or [], "outcome": "needs_user"})
+        if about_them or memory is None or not memory.default or pstore.has_approved_answer(conn, question):
+            continue
+        pstore.approve_answer(conn, f["label"] if f["source"].startswith("generated") else question, str(f["value"]), [],
+                              options=f.get("options") or [], company=company, source="picked by the app, sent by you")
+        kept += 1
+    return kept
+
+
+__all__ = ["Memory", "PERSONAL_KEYS", "learn_from_sent", "memory_for", "remember", "typed_value"]

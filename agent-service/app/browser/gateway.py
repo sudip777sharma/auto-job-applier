@@ -357,7 +357,8 @@ class BrowserGateway:
         return snap
 
     async def console(self) -> str:
-        """All console lines since the session began; the harness reads its own lines from here."""
+        """The page's console lines, the harness's own among them. The browser keeps the last 200 of a tab, so a
+        caller that wants to know what is new compares the lines, never their number (see ``newer``)."""
         if "browser_console_messages" not in self._tools:
             return ""
         return await self._call("browser_console_messages", {"level": "info", "all": True})
@@ -409,21 +410,22 @@ class BrowserGateway:
         if "browser_press_key" in self._tools:
             await self._call("browser_press_key", {"key": policy.CLOSE_MENU_KEY})
 
-    async def _barrier_events(self) -> tuple[int, bool | None]:
+    async def _barrier_events(self) -> list[dict[str, Any]]:
         from app.browser.observer import parse_console
 
-        events = parse_console(await self.console()).barrier
-        return len(events), (events[-1]["armed"] if events else None)
+        return parse_console(await self.console()).barrier
 
     async def arm_barrier(self) -> bool:
         """Press ScrollLock, which only a real key press can send, so the harness stops this page from
         sending anything until it is released. True only when the harness answered."""
         if "browser_press_key" not in self._tools or "browser_console_messages" not in self._tools:
             return False
-        before, _ = await self._barrier_events()
+        from app.browser.observer import newer
+
+        before = await self._barrier_events()
         await self._call("browser_press_key", {"key": ARM_KEY})
-        after, armed = await self._barrier_events()
-        return after > before and armed is True
+        after = await self._barrier_events()
+        return bool(newer(before, after)) and after[-1]["armed"] is True
 
     async def release_barrier(self) -> None:
         """Press Pause: an approved submit may send, or the user has control. A page that was never

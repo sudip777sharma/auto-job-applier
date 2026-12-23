@@ -37,7 +37,23 @@ class FactKey(StrEnum):
     COUNTRY = "country"
     STATE = "state"
     POSTAL_CODE = "postal_code"
-    # Sensitive: verified values still need approval per application.
+    # What forms keep asking and only the user can say. Answered once, then used on every form.
+    VISA_SPONSORSHIP = "visa_sponsorship"  # "Yes" or "No", for the country the user lives in
+    OFFICE_WORK = "office_work"
+    SERVING_NOTICE = "serving_notice"
+    LAST_WORKING_DAY = "last_working_day"
+    KNOWS_SOMEONE = "knows_someone_there"
+    OVER_18 = "over_18"
+    # Personal. Never worked out by the app and never given to the model: only what the user answered.
+    GENDER = "gender"
+    TRANSGENDER = "transgender"
+    ETHNICITY = "ethnicity"
+    HISPANIC_LATINO = "hispanic_or_latino"
+    VETERAN = "veteran"
+    DISABILITY = "disability"
+    SEXUAL_ORIENTATION = "sexual_orientation"
+    PRONOUNS = "pronouns"
+    # Sensitive: filled from what the user saved, and pointed out at the review.
     CURRENT_CTC = "current_ctc"
     EXPECTED_CTC = "expected_ctc"
     DATE_OF_BIRTH = "date_of_birth"
@@ -48,6 +64,10 @@ class FactKey(StrEnum):
 SENSITIVE_KEYS = frozenset(
     {FactKey.CURRENT_CTC, FactKey.EXPECTED_CTC, FactKey.DATE_OF_BIRTH, FactKey.WORK_AUTHORIZATION, FactKey.POSTAL_ADDRESS}
 )
+
+
+PERSONAL_KEYS = frozenset({FactKey.GENDER, FactKey.TRANSGENDER, FactKey.ETHNICITY, FactKey.HISPANIC_LATINO, FactKey.VETERAN,
+                           FactKey.DISABILITY, FactKey.SEXUAL_ORIENTATION, FactKey.PRONOUNS})
 
 
 class FactStatus(StrEnum):

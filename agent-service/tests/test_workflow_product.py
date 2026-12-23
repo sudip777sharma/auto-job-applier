@@ -106,7 +106,7 @@ async def test_full_journey(pg, setup, profile):
     result = await graph.ainvoke(start_state(setup, task), cfg(task))
 
     ask = result["__interrupt__"][0].value
-    assert [q["label"] for q in ask["questions"]] == [QUESTION, DECL], ask["questions"]
+    assert [q["label"] for q in ask["questions"]] == [QUESTION], ask["questions"]  # the declaration waits for the review
     draft = ask["questions"][0]
     assert draft["outcome"] == "confirm_generated" and draft["proposed"] == claim         # a draft, not typed
     assert draft["claims"][0]["sources"][0]["citation"].startswith("Backend resume v1")  # sentence beside source
@@ -128,6 +128,7 @@ async def test_full_journey(pg, setup, profile):
     # Ticking a declaration is the user's, every time (round 5): it is never offered as a skill to keep.
     review = result["__interrupt__"][0].value
     assert review["kind"] == "approve_submit" and review["company"] == "Acme" and review["role"] == "Java Developer"
+    assert [a["done"] for a in review["agree"]] == [True]
     assert review["resume"]["file"] == "Backend resume v1.pdf"  # what the employer sees
     assert p.find("e32").value == claim
     assert {u["label"] for u in review["uncertain"]} == {"Contact handle"}

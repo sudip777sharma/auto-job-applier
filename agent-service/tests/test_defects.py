@@ -73,7 +73,7 @@ const { JSDOM } = require(process.argv[1]); const fs = require("fs"); let latest
 new JSDOM(fs.readFileSync(process.argv[2], "utf8"), {runScripts: "dangerously", url: "http://127.0.0.1/x",
   beforeParse(w) { w.console.info = (m) => { const i = String(m).indexOf("[AJA-FIELDS] ");
     if (i >= 0) latest = JSON.parse(String(m).slice(i + 13)); }; w.eval(fs.readFileSync(process.argv[3], "utf8")); }});
-setTimeout(() => { console.log(JSON.stringify(latest.fields.map((f) => [f.label, f.marker]))); process.exit(0); }, 900);
+setTimeout(() => { console.log(JSON.stringify(latest.fields.map((f) => [f.label, f.marker || ""]))); process.exit(0); }, 900);
 """
     out = subprocess.run(["node", "-e", script, str(HARNESS / "node_modules" / "jsdom"), str(ROOT / "test-pages" / "markers.html"),
                           str(HARNESS / "aja-harness.js")], capture_output=True, text=True, timeout=60, check=True)

@@ -174,6 +174,18 @@
   const emit = (kind, data) => {
     try { console.info("[AJA-" + kind + "] " + JSON.stringify(data)); } catch (_) { /* never break the page */ }
   };
+  // The inventory is long and every opened list makes a new one, so it is written only when something in it
+  // changed, and now and then again, because the browser keeps only a page's last 200 lines. Seven real forms in
+  // a row failed when these lines alone passed a megabyte.
+  const AGAIN_AFTER = 10000;
+  let lastInventory = "", lastWritten = 0;
+  const emitInventory = (data) => {
+    let said;
+    try { said = JSON.stringify(data, (k, v) => (v === "" || v === false || v === undefined ? undefined : v)); } catch (_) { return; }
+    if (said === lastInventory && Date.now() - lastWritten < AGAIN_AFTER) return;
+    lastInventory = said; lastWritten = Date.now();
+    try { console.info("[AJA-FIELDS] " + said); } catch (_) { /* never break the page */ }
+  };
 
 
   // What a click on `el` can run. Any one handler that may send data makes the
@@ -271,11 +283,12 @@
         const type = tag === "button" || tag === "input" ? (el.type || "").toLowerCase() : "";
         const label = tag === "input" ? text(el.value || el.getAttribute("aria-label") || "", 120) : labelOf(el);
         const inline = [el.getAttribute("onclick"), el.getAttribute("formaction")].join(" ");
-        return { tag, type, label, in_form: !!(el.form || el.closest("form")), form: formOf(el),
-                 inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline),
+        // "no" and not false: a value left out reads as the careful answer (app/browser/observer.py).
+        return { tag, type, label, in_form: el.form || el.closest("form") ? true : 0, form: formOf(el),
+                 inline_submit: /submit\s*\(|requestSubmit|formaction|\.action\s*=/.test(inline) ? true : 0,
                  handlers: clickScripts(el) };
       });
-    emit("FIELDS", { path: location.pathname, fields, controls });
+    emitInventory({ path: location.pathname, fields, controls });
   };
   let timer = null;
   const later = () => { clearTimeout(timer); timer = setTimeout(inventory, 400); };

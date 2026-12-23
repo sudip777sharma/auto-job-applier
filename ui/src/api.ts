@@ -33,13 +33,16 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 export interface Memory { kind: "fact" | "answer"; key: string | null; default: boolean; sensitive: boolean }
 export interface Question {
   tell?: boolean; // the reason is news to the user, so show it
+  saved?: string | null; // what is remembered for this, when the form's choices don't have it
   ref: string; key?: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
   memory?: Memory | null;
   // user_only: a consent or a personal question is answered here by the user's own press; a password never is.
+  // A personal answer can be remembered. A consent never is: most wait for the review and go with the press that sends.
   kind?: "declaration" | "personal" | "credential";
   claims?: { text: string; sources: { citation: string; text: string }[] }[];
 }
-export interface Filled { ref: string; label: string; value: string; source: string }
+// check: why the user should look at this value before it is sent (picked from the resume, sensitive, from another company).
+export interface Filled { ref: string; label: string; value: string; source: string; role?: string; options?: string[]; check?: string }
 export interface Evidence { chunk_id: number; citation: string; text: string }
 export interface Interrupt {
   kind: "needs_input" | "approve_submit";
@@ -57,6 +60,7 @@ export interface Interrupt {
   on_page?: { label: string; role: string; value: string | null; section: string | null }[];
   resume?: { label: string | null; file: string | null; ordered?: boolean };
   filled?: Filled[];
+  agree?: { label: string; value: string; done: boolean }[]; // statements that pressing send agrees to
   generated?: Record<string, { answer: string; evidence: Evidence[]; source: string;
     claims?: { text: string; sources: { citation: string; text: string }[] }[] }>;
   uncertain?: Filled[];

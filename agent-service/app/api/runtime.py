@@ -32,6 +32,9 @@ from app.workflow.application_graph import Services, build_application_graph
 
 log = logging.getLogger(__name__)
 
+ANSWERS_WITHIN_SECONDS = 15.0  # a browser that takes longer to list its tabs, or to close, is taken for gone
+OPEN_AGAIN_TRIES = 5
+
 
 @dataclass
 class TaskInfo:
@@ -65,7 +68,8 @@ class Runtime:
 
     async def browser(self) -> BrowserGateway:
         if self.gateway is None:
-            self._client = await self._stack.enter_async_context(self._mcp_connect())
+            if self._client is None:
+                self._client = await self._stack.enter_async_context(self._mcp_connect())
             s = self.settings
             gw = BrowserGateway(self._client, GatewayConfig(s.allowed_hosts, s.upload_root, s.upload_extensions,
                                                              s.upload_max_bytes, s.tool_timeout_seconds))
@@ -75,8 +79,37 @@ class Runtime:
             self.gateway.set_allowed_hosts(approved_hosts(conn) | self.settings.allowed_hosts)
         return self.gateway
 
+    async def renew_browser(self) -> None:
+        """After a fault: start clean. The connection is kept if the browser still answers on it. If not, it is closed
+        first, because the profile can be open only once, and the browser is opened again."""
+        self.gateway = None
+        if self._client is None or await self._answers():
+            return
+        log.warning("the agent's browser doesn't answer; opening it again")
+        for _ in range(OPEN_AGAIN_TRIES):  # the old window may need a moment to close
+            await self._leave_browser()
+            await asyncio.sleep(1)
+            with contextlib.suppress(Exception):
+                await self.browser()
+                if await self._answers():
+                    return
+
+    async def _answers(self) -> bool:
+        try:
+            await asyncio.wait_for(self._client.call("browser_tabs", {"action": "list"}), ANSWERS_WITHIN_SECONDS)  # type: ignore[union-attr]
+            return True
+        except Exception:  # whatever it is, this connection is no use any more
+            return False
+
+    async def _leave_browser(self) -> None:
+        stack, self._stack, self._client, self.gateway = self._stack, contextlib.AsyncExitStack(), None, None
+        try:
+            await asyncio.wait_for(stack.aclose(), ANSWERS_WITHIN_SECONDS)
+        except Exception:
+            log.warning("the connection to the agent's browser didn't close cleanly")
+
     async def close(self) -> None:
-        await self._stack.aclose()
+        await self._leave_browser()
         self.pool.close()
 
     # ------------------------------------------------------------------ tasks

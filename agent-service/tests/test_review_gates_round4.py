@@ -225,7 +225,9 @@ async def test_s5_a_run_that_keeps_moving_is_not_given_up(flow):
         assert ask.get("kind") == "approve_submit", ask.get("status")
     await flow.lose_the_page()
     ask = await flow.reply({"approve": True, "nonce": ask["nonce"]})
-    assert ask.get("kind") == "needs_input", f"gave up with status {ask.get('status')!r} instead of asking for the tick again"
-    await tick()
-    ask = await flow.reply({"answers": {"continue": "yes"}})
-    assert ask.get("kind") == "approve_submit"
+    # The tick went with the page. Since 24 December a consent waits on the review instead of being asked for before it.
+    assert ask.get("kind") == "approve_submit", f"gave up with status {ask.get('status')!r} instead of showing the review again"
+    assert [a["done"] for a in ask["agree"]] == [False] and not flow.sent
+    ask = await flow.reply({"approve": True, "nonce": ask["nonce"]})
+    box = next(f for f in (await flow.gateway.snapshot()).form_fields() if f.role == "checkbox")
+    assert box.checked is True and ask.get("status") == "submitted_unconfirmed", "ticked after the press, then sent (this page goes nowhere)"

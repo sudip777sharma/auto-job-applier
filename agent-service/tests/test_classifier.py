@@ -45,8 +45,8 @@ CORPUS = [
     ("I agree to the Terms and Conditions", "checkbox", FieldKind.DECLARATION, None),
     ("I declare that the information provided is true and correct", "checkbox", FieldKind.DECLARATION, None),
     ("I consent to the processing of my data", "checkbox", FieldKind.DECLARATION, None),
-    ("Gender", "combobox", FieldKind.PROTECTED_ATTRIBUTE, None),
-    ("Do you have a disability?", "combobox", FieldKind.PROTECTED_ATTRIBUTE, None),
+    ("Gender", "combobox", FieldKind.PROTECTED_ATTRIBUTE, FactKey.GENDER),
+    ("Do you have a disability?", "combobox", FieldKind.PROTECTED_ATTRIBUTE, FactKey.DISABILITY),
     ("Upload Resume", "button", FieldKind.RESUME_UPLOAD, None),
     # Must NOT be mistaken for a known fact:
     ("Years of experience with Kafka", "spinbutton", FieldKind.UNKNOWN, None),

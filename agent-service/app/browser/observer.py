@@ -127,5 +127,18 @@ def parse_console(text: str) -> HarnessEvents:
     return out
 
 
+def newer(before: list[dict], after: list[dict]) -> list[dict]:
+    """What ``after`` has that ``before`` didn't. The browser drops a tab's oldest lines, so counting them would miss new ones."""
+    seen = [json.dumps(e, sort_keys=True, default=str) for e in before]
+    out = []
+    for e in after:
+        key = json.dumps(e, sort_keys=True, default=str)
+        if key in seen:
+            seen.remove(key)
+        else:
+            out.append(e)
+    return out
+
+
 def actions_between(events: HarnessEvents, start_ms: int, end_ms: int) -> list[dict]:
     return [a for a in events.actions if isinstance(a.get("t"), (int, float)) and start_ms <= a["t"] <= end_ms]

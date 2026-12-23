@@ -27,11 +27,13 @@ from pydantic import BaseModel, Field
 
 from app.api import actions
 from app.api.runtime import Runtime
+from app.autopilot.memory import NUMBER_KEYS, typed_value
 from app.autopilot.service import Autopilot, FlowError
 from app.browser.domains import SUGGESTED, list_domains, normalize_host, set_domain
 from app.core.errors import AgentError
 from app.profile import store as pstore
-from app.profile.models import CandidateFact, FactKey, FactStatus
+from app.profile.known import everything
+from app.profile.models import CandidateFact, FactKey, FactStatus, shape_problem
 from app.rag.extract import ExtractionError
 from app.rag.store import DOCUMENT_KINDS, embed_missing, ingest_document, retrieve
 from app.skills.registry import list_skills, retire
@@ -95,7 +97,7 @@ class AutoControlIn(BaseModel):
 
 
 # The app's own pages that may be opened with the launch link.
-OWN_PAGE = re.compile(r"/|/api/jobs/\d{1,12}/resume|/api/applications/[0-9a-f]{32}/resume")
+OWN_PAGE = re.compile(r"/|/\?page=memory|/api/jobs/\d{1,12}/resume|/api/applications/[0-9a-f]{32}/resume")
 
 
 class OpenIn(BaseModel):
@@ -112,6 +114,10 @@ class DomainIn(BaseModel):
     host: str
     status: str = Field(pattern="^(approved|blocked)$")
     note: str = ""
+
+
+class ValueIn(BaseModel):
+    value: str = Field(min_length=1, max_length=4000)
 
 
 class AnswerIn(BaseModel):
@@ -282,6 +288,43 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         with conn() as c:
             pstore.approve_answer(c, body.question, body.answer, [])
         return {"saved": body.question}
+
+    # ------------------------------------------------------------------ memory: everything remembered, to see, change or forget
+
+    @app.get("/api/memory")
+    def memory() -> dict[str, Any]:
+        with conn() as c:
+            return everything(c)
+
+    @app.put("/api/memory/facts/{key}")
+    def change_fact(key: FactKey, body: ValueIn) -> dict[str, str]:
+        value = typed_value(key, body.value)
+        try:
+            if value is None:
+                raise ValueError("this one needs a single number" if key in NUMBER_KEYS else "it can't be empty")
+            fact = CandidateFact(key=key, value=value, status=FactStatus.VERIFIED, source="user:memory page")
+        except ValueError as exc:
+            raise HTTPException(422, shape_problem(key, value) or str(exc)) from exc
+        with conn() as c:
+            repo.save_fact(c, fact)
+        return {"saved": key.value}
+
+    @app.delete("/api/memory/facts/{key}")
+    def forget_fact(key: FactKey) -> dict[str, bool]:
+        with conn() as c:
+            return {"forgotten": pstore.forget_fact(c, key.value)}
+
+    @app.put("/api/memory/answers/{answer_id}")
+    def change_answer(answer_id: int, body: ValueIn) -> dict[str, bool]:
+        with conn() as c:
+            if not pstore.change_answer(c, answer_id, body.value.strip()):
+                raise HTTPException(404, "that answer is gone")
+        return {"saved": True}
+
+    @app.delete("/api/memory/answers/{answer_id}")
+    def forget_answer(answer_id: int) -> dict[str, bool]:
+        with conn() as c:
+            return {"forgotten": pstore.forget_answer(c, answer_id)}
 
     # ------------------------------------------------------------------ documents
 

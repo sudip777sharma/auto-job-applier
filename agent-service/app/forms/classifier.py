@@ -1,9 +1,10 @@
 """Deterministic form-field classification.
 
 Precision over recall: a label that does not clearly match a known pattern is
-classified UNKNOWN and goes to the user (or, later, to Qwen with the user
-confirming). A wrong fill on a job application is far more expensive than one
-extra question, so every pattern here is anchored and conservative.
+classified UNKNOWN, compared with what the user answered before, and otherwise
+asked. A wrong fill on a job application is far more expensive than one extra
+question. The short labels every form has are matched whole, here; the questions
+companies write in their own words are sorted by app/forms/topics.py.
 """
 
 from __future__ import annotations
@@ -13,17 +14,20 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from app.browser.snapshot import FormField
+from app.discovery.facts import skills_in
+from app.forms.topics import Ask, only_agrees, personal_topic, stance, subject
 from app.profile.models import FactKey
 
 
 class FieldKind(StrEnum):
     FACT = "fact"  # maps to one candidate fact
+    FROM_JOB = "from_job"  # follows from this job and what the user saved ("Have you worked here before?")
     SKILL_TOGGLE = "skill_toggle"  # checkbox labelled with a single skill
     RESUME_UPLOAD = "resume_upload"
     FREE_TEXT_QUESTION = "free_text_question"  # needs evidence-based generation + review
     CREDENTIAL = "credential"  # password, OTP, captcha: always the user's
     DECLARATION = "declaration"  # terms, consent, attestations: always the user's
-    PROTECTED_ATTRIBUTE = "protected_attribute"  # gender, caste, disability...: always the user's
+    PROTECTED_ATTRIBUTE = "protected_attribute"  # gender, caste, disability...: only what the user said, never worked out
     UNKNOWN = "unknown"
 
 
@@ -32,6 +36,7 @@ class Classification:
     kind: FieldKind
     key: FactKey | None = None
     reason: str = ""
+    ask: Ask | None = None  # FROM_JOB: what is asked
 
 
 def normalize_label(text: str) -> str:
@@ -72,7 +77,6 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
     (FactKey.PORTFOLIO_URL, r"(portfolio|personal website|website)( url| link)?"),
     (FactKey.WILLING_TO_RELOCATE, r"(are you )?willing to relocate"),
     (FactKey.DATE_OF_BIRTH, r"date of birth|dob|birth ?date"),
-    (FactKey.WORK_AUTHORIZATION, r"(work authori[sz]ation|are you (legally )?authori[sz]ed to work.*|visa status|do you require (visa )?sponsorship.*)"),
 )
 
 # "What is your notice period?" asks for the same thing as "Notice period".
@@ -97,11 +101,17 @@ _PERSONAL_DETAIL = re.compile(
     r"accomplishment|philosophy|process|expectation|reason|interest|view|opinion|thought|contribution|role|plan|idea))"
 )
 _FREE_TEXT = re.compile(
-    r"^(why|what|how|describe|tell us|explain|briefly|share|summar)|\bcover letter\b|\b(motivation|about yourself)\b"
+    r"^(why|what|how(?! (?:many|much|long|soon|often)\b)|describe|tell us|explain|briefly|share|summar)|\bcover letter\b|\b(motivation|about yourself)\b"
 )
 
 
-def classify(field: FormField, *, label_override: str | None = None) -> Classification:
+# Whole statements to agree with, offered as Yes and No: "I understand that Coinbase may use AI tools ...".
+_STATEMENT = re.compile(r"^(?:by (?:submitting|clicking|checking|selecting)\b.*\b)?i (?:agree|accept|consent|acknowledge|understand|confirm|certify|have read|read and|hereby)\b")
+# Rules for whole sentences are kept away from the text of a policy.
+_LONGEST_QUESTION = 420
+
+
+def classify(field: FormField, *, label_override: str | None = None, company: str = "") -> Classification:
     raw = label_override if label_override is not None else field.label
     label = normalize_label(raw or "")
     placeholder = normalize_label(field.placeholder or "")
@@ -111,13 +121,16 @@ def classify(field: FormField, *, label_override: str | None = None) -> Classifi
 
     text = label or placeholder
     # Safety classes are checked first and on both label and placeholder.
+    if only_agrees(field.options):
+        return Classification(FieldKind.DECLARATION, reason="the only choice is to agree")
     for candidate in filter(None, (label, placeholder)):
         if _CREDENTIAL.search(candidate):
             return Classification(FieldKind.CREDENTIAL, reason="credential or verification field")
         if _DECLARATION.search(candidate):
             return Classification(FieldKind.DECLARATION, reason="declaration or consent")
-        if _PROTECTED.search(candidate):
-            return Classification(FieldKind.PROTECTED_ATTRIBUTE, reason="protected or sensitive personal attribute")
+        personal = personal_topic(raw if candidate is label and raw else candidate)
+        if personal or _PROTECTED.search(candidate):
+            return Classification(FieldKind.PROTECTED_ATTRIBUTE, key=personal, reason="a personal question")
 
     if _RESUME.search(text) and field.role not in {"checkbox", "radio", "switch"}:
         if re.search(r"\b(upload|attach|choose)\b", text) or field.role == "button":
@@ -128,6 +141,13 @@ def classify(field: FormField, *, label_override: str | None = None) -> Classifi
             if re.fullmatch(pattern, candidate) or re.fullmatch(pattern, _ASKED_AS_QUESTION.sub("", candidate)):
                 return Classification(FieldKind.FACT, key=key, reason=f"label matched {key.value}")
 
+    if field.role not in {"checkbox", "switch"} and len(text) <= _LONGEST_QUESTION:
+        found = subject(raw or field.placeholder or "", company=company, techs=bool(skills_in(raw or "")))
+        if isinstance(found, FactKey):
+            return Classification(FieldKind.FACT, key=found, reason=f"asks for {found.value}")
+        if found is not None:
+            return Classification(FieldKind.FROM_JOB, ask=found, reason=f"asks for {found.value}")
+
     if field.role in {"checkbox", "switch"} and 0 < len(text) <= 30 and len(text.split()) <= 3:
         return Classification(FieldKind.SKILL_TOGGLE, reason="short checkbox label, treated as a skill")
 
@@ -135,3 +155,31 @@ def classify(field: FormField, *, label_override: str | None = None) -> Classifi
         return Classification(FieldKind.FREE_TEXT_QUESTION, reason="open-ended question")
 
     return Classification(FieldKind.UNKNOWN, reason="no deterministic rule matched")
+
+
+def agreement(field: FormField) -> str | None:
+    """What to choose, tick or press to agree with a declaration, or None when agreeing isn't one clear choice.
+
+    Only for the user's own yes: the review shows the whole statement, and it goes on the form after they press send.
+    """
+    if field.role in {"checkbox", "switch"}:
+        return "true"
+    if field.role in {"combobox", "listbox"}:
+        if one := only_agrees(field.options):
+            return one
+        says = {o: stance(o) for o in field.options if stance(o)}
+        yes = [o for o, s in says.items() if s == "yes"]
+        if len(yes) == 1 and _STATEMENT.search(normalize_label(field.label)):
+            return yes[0]
+    return None
+
+
+_SIGNS = re.compile(r"\b(?:type|typing|enter|sign|signing|write|provide)\b.{0,40}\b(?:name|signature)\b|\be ?signature\b|\bsignature\b")
+
+
+def signature(label: str, full_name: str | None, today: str) -> str | None:
+    """What to type where a statement is agreed to by typing one's name: "Asha Rao", or "Asha Rao, 24 Dec 2026"."""
+    text = normalize_label(label)
+    if not full_name or not _SIGNS.search(text) or re.search(r"\binitials\b", text):
+        return None
+    return f"{full_name}, {today}" if re.search(r"\bdate\b", text) else full_name

@@ -167,6 +167,13 @@ def consent_page() -> FakePage:
         El("button", "Submit application", "e9")])
 
 
+def open_page():
+    """The same form with a box that nothing the app knows can fill."""
+    page = consent_page()
+    page.elements.insert(-1, El("textbox", "Name of your first school", "e5", required=True))
+    return page
+
+
 async def test_s5_edits_and_a_restart_do_not_use_up_the_run(profile, upload_root):
     saver = InMemorySaver()
     page = consent_page()
@@ -176,30 +183,27 @@ async def test_s5_edits_and_a_restart_do_not_use_up_the_run(profile, upload_root
     for days in ("30", "45", "60"):  # the answer, then two changes from the review screen
         ask = (await graph.ainvoke(Command(resume={"answers": {"e3": days}}), cfg("t")))["__interrupt__"][0].value
         assert ask["kind"] == "approve_submit"
-    # Restart: the page comes back fresh, so the tick is gone and has to be asked for again.
+    # Restart: the page comes back fresh, so the tick is gone and has to be agreed to again.
     fresh = consent_page()
     graph = await graph_on(FakeMcp(FakePage(url="about:blank", title="", heading=None, elements=[]),
                                    pages={URL: fresh}), upload_root, without_notice(profile), saver)
     ask = (await graph.ainvoke(Command(resume={"approve": True, "nonce": ask["nonce"]}), cfg("t")))
     ask = ask["__interrupt__"][0].value
-    assert ask["kind"] == "needs_input" and any(q["label"].startswith("I agree") for q in ask["questions"])
-    fresh.find("e4").checked = True
-    ask = (await graph.ainvoke(Command(resume={"answers": {"continue": "yes"}}), cfg("t")))["__interrupt__"][0].value
-    assert ask["kind"] == "approve_submit"
+    assert ask["kind"] == "approve_submit" and [a["done"] for a in ask["agree"]] == [False] and not fresh.find("e4").checked
 
 
 async def test_s5_a_round_that_changes_nothing_still_counts(profile, upload_root):
-    graph = await graph_on(FakeMcp(consent_page()), upload_root, without_notice(profile), InMemorySaver())
+    graph = await graph_on(FakeMcp(open_page()), upload_root, without_notice(profile), InMemorySaver())
     result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
     asked = 0
     while "__interrupt__" in result and asked < 10:
         asked += 1
-        result = await graph.ainvoke(Command(resume={"answers": {"e3": "60"}}), cfg("t"))  # never ticks the box
+        result = await graph.ainvoke(Command(resume={"answers": {"e3": "60"}}), cfg("t"))  # never says the other one
     assert result["status"] == "stuck" and asked <= 6
 
 
 async def test_s5_new_answers_each_time_keep_the_run_going(profile, upload_root):
-    graph = await graph_on(FakeMcp(consent_page()), upload_root, without_notice(profile), InMemorySaver())
+    graph = await graph_on(FakeMcp(open_page()), upload_root, without_notice(profile), InMemorySaver())
     result = await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t"))
     for n in range(8):  # more rounds than MAX_FILL_ROUNDS, each with something new
         result = await graph.ainvoke(Command(resume={"answers": {"e3": str(30 + n)}}), cfg("t"))
@@ -235,18 +239,19 @@ def test_other_facts_are_not_given_a_scheme():
     assert fact.value == "example.com"
 
 
-async def test_a_consent_can_be_given_in_the_panel_and_only_there(profile, upload_root):
-    """The user pressed Continue four times without finding the box in the other window (24 Dec). The panel now asks for
-    the consent itself: it is ticked only on the user's own press, and an ordinary answer never ticks it."""
-    graph = await graph_on(FakeMcp(consent_page()), upload_root, profile, InMemorySaver())
+async def test_a_consent_before_the_next_step_is_given_in_the_panel_and_only_there(profile, upload_root):
+    """The user pressed Continue four times without finding the box in the other window (24 Dec). On a step that ends with
+    Next the site wants the consent now, so the panel asks for it: only the user's own press ticks it."""
+    page = consent_page()
+    page.elements[-1] = El("button", "Next", "e9")
+    graph = await graph_on(FakeMcp(page, harness=True), upload_root, profile, InMemorySaver())
     ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
     q = next(q for q in ask["questions"] if q["label"].startswith("I agree"))
     assert q["outcome"] == "user_only" and q["kind"] == "declaration" and q["proposed"] is None
     ask = (await graph.ainvoke(Command(resume={"answers": {q["ref"]: "true"}}), cfg("t")))["__interrupt__"][0].value
-    assert ask["kind"] == "needs_input", "an ordinary answer must not tick a consent"
+    assert ask["kind"] == "needs_input" and not page.find("e4").checked, "an ordinary answer must not tick a consent"
     for _ in range(6):  # pressing Continue without agreeing never ends the run; the panel says it is still open
         ask = (await graph.ainvoke(Command(resume={"answers": {}, "by_user": True}), cfg("t")))["__interrupt__"][0].value
     assert ask["kind"] == "needs_input" and ask["again"]
     ask = (await graph.ainvoke(Command(resume={"declared": {q["ref"]: "true"}}), cfg("t")))["__interrupt__"][0].value
-    assert ask["kind"] == "approve_submit", ask.get("questions")
-    assert next(f for f in ask["filled"] if f["label"].startswith("I agree"))["source"] == "user:declared"
+    assert page.find("e4").checked and [x["outcome"] for x in ask["questions"]] == ["confirm_next"]

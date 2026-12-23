@@ -74,7 +74,7 @@ def require_all(schema: Any) -> Any:
 
 # What the panel says while the model works on each task.
 THINKING = {"analyze_job": "Thinking: job skills", "classify_fields": "Thinking: what boxes mean",
-            "pick_resume_lines": "Thinking: best resume lines", "generate_answer": "Writing an answer",
+            "pick_resume_lines": "Thinking: best resume lines", "pick_choice": "Thinking: best choice", "generate_answer": "Writing an answer",
             "extract_procedure": "Learning your steps"}
 
 

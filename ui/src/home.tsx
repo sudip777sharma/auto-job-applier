@@ -142,7 +142,19 @@ export function Now({ s }: { s: AutoState }) {
     {d && <time>{secs(s.now - d.started)}</time>}</p>;
 }
 
-// Consent boxes and personal questions. Only the user's own press answers them; nothing is ticked beforehand or kept.
+// What pressing send also agrees to, word for word. It goes on the form only after that press.
+export function Statements({ list }: { list?: Interrupt["agree"] }) {
+  if (!list?.length) return null;
+  return (
+    <div className="statements">
+      <p className="what">Sending also agrees to {list.length === 1 ? "this" : `these ${list.length}`}</p>
+      <ul>{list.map((a, i) => <li key={i}>{a.label}{a.value && a.value !== "true" && <> <b>{a.value}</b></>}
+        {a.done && <span className="soft"> Already on the form.</span>}</li>)}</ul>
+    </div>
+  );
+}
+
+// Consent boxes and personal questions. Only the user's own press answers them; nothing is ticked beforehand.
 export function OwnAnswer({ q, value, set }: { q: Question; value: string; set: (v: string) => void }) {
   if (q.role === "checkbox" || q.role === "switch")
     return <div className="agree"><button type="button" aria-pressed={value === "true"} onClick={() => set(value === "true" ? "" : "true")}>
@@ -155,6 +167,7 @@ export function OwnAnswer({ q, value, set }: { q: Question; value: string; set: 
       <option value="">Choose</option>{q.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>;
   return <input id={`own-${q.ref}`} aria-label={q.label} type="text" value={value} onChange={(e) => set(e.target.value)} />;
 }
+export const sendLabel = (it: Interrupt) => ((it.agree ?? []).length > 0 ? "Agree and send" : it.submit_label || "Submit");
 export const own = (q: Question) => q.outcome === "user_only" && (q.kind === "declaration" || q.kind === "personal");
 // The answers in two parts: ordinary ones, and the user's own consents and personal answers.
 export function split(questions: Question[], values: Record<string, string>) {
@@ -204,7 +217,9 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
         if (own(q))
           return <div className="q" key={q.ref}><label>{label}</label>
             <div className="soft">{it.again ? "This is still open on the form. " : ""}{q.reason}.</div>
-            <OwnAnswer q={q} value={values[q.ref]} set={(v) => setValues({ ...values, [q.ref]: v })} /></div>;
+            <OwnAnswer q={q} value={values[q.ref]} set={(v) => setValues({ ...values, [q.ref]: v })} />
+            {q.memory && <label className="keep"><input type="checkbox" checked={!!keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
+              Remember this for every form. It stays on this computer</label>}</div>;
         if (q.outcome === "user_only" || q.outcome === "upload")
           return <div className="q" key={q.ref}><label>{label}</label>
             <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser: the separate Chrome window this app opened for applying, not your usual browser. Every page in it shows \"Agent browser\" at the bottom-left. Then press Continue."}</div></div>;
@@ -225,13 +240,14 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
                 ? <textarea id={`q-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)} />
                 : <input id={`q-${q.ref}`} type="text" value={values[q.ref]} onChange={(e) => set(e.target.value)} />}
             {q.outcome === "needs_generation" && <div className="warn">Your resume doesn't say enough to write this one, so it needs your words.</div>}
-            {q.outcome === "needs_approval" && <div className="warn">This is sensitive. It is filled only for this application.</div>}
+            {q.outcome === "needs_approval" && <div className="warn">Check this one: {q.reason}.</div>}
+            {q.saved && <div className="warn">You saved {q.saved}, but this form doesn't offer that.</div>}
             {q.outcome === "needs_user" && q.proposed && <div className="warn">This is {q.reason}.</div>}
             {q.outcome === "verification_failed" && <div className="warn">{q.reason}</div>}
             <Sources claims={q.claims} />
             {q.memory && (
               <label className="keep"><input type="checkbox" checked={keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
-                {q.memory.sensitive ? "Save this. It will still ask you each time before using it." : "Remember this for next time"}</label>
+                Remember this for next time</label>
             )}
           </div>
         );
@@ -266,6 +282,7 @@ function Review({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (
                     <div className="warn">Drafted for you from your resume. Change anything that isn't true.</div>
                     <Sources claims={it.generated?.[f.ref]?.claims} /></>
                 : f.value}
+              {f.check && <div className="warn">{f.check}</div>}
               {unsure.has(f.ref) && f.source !== "generated:confirmed" && <div className="warn">The model guessed what this field is. Check it.</div>}
             </td>
           </tr>
@@ -274,10 +291,11 @@ function Review({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (
       </tbody></table>
       {(it.on_page ?? []).length > 0 && <p className="soft">Already on the page, not typed by the agent: {it.on_page!.map((x) => `${x.label}: ${x.value ?? ""}`).join(", ")}</p>}
       {(it.empty ?? []).length > 0 && <p className="warn">Left empty: {it.empty!.map((x) => x.label || x.role).join(", ")}</p>}
+      <Statements list={it.agree} />
       <div className="row">
         {Object.keys(changed).length > 0
           ? <button className="primary" disabled={busy} onClick={() => go({ edits: changed })}>Type my changes and review again</button>
-          : <button className="primary" disabled={busy} onClick={() => go({ approve: true })}>{it.submit_label || "Submit"}</button>}
+          : <button className="primary" disabled={busy} onClick={() => go({ approve: true })}>{sendLabel(it)}</button>}
         <button disabled={busy} onClick={() => go({ approve: false })}>Don't send</button>
       </div>
     </section>

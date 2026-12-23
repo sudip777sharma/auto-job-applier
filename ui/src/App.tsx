@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Home, PracticeJob } from "./home";
 import { Island } from "./island";
+import { Memory } from "./memory";
 import { Documents, Profile } from "./profile";
 import { ApplicationPanel, Jobs } from "./jobs";
 import { Domains, Health, Skills, Tracker } from "./admin";
 
-const TABS = ["Status", "Profile", "Documents", "Jobs", "Application", "Tracker", "Skills", "Domains"] as const;
+const TABS = ["Memory", "Status", "Profile", "Documents", "Jobs", "Application", "Tracker", "Skills", "Domains"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
@@ -15,7 +16,8 @@ export default function App() {
 }
 
 function Tabs() {
-  const [tab, setTab] = useState<Tab | "Home">("Home");
+  // The island opens this page at the Memory tab (/?page=memory).
+  const [tab, setTab] = useState<Tab | "Home">(() => (new URLSearchParams(location.search).get("page") === "memory" ? "Memory" : "Home"));
   const [taskId, setTaskId] = useState<string | null>(() => localStorage.getItem("aja.task"));
 
   const openTask = (id: string) => {
@@ -34,6 +36,7 @@ function Tabs() {
       </header>
       <main>
         {tab === "Home" && <Home onDetails={() => setTab("Status")} />}
+        {tab === "Memory" && <Memory />}
         {tab === "Status" && <><Health /><PracticeJob /></>}
         {tab === "Profile" && <Profile />}
         {tab === "Documents" && <Documents />}

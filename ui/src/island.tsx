@@ -5,8 +5,8 @@
 // It is the product's own page, never inside a job site. Text from job pages goes in as React text.
 // Nothing is sent to an employer from here except by the submit button on the review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, ApiError, Interrupt, Question } from "./api";
-import { AutoState, Jobs, NEXT_CHOICES, Now, own, OwnAnswer, Results, secs, Sources, split } from "./home";
+import { api, ApiError, Filled, Interrupt, Question } from "./api";
+import { AutoState, Jobs, NEXT_CHOICES, Now, own, OwnAnswer, Results, secs, sendLabel, Sources, split, Statements } from "./home";
 import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES, yesOrNo } from "./island-logic";
 
 declare global {
@@ -154,7 +154,7 @@ function Start({ send, busy }: { send: Send; busy: boolean }) {
       <input type="text" placeholder="Paste a job link" aria-label="Job link" value={url}
         onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
       {url.trim() && <button className="go" disabled={busy} onClick={go}>Start</button>}
-      <p className="soft"><button className="link" onClick={() => void send("/api/open", { to: "/" })}>Open my profile</button></p>
+      <p className="soft"><button className="link" onClick={() => void send("/api/open", { to: "/?page=memory" })}>What I remember about you</button></p>
     </div>
   );
 }
@@ -229,18 +229,23 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
   const name = (q: Question) => q.label.replace(/[*\u2731]/g, "").trim() || "A box without a name";
   const again = it.again ? "This is still open on the form. " : "";
 
-  if (own(screen[0]))
+  if (own(screen[0])) {
+    const kept = screen.filter((q) => q.memory);
     return <div className="ask">{head}
       {screen.map((q) => <div className="mine" key={q.ref}><p className="what">{name(q)}</p>
-        <OwnAnswer q={q} value={values[q.ref]} set={put(q)} /></div>)}
-      <p className="soft">{again}{screen.some((q) => q.kind === "declaration")
-        ? "The form asks you to agree. I do it only when you say so here, and never remember it."
-        : "Personal. Used for this form only, and never saved."}</p>{foot}</div>;
+        <OwnAnswer q={q} value={values[q.ref]} set={put(q)} />
+        {q.saved && <p className="warn">You saved {q.saved}, but this form doesn't offer that.</p>}</div>)}
+      {kept.length > 0 && <label className="keep"><input type="checkbox" checked={kept.every((q) => keep[q.ref])}
+        onChange={(e) => setKeep({ ...keep, ...Object.fromEntries(kept.map((q) => [q.ref, e.target.checked])) })} />
+        <span>Remember {kept.length === 1 ? "this" : "these"} for every form. {kept.length === 1 ? "It stays" : "They stay"} on this computer.</span></label>}
+      {(again || screen.some((q) => q.kind === "declaration")) && <p className="soft">{again}{screen.some((q) => q.kind === "declaration")
+        ? "I agree to something only when you say so here, and never remember it." : ""}</p>}{foot}</div>;
+  }
   if (confirming)
     return <div className="ask">{head}<p className="what">Are these still right?</p>
       {screen.map((q) => <div className="known" key={q.ref}><label htmlFor={`a-${q.ref}`}>{name(q)}</label>
-        <Control q={q} value={values[q.ref]} set={put(q)} /></div>)}
-      <p className="soft">From earlier forms. Change what isn't true for this company.</p>{foot}</div>;
+        <Control q={q} value={values[q.ref]} set={put(q)} />
+        <span className="soft">{sentence(q.reason)}</span></div>)}{foot}</div>;
 
   const q = screen[0];
   if (q.outcome === "user_only" || q.outcome === "upload")
@@ -253,49 +258,64 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
       {(q.outcome === "confirm_next" || q.outcome === "use_skill" || q.outcome === "verification_failed" || q.tell) && <p className="warn">{q.reason}.</p>}
       <Control key={q.ref} q={q} value={values[q.ref]} set={put(q)} enter={next} />
       {q.outcome === "needs_generation" && <p className="warn">Your resume doesn't cover this, so it needs your words.</p>}
-      {q.outcome === "needs_approval" && <p className="warn">This is sensitive. It is filled only for this application.</p>}
+      {q.outcome === "needs_approval" && <p className="warn">Check this one: {q.reason}.</p>}
+      {q.saved && <p className="warn">You saved {q.saved}, but this form doesn't offer that.</p>}
       {q.outcome === "needs_user" && q.proposed && <p className="warn">This is {q.reason}.</p>}
       <Sources claims={q.claims} />
       {q.memory && (
         <label className="keep"><input type="checkbox" checked={!!keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
-          {q.memory.sensitive ? "Save this. I'll still ask before using it." : "Remember this for next time"}</label>
+          Remember this for next time</label>
       )}
       {foot}
     </div>
   );
 }
 
-// Every value, drafted answers editable, and nothing sent until the submit button here is pressed.
+const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : "");
+
+// Every value, and nothing sent until the button here is pressed. What the app picked, reused or finds sensitive comes
+// first. Any value can be changed here, and the change is remembered for the next form.
 function Review({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
-  const drafted = (it.filled ?? []).filter((f) => f.source === "generated:confirmed");
+  const filled = it.filled ?? [];
+  const drafted = (f: Filled) => f.source === "generated:confirmed";
   const unsure = new Set((it.uncertain ?? []).map((u) => u.ref));
-  const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(drafted.map((f) => [f.ref, f.value])));
-  const changed = Object.fromEntries(drafted.filter((f) => edits[f.ref] !== f.value).map((f) => [f.ref, edits[f.ref]]));
+  const [edits, setEdits] = useState<Record<string, string>>(() => Object.fromEntries(filled.filter(drafted).map((f) => [f.ref, f.value])));
+  const changed = Object.fromEntries(filled.filter((f) => (edits[f.ref] ?? "").trim() && edits[f.ref] !== f.value).map((f) => [f.ref, edits[f.ref]]));
+  const first = filled.filter((f) => f.check), rest = filled.filter((f) => !f.check);
+  const agreeing = (it.agree ?? []).length;
+  const set = (f: Filled) => (v: string) => setEdits({ ...edits, [f.ref]: v });
+  const row = (f: Filled) => (
+    <div key={f.ref} className={drafted(f) ? "written" : ""}>
+      <dt>{f.label.replace(/[*\u2731]/g, "").trim() || "A box without a name"}</dt>
+      <dd>{drafted(f)
+        ? <><textarea aria-label={f.label} value={edits[f.ref]} onChange={(e) => set(f)(e.target.value)} />
+            <span className="warn">Drafted from your resume. Change anything that isn't true.</span>
+            <Sources claims={it.generated?.[f.ref]?.claims} /></>
+        : f.ref in edits
+          ? <Control q={{ ref: f.ref, label: f.label, role: f.role ?? "textbox", options: f.options ?? [], outcome: "needs_user", reason: "", proposed: f.value }}
+              value={edits[f.ref]} set={set(f)} />
+          : <>{f.value} {!f.source.startsWith("user:agreed") && <button className="link" onClick={() => set(f)(f.value)}>Change</button>}</>}
+        {f.check && <span className="soft why">{f.check}</span>}
+        {unsure.has(f.ref) && !drafted(f) && <span className="warn"> I guessed what this box is for. Check it.</span>}</dd>
+    </div>
+  );
   return (
     <div className="review">
-      <p className="soft">{(it.filled ?? []).length + (it.resume?.file ? 1 : 0)} things go in. Scroll to check them all.</p>
+      <p className="soft">{filled.length + (it.resume?.file ? 1 : 0)} things go in{agreeing > 0 ? `, and sending agrees to ${agreeing === 1 ? "one statement" : `${agreeing} statements`}` : ""}. Scroll to check them all.</p>
+      {first.length > 0 && <><p className="what">Look at these first</p><dl className="slip first">{first.map(row)}</dl><p className="what">The rest</p></>}
       <dl className="slip">
-        {(it.filled ?? []).map((f) => (
-          <div key={f.ref} className={f.source === "generated:confirmed" ? "written" : ""}>
-            <dt>{f.label.replace(/[*\u2731]/g, "").trim() || "A box without a name"}</dt>
-            <dd>{f.source === "generated:confirmed"
-              ? <><textarea aria-label={f.label} value={edits[f.ref]} onChange={(e) => setEdits({ ...edits, [f.ref]: e.target.value })} />
-                  <span className="warn">Drafted from your resume. Change anything that isn't true.</span>
-                  <Sources claims={it.generated?.[f.ref]?.claims} /></>
-              : f.value}
-              {unsure.has(f.ref) && f.source !== "generated:confirmed" && <span className="warn"> I guessed what this box is for. Check it.</span>}</dd>
-          </div>
-        ))}
+        {rest.map(row)}
         <div><dt>Resume</dt><dd>{it.resume?.file ?? "Not attached"}{it.resume?.file && <> <button className="link"
           onClick={() => void send("/api/open", { to: `/api/applications/${it.task_id}/resume` })}>See it</button></>}
           {it.resume?.ordered && <span className="soft"> Your words, in order for this job.</span>}</dd></div>
       </dl>
       {(it.empty ?? []).length > 0 && <p className="warn">Left empty: {it.empty!.map((x) => x.label || x.role).join(", ")}</p>}
+      <Statements list={it.agree} />
       <div className="row">
         <button className="other" disabled={busy} onClick={() => send("/api/auto/reply", { approve: false })}>Don't send</button>
         {Object.keys(changed).length > 0
           ? <button className="go" disabled={busy} onClick={() => send("/api/auto/reply", { edits: changed })}>Type my changes</button>
-          : <button className="go" disabled={busy} onClick={() => send("/api/auto/reply", { approve: true })}>{it.submit_label || "Submit"}</button>}
+          : <button className="go" disabled={busy} onClick={() => send("/api/auto/reply", { approve: true })}>{sendLabel(it)}</button>}
       </div>
     </div>
   );

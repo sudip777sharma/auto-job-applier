@@ -124,13 +124,44 @@ def normalize_question(q: str) -> str:
     return re.sub(r"\s+", " ", q).strip()
 
 
-def approve_answer(conn: psycopg.Connection, question: str, answer: str, evidence: list[dict]) -> None:
-    conn.execute(
-        """INSERT INTO approved_answers (question_norm, question, answer, evidence) VALUES (%s, %s, %s, %s)
-           ON CONFLICT (question_norm) DO UPDATE SET answer = EXCLUDED.answer, evidence = EXCLUDED.evidence,
-               approved_at = now()""",
-        (normalize_question(question), question, answer, Jsonb(evidence)))
+def approve_answer(conn: psycopg.Connection, question: str, answer: str, evidence: list[dict], *, options: list[str] | None = None,
+                   company: str = "", source: str = "user") -> None:
+    """Keep an answer under its question. What it said before is kept too, as history."""
+    norm = normalize_question(question)
+    with conn.transaction():
+        conn.execute("""INSERT INTO answer_history (question_norm, answer, answered_at)
+                        SELECT question_norm, answer, approved_at FROM approved_answers WHERE question_norm = %s AND answer <> %s""", (norm, answer))
+        conn.execute(
+            """INSERT INTO approved_answers (question_norm, question, answer, evidence, options, company, source) VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (question_norm) DO UPDATE SET answer = EXCLUDED.answer, evidence = EXCLUDED.evidence, options = EXCLUDED.options,
+                   company = EXCLUDED.company, source = EXCLUDED.source, approved_at = now()""",
+            (norm, question, answer, Jsonb(evidence), Jsonb(list(options or [])[:40]), company, source))
     conn.commit()
+
+
+def change_answer(conn: psycopg.Connection, answer_id: int, answer: str) -> bool:
+    """The user corrected a remembered answer on the Memory page."""
+    row = conn.execute("SELECT question, options, company FROM approved_answers WHERE id = %s", (answer_id,)).fetchone()
+    if row is None:
+        return False
+    approve_answer(conn, row["question"], answer, [], options=row["options"], company=row["company"])
+    return True
+
+
+def forget_answer(conn: psycopg.Connection, answer_id: int) -> bool:
+    """Gone for good: the answer, and what it said before."""
+    row = conn.execute("DELETE FROM approved_answers WHERE id = %s RETURNING question_norm", (answer_id,)).fetchone()
+    if row:
+        conn.execute("DELETE FROM answer_history WHERE question_norm = %s", (row["question_norm"],))
+    conn.commit()
+    return row is not None
+
+
+def forget_fact(conn: psycopg.Connection, key: str) -> bool:
+    """Gone for good, with its history. The next form that needs it asks."""
+    gone = conn.execute("DELETE FROM candidate_facts WHERE key = %s", (key,)).rowcount
+    conn.commit()
+    return gone > 0
 
 
 def has_approved_answer(conn: psycopg.Connection, question: str) -> bool:

@@ -1,0 +1,48 @@
+- generic [active] [ref=e1]:
+  - heading "SDE II" [level=2] [ref=e2]
+  - generic [ref=e10]:
+    - heading "Basic Details" [level=4] [ref=e11]
+    - list [ref=e12]:
+      - listitem [ref=e20]:
+        - generic [ref=e21]:
+          - text: Current CTC
+          - generic [ref=e22]: ✱
+        - textbox "Type your response" [ref=e23]
+      - listitem [ref=e30]:
+        - generic [ref=e31]:
+          - text: Expected CTC
+          - generic [ref=e32]: ✱
+        - textbox [ref=e33]
+  - generic [ref=e40]:
+    - heading "Screening" [level=4] [ref=e41]
+    - list [ref=e42]:
+      - listitem [ref=e50]:
+        - generic [ref=e51]:
+          - text: Current CTC
+          - generic [ref=e52]: ✱
+        - textbox [ref=e53]
+      - listitem [ref=e60]:
+        - generic [ref=e61]:
+          - text: Expected CTC
+          - generic [ref=e62]: ✱
+        - combobox [ref=e63]:
+          - option "Select..." [selected]
+          - option "< 10 LPA"
+          - option "10 - 15 LPA"
+          - option "15 - 20 LPA"
+      - listitem [ref=e70]:
+        - generic [ref=e71]:
+          - text: Notice Period
+          - generic [ref=e72]: ✱
+        - combobox [ref=e73]:
+          - option "Select..." [selected]
+          - option "Immediate Joiner"
+          - option "15 - 30 days"
+          - option "60 days"
+      - listitem [ref=e80]:
+        - generic [ref=e81]: Name
+        - textbox "Name" [ref=e82]
+      - listitem [ref=e90]:
+        - generic [ref=e91]: Name
+        - textbox "Name" [ref=e92]
+  - button "Submit application" [ref=e99]
