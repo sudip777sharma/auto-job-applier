@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Acme - SDE I</title>
+<!-- A made-up company's form with the layout of a real Lever form: its own questions are loose text beside boxes without a name. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:24px auto}ul{list-style:none;padding:0}.application-question{margin:14px 0}
+.application-label{display:block;margin-bottom:4px}input[type=text],input[type=email],textarea{width:100%;padding:8px;box-sizing:border-box}
+.invisible-resume-upload{position:absolute;left:0;top:0;width:180px;height:36px;opacity:0;cursor:pointer}.visible-resume-upload{position:relative;display:inline-block;border:1px solid #888;padding:8px 14px;height:20px}
+.dropdown-results{border:1px solid #aaa}.dropdown-results div{padding:6px;cursor:pointer}</style></head>
+<body>
+<h2>SDE I</h2><div>Bangalore, India</div><div>Engineering – Backend /</div>
+<form id="application-form" method="post" enctype="multipart/form-data" action="/sent">
+<div class="section"><h4>Submit your application</h4><ul>
+<li class="application-question"><label><div class="application-label">Which location are you applying for?</div></label><div class="application-field"><select name="opportunityLocationId"><option value="">Select...</option><option>Bengaluru</option><option>India</option></select></div></li>
+<li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><a href="#" class="visible-resume-upload"><span class="default-label">ATTACH RESUME/CV</span><span class="filename"></span><input type="file" name="resume" id="resume-upload-input" class="invisible-resume-upload" required></a></div></label></li>
+<li class="application-question"><label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" name="name" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input type="email" name="email" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Phone <span class="required">✱</span></div><div class="application-field"><input type="text" name="phone" required></div></label></li>
+<li class="application-question"><label><div class="application-label">Current location</div><div class="application-field"><input type="text" name="location" id="location-input" autocomplete="off"><input type="hidden" name="selectedLocation" id="selected-location"><div class="dropdown-container" hidden><div class="dropdown-results"></div></div></div></label></li>
+<li class="application-question"><label><div class="application-label">Current company <span class="required">✱</span></div><div class="application-field"><input type="text" name="org" required></div></label></li>
+</ul></div>
+<div class="section"><h4>Links</h4><ul><li class="application-question"><label><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]"></div></label></li></ul></div>
+<div class="section"><h4>Basic Details</h4><ul>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">Current CTC<span class="required">✱</span></div></div><div class="application-field"><textarea name="cards[a][field0]" placeholder="Type your response" required></textarea></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">Notice Period<span class="required">✱</span></div></div><div class="application-field"><input type="text" name="cards[a][field1]" required></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">This is a 5 day work from office. Would that be comfortable for you?<span class="required">✱</span></div></div><div class="application-field"><input type="text" name="cards[a][field2]" required></div></div></li>
+<li class="application-question custom-question"><div><div class="application-label"><div class="text">How many years of experience in Java do you have?<span class="required">✱</span></div></div><div class="application-field"><ul>
+<li><label><input type="radio" name="cards[a][field3]" value="0" required><span>0 - 1 years of experience</span></label></li><li><label><input type="radio" name="cards[a][field3]" value="1"><span>1 - 2 years of experience</span></label></li><li><label><input type="radio" name="cards[a][field3]" value="2"><span>2 - 3 years of experience</span></label></li></ul></div></div></li>
+</ul></div>
+<div class="section"><h4>Next Step Confirmation</h4><ul><li class="application-question custom-question"><div><div class="application-label"><div class="text">Stay Connected | Please add no-reply@acme.example to your safe sender list.<span class="required">✱</span></div></div><div class="application-field"><ul><li><label><input type="checkbox" name="cards[b][field0]" value="ok" required><span>I understand that next steps will be sent via email and I have marked the sender addresses above as safe.</span></label></li></ul></div></div></li></ul></div>
+<button type="button" id="btn-submit" class="postings-btn">Submit application</button>
+</form>
+<script>
+const q = (s) => document.querySelector(s);
+q("#resume-upload-input").addEventListener("change", (e) => { q(".filename").textContent = " " + e.target.files[0].name; q(".default-label").textContent = "Success!"; });
+q("#location-input").addEventListener("input", (e) => {
+  const box = q(".dropdown-container"), list = q(".dropdown-results"); q("#selected-location").value = "";
+  setTimeout(() => { list.innerHTML = ""; for (const c of ["Bengaluru, Karnataka, India", "Pune, Maharashtra, India", "Hyderabad, Telangana, India"]) {
+    const d = document.createElement("div"); d.className = "dropdown-location"; d.textContent = c;
+    d.addEventListener("click", () => { q("#location-input").value = c; q("#selected-location").value = c; box.hidden = true; }); list.append(d); }
+    box.hidden = !e.target.value; }, 300);
+});
+q("#btn-submit").addEventListener("click", () => { const f = q("#application-form"); if (f.reportValidity()) { document.body.innerHTML = "<h1>Application submitted!</h1><p>Thank you for applying.</p>"; } });
+</script></body></html>

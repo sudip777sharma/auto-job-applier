@@ -211,6 +211,25 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
     return False, observed, "picked an option but the page doesn't show it as selected", ()
 
 
+async def _press_choices(gateway: BrowserGateway, actions: list[FillAction], report: "FillReport") -> None:
+    """Yes or No as two buttons. The page can send nothing while they are pressed."""
+    if not actions:
+        return
+    armed = await gateway.arm_barrier()
+    try:
+        for a in actions:
+            if not armed:
+                report.field_errors[a.ref] = "I couldn't make sure that this button sends nothing. Please press it yourself"
+                continue
+            try:
+                await gateway.click(a.ref, a.label or "choice")
+            except (ToolCallFailed, PolicyViolation) as exc:
+                report.field_errors[a.ref] = f"couldn't press it: {str(exc)[:120]}"
+        await gateway.settle(0.3)
+    finally:
+        await gateway.release_barrier()
+
+
 def parent_texts(node) -> list[str]:
     out: list[str] = []
     for n in node.walk():
@@ -255,7 +274,9 @@ async def fill_known_fields(
             break
         custom = [a for a in pending if _is_custom_dropdown(by_ref.get(a.ref), a)]
         native = [a for a in pending if a not in custom]
-        await _fill_native(gateway, native, report)
+        pressed = [a for a in native if a.ref in by_ref and by_ref[a.ref].button]
+        await _fill_native(gateway, [a for a in native if a not in pressed], report)
+        await _press_choices(gateway, pressed, report)
         final: list[Mismatch] = []
         for a in custom:  # one at a time, after the batch, each isolated
             ok, observed, why, choices = await _pick_custom_option(gateway, a, _chooser(a, profile))

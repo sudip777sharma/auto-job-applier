@@ -1,0 +1,101 @@
+- generic [active] [ref=e15]:
+  - link "Acme logo" [ref=e18]:
+    - /url: https://jobs.lever.co/acme
+  - generic [ref=e21]:
+    - generic [ref=e23]:
+      - heading "SDE I" [level=2] [ref=e24]
+      - generic [ref=e25]:
+        - generic [ref=e26]: Bangalore, India
+        - generic [ref=e27]: Engineering – Backend /
+        - generic [ref=e28]: Full time /
+        - generic [ref=e29]: On-site
+    - generic [ref=e31]:
+      - generic [ref=e32]:
+        - heading "Submit your application" [level=4] [ref=e33]
+        - list [ref=e34]:
+          - listitem [ref=e35]:
+            - generic [ref=e36]: LinkedIn profile
+            - generic [ref=e38]:
+              - button "Loading..." [ref=e39]
+              - paragraph [ref=e45]:
+                - text: Authorize sharing of selected
+                - text: LinkedIn profile details to
+                - text: auto-complete this form.
+                - link "Learn more" [ref=e46]:
+                  - /url: https://www.linkedin.com/help/linkedin/answer/a507542/
+          - listitem [ref=e47]:
+            - generic [ref=e48]:
+              - generic [ref=e49]:
+                - text: Resume/CV
+                - generic [ref=e50]: ✱
+              - link "ATTACH RESUME/CV Resume/CV ✱" [ref=e52]:
+                - /url: "#"
+                - img [ref=e53]
+                - generic [ref=e55]: ATTACH RESUME/CV
+                - button "Resume/CV ✱ ATTACH RESUME/CV" [ref=e56]
+          - listitem [ref=e57]:
+            - generic [ref=e58]:
+              - generic [ref=e59]:
+                - text: Full name
+                - generic [ref=e60]: ✱
+              - textbox "Full name ✱" [ref=e62]
+          - listitem [ref=e63]:
+            - generic [ref=e64]:
+              - generic [ref=e65]:
+                - text: Email
+                - generic [ref=e66]: ✱
+              - textbox "Email ✱" [ref=e68]
+          - listitem [ref=e69]:
+            - generic [ref=e70]:
+              - generic [ref=e71]:
+                - text: Phone
+                - generic [ref=e72]: ✱
+              - textbox "Phone ✱" [ref=e74]
+          - listitem [ref=e75]:
+            - generic [ref=e76]:
+              - generic [ref=e77]: Current location
+              - textbox "Current location" [ref=e79]
+          - listitem [ref=e80]:
+            - generic [ref=e81]:
+              - generic [ref=e82]:
+                - text: Current company
+                - generic [ref=e83]: ✱
+              - textbox "Current company ✱" [ref=e85]
+      - generic [ref=e86]:
+        - heading "Links" [level=4] [ref=e87]
+        - list [ref=e88]:
+          - listitem [ref=e89]:
+            - generic [ref=e90]:
+              - generic [ref=e91]: LinkedIn URL
+              - textbox "LinkedIn URL" [ref=e93]
+      - generic [ref=e94]:
+        - heading "Basic Details" [level=4] [ref=e95]
+        - list [ref=e96]:
+          - listitem [ref=e97]:
+            - generic [ref=e98]:
+              - generic [ref=e100]:
+                - text: Current CTC
+                - generic [ref=e101]: ✱
+              - textbox "Type your response" [ref=e103]
+          - listitem [ref=e104]:
+            - generic [ref=e105]:
+              - generic [ref=e107]:
+                - text: Expected CTC
+                - generic [ref=e108]: ✱
+              - textbox [ref=e110]
+          - listitem [ref=e111]:
+            - generic [ref=e112]:
+              - generic [ref=e114]:
+                - text: Notice Period
+                - generic [ref=e115]: ✱
+              - textbox [ref=e117]
+          - listitem [ref=e118]:
+            - generic [ref=e119]:
+              - generic [ref=e121]:
+                - text: This is a 5 day work from office from HSR Layout, BLR. Would that be comfortable for you?
+                - generic [ref=e122]: ✱
+              - textbox [ref=e124]
+      - button "Submit application" [ref=e126]
+  - generic [ref=e128]:
+    - link "Jobs powered by Lever logo" [ref=e133]:
+      - /url: https://www.lever.co/job-seeker-support/

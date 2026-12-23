@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Backend Engineer @ Acme</title>
+<!-- A made-up company's form with the layout of a real Ashby form: it appears a moment after the page, has a second box
+     that only reads a resume to fill other boxes, and asks yes-or-no questions with two buttons. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:24px auto}.f{margin:16px 0}label.t{display:block;margin-bottom:4px}input[type=text],input[type=email],input[type=tel]{width:100%;padding:8px;box-sizing:border-box}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}._yesno_1 button{padding:8px 24px;border:1px solid #999;background:#fff}._yesno_1 button._active_9{background:#223;color:#fff}fieldset{border:0;padding:0}</style></head>
+<body><div id="root"><h1>Backend Engineer</h1><h2>Location</h2><p>Bengaluru</p>
+<div role="tablist"><button role="tab">Overview</button><button role="tab" aria-selected="true">Application</button></div>
+<div role="tabpanel" aria-label="Application" id="panel"><p>Fetching application form</p></div></div>
+<script>
+const HTML = `
+<div><input type="file" tabindex="-1"><div><h3>Autofill from resume</h3><p>Upload your resume here to autofill key application fields.</p><button type="button" id="auto">Upload file</button></div></div>
+<div class="f"><label class="t" for="n">Name*</label><input type="text" id="n" name="_systemfield_name" placeholder="Type here..." required></div>
+<div class="f"><label class="t" for="e">Email*</label><input type="email" id="e" name="_systemfield_email" placeholder="hello@example.com..." required></div>
+<div class="f"><label class="t" for="p">Phone number*</label><input type="tel" id="p" placeholder="1-415-555-1234..." required></div>
+<div class="f"><label class="t" for="r">Resume*</label><input type="file" id="r" name="_systemfield_resume"><div class="drop"><button type="button" id="up">Upload File</button><p>or drag and drop here</p></div></div>
+<div class="f"><label class="t" for="v">Will you now or in the future require sponsorship or a work visa?*</label><div role="group" class="_yesno_1"><button type="button">Yes</button><button type="button">No</button><input type="checkbox" tabindex="-1" id="v" style="display:none"></div></div>
+<div class="f"><label class="t">Based out of Bangalore *</label><div role="group" class="_yesno_1"><button type="button">Yes</button><button type="button">No</button><input type="checkbox" tabindex="-1" style="display:none"></div></div>
+<div class="f"><label class="t" for="c">Current CTC*</label><input type="number" id="c" required></div>
+<fieldset class="f"><label>Data Consent*</label><div><p>Do you agree to allow Acme to contact you about job opportunities for up to 2 years?</p></div>
+<div><span><input type="radio" name="dc" id="dc1"></span><label for="dc1">I agree</label></div><div><span><input type="radio" name="dc" id="dc2"></span><label for="dc2">No, I do not agree</label></div></fieldset>
+<button type="button" id="go">Submit Application</button><div id="err" role="alert"></div>`;
+setTimeout(() => {
+  const root = document.querySelector("#panel"); root.innerHTML = HTML;
+  document.querySelector("#up").onclick = () => document.querySelector("#r").click();
+  document.querySelector("#auto").onclick = () => root.querySelector("input[type=file]").click();
+  root.querySelector("input[type=file]").onchange = () => { document.querySelector("#n").value = "WRONG BOX"; };
+  document.querySelector("#r").onchange = (e) => { root.querySelector(".drop p").textContent = e.target.files[0].name; };
+  for (const g of root.querySelectorAll("._yesno_1")) g.addEventListener("click", (e) => { if (e.target.tagName !== "BUTTON") return;
+    for (const b of g.querySelectorAll("button")) b.classList.toggle("_active_9", b === e.target); g.dataset.v = e.target.textContent; });
+  document.querySelector("#go").onclick = () => {
+    const missing = [...root.querySelectorAll("input[required]")].filter((x) => !x.value).length + [...root.querySelectorAll("._yesno_1")].filter((x) => !x.dataset.v).length +
+      (document.querySelector("#r").files.length ? 0 : 1) + (root.querySelector("input[name=dc]:checked") ? 0 : 1);
+    if (missing) document.querySelector("#err").textContent = "Your form needs corrections: " + missing + " missing";
+    else document.body.innerHTML = "<h1>Success</h1><p>Your application was successfully submitted.</p>"; };
+}, 1500);
+</script></body></html>

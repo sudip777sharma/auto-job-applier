@@ -35,7 +35,7 @@ def form(job, extra=()):
 
 @pytest.fixture
 def feed(monkeypatch):
-    monkeypatch.setattr(feeds, "known_boards", lambda: [Board("greenhouse", "acme")])
+    monkeypatch.setattr(feeds, "known_boards", lambda: [Board("greenhouse", t) for t in ("acme", "beta", "gamma")])
     monkeypatch.setattr(feeds, "search", lambda boards, **k: Search(jobs=list(JOBS), looked_at=900, boards=3, failed=["One"]))
 
 
@@ -177,3 +177,13 @@ def test_a_human_check_after_sending_never_presses_send_again(env, feed):
         s = wait_phase(c, "done", "failed", "review")
         assert s["phase"] == "done" and s["results"][0]["sent"] is True, (s["phase"], s["message"])
         assert _sends(c) == 1
+
+
+def test_a_longer_list_of_companies_means_a_new_look(env, feed, monkeypatch):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.post("/api/auto/find")
+        wait_phase(c, "found")
+    monkeypatch.setattr(feeds, "known_boards", lambda: [Board("greenhouse", str(n)) for n in range(9)])
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        assert c.get("/api/auto/state").json()["phase"] == "idle"

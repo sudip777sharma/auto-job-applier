@@ -1,0 +1,68 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - heading "Java Developer" [level=2] [ref=e3]
+    - generic [ref=e4]: India - Hyderabad
+  - generic [ref=e10]:
+    - heading "Submit your application" [level=4] [ref=e11]
+    - list [ref=e12]:
+      - listitem [ref=e13]:
+        - generic [ref=e14]: Which location are you applying for?
+        - combobox [ref=e15]:
+          - option "Select..." [selected]
+          - option "Bengaluru"
+          - option "India"
+      - listitem [ref=e16]:
+        - generic [ref=e17]:
+          - generic [ref=e18]:
+            - text: Full name
+            - generic [ref=e19]: ✱
+          - textbox "Full name ✱" [ref=e20]
+  - generic [ref=e30]:
+    - heading "- Java Developer -" [level=4] [ref=e31]
+    - list [ref=e32]:
+      - listitem [ref=e33]:
+        - generic [ref=e34]:
+          - generic [ref=e36]:
+            - text: How many years of experience in Java do you have?
+            - generic [ref=e37]: ✱
+          - list [ref=e39]:
+            - listitem [ref=e40]:
+              - generic [ref=e41] [cursor=pointer]:
+                - radio "0 - 1 years of experience" [ref=e42]
+                - generic [ref=e43]: 0 - 1 years of experience
+            - listitem [ref=e44]:
+              - generic [ref=e45] [cursor=pointer]:
+                - radio "2 - 3 years of experience" [ref=e46]
+                - generic [ref=e47]: 2 - 3 years of experience
+      - listitem [ref=e50]:
+        - generic [ref=e51]:
+          - generic [ref=e52]:
+            - text: What is your official notice period? If serving kindly mention the last working day?
+            - generic [ref=e53]: ✱
+          - textbox "Type your response" [ref=e54]
+  - generic [ref=e60]:
+    - heading "Next Step Confirmation" [level=4] [ref=e61]
+    - list [ref=e62]:
+      - listitem [ref=e63]:
+        - generic [ref=e64]:
+          - generic [ref=e65]:
+            - text: Stay Connected | Please add no-reply@hire.lever.co to your safe sender list.
+            - generic [ref=e66]: ✱
+          - list [ref=e67]:
+            - listitem [ref=e68]:
+              - generic [ref=e69] [cursor=pointer]:
+                - checkbox "I understand that next steps will be sent via email and I have marked the sender addresses above as safe." [ref=e70]
+                - generic [ref=e71]: I understand that next steps will be sent via email and I have marked the sender addresses above as safe.
+  - generic [ref=e80]:
+    - separator [ref=e81]
+    - list [ref=e82]:
+      - listitem [ref=e83]:
+        - list [ref=e84]:
+          - listitem [ref=e85]:
+            - generic [ref=e86] [cursor=pointer]:
+              - checkbox "Yes, Acme can contact me about future job opportunities for up to 2 years Privacy policy" [ref=e87]
+              - paragraph [ref=e88]:
+                - text: Yes, Acme can contact me about future job opportunities for up to 2 years
+                - link "Privacy policy" [ref=e89]:
+                  - /url: https://www.acme.com/privacy
+  - button "Submit application" [ref=e90]

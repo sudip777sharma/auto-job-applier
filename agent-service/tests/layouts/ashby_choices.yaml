@@ -1,0 +1,65 @@
+- generic [ref=e1]:
+  - generic [ref=e5]:
+    - heading "Senior Software Engineer I" [level=1] [ref=e6]
+    - tabpanel "Application" [ref=e25]:
+      - generic [ref=e41]:
+        - button "Choose File" [ref=e42]
+        - generic [ref=e44]:
+          - heading "Autofill from resume" [level=3] [ref=e49]
+          - paragraph [ref=e50]: Upload your resume here to autofill key application fields.
+          - button "Upload file" [ref=e52]
+      - generic [ref=e54]:
+        - generic [ref=e55]:
+          - generic [ref=e56]: Full Name*
+          - paragraph [ref=e57]
+          - textbox "Full Name*" [ref=e58] [cursor=pointer]:
+            - /placeholder: Type here...
+        - generic [ref=e59]:
+          - generic [ref=e60]: Location
+          - generic [ref=e61]:
+            - combobox "Start typing..." [ref=e62] [cursor=pointer]
+            - button [ref=e63]:
+              - img [ref=e64]
+        - generic [ref=e65]:
+          - generic [ref=e66]: Will you now or in the future require sponsorship or a work visa to continue employment in this location?*
+          - group [ref=e67]:
+            - button "Yes" [ref=e68]
+            - button "No" [ref=e69]
+        - generic [ref=e70]:
+          - generic [ref=e71]: Based out of Bangalore *
+          - group [ref=e72]:
+            - button "Yes" [pressed] [ref=e73]
+            - button "No" [ref=e74]
+        - group [ref=e80]:
+          - generic [ref=e81]: Interview Recording Consent
+          - generic [ref=e82]:
+            - paragraph [ref=e83]:
+              - strong [ref=e84]: About Interview Recording
+            - paragraph [ref=e85]: We use an AI notetaker to record and transcribe our interviews.
+          - generic [ref=e86] [cursor=pointer]:
+            - radio "Yes, I consent to be recorded" [ref=e87]
+            - generic [ref=e88]: Yes, I consent to be recorded
+          - generic [ref=e89] [cursor=pointer]:
+            - radio "Opt out of recording" [ref=e90]
+            - generic [ref=e91]: Opt out of recording
+        - generic [ref=e92]:
+          - generic [ref=e93]: Resume*
+          - button "Resume*" [ref=e94]
+          - generic [ref=e95]:
+            - button "Upload File" [ref=e96]
+            - paragraph [ref=e97]: or drag and drop here
+      - group [ref=e100]:
+        - generic [ref=e101]: Data Consent*
+        - generic [ref=e102]:
+          - paragraph [ref=e103]: Do you agree to allow Acme to contact you about job opportunities for up to 2 years?
+          - paragraph [ref=e104]:
+            - link "Recruiting Privacy Policy" [ref=e105]:
+              - /url: https://www.acme.com/privacy-policy
+        - generic [ref=e106] [cursor=pointer]:
+          - radio "I agree" [ref=e107]
+          - generic [ref=e108]: I agree
+        - generic [ref=e109] [cursor=pointer]:
+          - radio "No, I do not agree" [ref=e110]
+          - generic [ref=e111]: No, I do not agree
+      - button "Submit Application" [ref=e112]:
+        - text: Submit Application

@@ -150,6 +150,30 @@ class GatewayConfig:
     ledger_dir: Path | None = None  # None: <state_dir>/submits from settings
 
 
+LOADING_TRIES, LOADING_WAIT = 12, 1.0
+_LOADING = re.compile(r"\b(?:fetching|loading|please wait|one moment)\b", re.I)
+_PAGE_EDGES = frozenset({"contentinfo", "banner", "navigation", "complementary", "search"})
+
+
+def still_loading(snap: PageSnapshot) -> bool:
+    """True while a page shows only its frame: no box to fill, and next to no text or a word like "Loading"."""
+    if not (snap.url or "").startswith(("http://", "https://")) or snap.form_fields():
+        return False
+    words: list[str] = []
+
+    def read(node: AriaNode) -> None:
+        if node.role in _PAGE_EDGES:
+            return
+        words.extend(x for x in (node.name, node.value, *node.texts) if x)
+        for child in node.children:
+            read(child)
+
+    for root in snap.roots:
+        read(root)
+    text = " ".join(words)
+    return bool(_LOADING.search(text)) and len(text) < 1500 or len(text) < 25
+
+
 class BrowserGateway:
     def __init__(self, client: McpToolClient, config: GatewayConfig) -> None:
         self._client = client
@@ -292,6 +316,17 @@ class BrowserGateway:
             # where a fresh browser starts (after a restart); it is no site.
             policy.check_url(snap.url, self._config.allowed_hosts)
         self._last_snapshot = snap
+        return snap
+
+    async def snapshot_when_ready(self) -> PageSnapshot:
+        """The page once it has drawn itself: Ashby, for one, shows "Fetching application form" first."""
+        snap = await self.snapshot()
+        for _ in range(LOADING_TRIES):
+            if not still_loading(snap):
+                break
+            activity.say("Waiting for the page")
+            await self.settle(LOADING_WAIT)
+            snap = await self.snapshot()
         return snap
 
     async def console(self) -> str:

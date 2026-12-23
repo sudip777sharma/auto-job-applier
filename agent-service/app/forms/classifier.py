@@ -56,7 +56,7 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
         FactKey.TOTAL_EXPERIENCE_YEARS,
         r"(total |overall )?(work |professional )?experience( in years| years)?|(total )?years of experience",
     ),
-    (FactKey.PREFERRED_LOCATIONS, r"preferred (job |work )?locations?|location preference"),
+    (FactKey.PREFERRED_LOCATIONS, r"preferred (job |work )?locations?|location preference|(which|what) (location|city|office) are you applying (for|to)"),
     (FactKey.CURRENT_CITY, r"current (city|location)|city|location( city)?|(which|what) city do you (currently |now )?live in"),
     (FactKey.COUNTRY, r"(current )?country( of residence| region)?|country you (currently )?(live|reside) in|"
                       r"(which|what) country do you (currently )?(live|reside) in"),
@@ -82,8 +82,8 @@ _ASKED_AS_QUESTION = re.compile(r"^(?:what is|whats|what s|please (?:enter|provi
 # often embedded in long sentences.
 _CREDENTIAL = re.compile(r"\b(password|passcode|otp|one time (password|code)|verification code|captcha|pin(?! ?code))\b")
 _DECLARATION = re.compile(
-    r"\b(i agree|i accept|i consent|i declare|i certify|i confirm|i acknowledge|i hereby|terms (and|&) conditions|"
-    r"terms of (use|service)|privacy (policy|notice)|consent to|declaration|attest|true and correct)\b"
+    r"\b(i agree|i accept|i consent|i declare|i certify|i confirm|i acknowledge|i understand|i have read|i have marked|i hereby|terms (and|&) conditions|"
+    r"terms of (use|service)|privacy (policy|notice)|consent|do you agree|declaration|attest|true and correct)\b"
 )
 _PROTECTED = re.compile(
     r"\b(gender|sex|caste|category \(sc|religion|ethnicity|race|disabilit|veteran|marital status|"

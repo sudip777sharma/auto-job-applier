@@ -53,6 +53,7 @@ class AriaNode:
     disabled: bool = False
     required: bool = False
     selected: bool = False
+    pressed: bool | None = None  # buttons that stay down: a Yes/No answered with two buttons
     invalid: bool | str = False
     expanded: bool = False
     level: int | None = None
@@ -87,6 +88,7 @@ class FormField:
     display: str | None = None  # custom dropdowns: the value shown beside an input that itself stays empty
     landmark: str | None = None  # enclosing page landmark (contentinfo, navigation...) outside the main content
     frame_url: str | None = None  # base URI of the enclosing iframe ("" if unknown); None on the top page
+    button: bool = False  # a Yes or a No that is a button: clicked, not ticked
 
     @property
     def is_toggle(self) -> bool:
@@ -167,13 +169,20 @@ class _Ctx:
 _REQUIRED_WORDS = re.compile(r"\(required\)|\brequired\b", re.I)
 
 
+_STAR = re.compile(r"[*\u2731\uff0a]")  # Lever marks a required box with a heavy asterisk
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[*:]", " ", text or "")).strip().lower()
+    return re.sub(r"\s+", " ", re.sub(r"[*\u2731\uff0a:]", " ", text or "")).strip().lower()
+
+
+def _without_star(text: str) -> str:
+    return _STAR.sub("", text).strip()
 
 
 def _marks_required(text: str, label: str) -> bool:
     """True when ``text`` is the field's visible label with a required marker (``*`` or "required")."""
-    if not text or not ("*" in text or _REQUIRED_WORDS.search(text)):
+    if not text or not (_STAR.search(text) or _REQUIRED_WORDS.search(text)):
         return False
     stripped = _norm(_REQUIRED_WORDS.sub(" ", text))
     return not label or stripped == _norm(label) or stripped.startswith(_norm(label))
@@ -208,6 +217,53 @@ def _required(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]]) ->
         if any(_marks_required(t, node.name) for t in nearby):
             return True
     return False
+
+
+# What a box is called when its question is only loose text above it: nothing, or its hint.
+_NO_NAME = re.compile(r"^(?:(?:please )?(?:type|enter|write|add) (?:your |an? )?(?:response|answer|here|text)(?: here)?|your (?:answer|response)|"
+                      r"start typing|type to search|search|(?:please )?(?:select|choose)(?: (?:one|an option))?)?[\s.\u2026]*$", re.I)
+_LONGEST_QUESTION = 600
+
+
+def _holds_field(node: AriaNode) -> bool:
+    return any(n.role in FIELD_ROLES or n.role in {"button", "heading"} for n in node.walk())
+
+
+def _says(node: AriaNode) -> str:
+    return re.sub(r"\s+", " ", " ".join(_plain_texts([node]))).strip()
+
+
+def _question_above(node: AriaNode, levels: list[tuple[list[AriaNode], list[str]]]) -> str | None:
+    """The loose text right above a box, or above a list of choices, when the page doesn't tie the two together.
+
+    Lever writes its companies' own questions that way: the text, and beside it a box named only "Type your
+    response", or a list of radio buttons. Only text that directly precedes counts: with another control in
+    between, the text belongs to that one. Choices can have a title and a line of explanation above them.
+    """
+    choice = node.role in {"radio", "checkbox", "button"}
+    for before, loose in levels[:6]:
+        before = list(before)
+        while choice and before and any(n.role == node.role for n in before[-1].walk()):
+            before.pop()  # the choices before this one
+        if not before:
+            continue
+        near = before[-1]
+        if _holds_field(near):
+            return None
+        text = _says(near)
+        if not text or (choice and _norm(text) == _norm(node.name)) or not re.search(r"[^\W\d_]", text):
+            continue
+        title = _says(before[-2]) if len(before) > 1 and not _holds_field(before[-2]) else (loose[0] if loose else "")
+        if choice and title and _norm(title) != _norm(node.name) and len(title) <= 200:
+            text = f"{title} {text}" if len(title) + len(text) <= 400 else title
+        return text if len(text) <= _LONGEST_QUESTION else None
+    return None
+
+
+def _is_yes_no(node: AriaNode) -> bool:
+    """Two buttons, Yes and No, and nothing else: how Ashby asks a yes-or-no question."""
+    return sorted(_norm(c.name) for c in node.children if c.role == "button") == ["no", "yes"] and \
+        all(c.role == "button" and c.ref for c in node.children)
 
 
 _PLACEHOLDERS = {"", "select", "select...", "select …", "choose", "choose...", "please select", "select one", "--",
@@ -280,17 +336,24 @@ def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], levels: lis
         if node.role in {"combobox", "listbox"} and options:
             chosen = [c.name for c in node.children if c.role == "option" and c.selected]
             value = chosen[0] if chosen else value
+        label, required = node.name, _required(node, levels[:4])
+        if node.role in {"radio", "checkbox"}:
+            if group is None and (asked := _question_above(node, levels)):
+                group = _without_star(asked)
+                required = required or bool(_STAR.search(asked))
+        elif _NO_NAME.match(label.strip()) and (asked := _question_above(node, levels)):
+            label, required = _without_star(asked), required or _marks_required(asked, "")
         out.append(
             FormField(
                 ref=node.ref,
                 role=node.role,
-                label=node.name,
+                label=label,
                 value=value,
                 placeholder=node.placeholder,
                 # The renderer only prints [checked] when true, so absent means unchecked.
                 checked=node.checked if node.checked is not None else (False if node.role in {"checkbox", "radio", "switch"} else None),
                 disabled=node.disabled,
-                required=_required(node, levels[:4]),
+                required=required,
                 invalid=bool(node.invalid),
                 options=options,
                 group=group,
@@ -301,6 +364,15 @@ def _collect_fields(node: AriaNode, ctx: _Ctx, out: list[FormField], levels: lis
                 landmark=landmark,
             )
         )
+    if _is_yes_no(node):
+        for i, child in enumerate(node.children):
+            asked = group or _question_above(child, [(node.children[:i], node.texts), *levels])
+            if asked:
+                out.append(FormField(ref=child.ref, role="radio", label=child.name, value=None, placeholder=None, checked=child.pressed is True,
+                                     disabled=child.disabled, required=bool(_STAR.search(asked)), invalid=False, group=_without_star(asked),
+                                     section=ctx.section, frame_url=(ctx.frame_url or "") if ctx.in_frame else None,
+                                     heading=walk.heading, landmark=landmark, button=True))
+        return
     for i, child in enumerate(node.children):
         _collect_fields(child, ctx, out, [(node.children[:i], node.texts), *levels], node.children[i + 1:], walk,
                         landmark)
@@ -503,4 +575,6 @@ def _apply_attribute(node: AriaNode, attr: str, value: str) -> None:
         node.level = int(value) if value.isdigit() else None
     elif attr == "cursor":
         node.pointer = value == "pointer"
-    # active, pressed, box, aria-hidden: not needed for form filling.
+    elif attr == "pressed":
+        node.pressed = value == "true"
+    # active, box, aria-hidden: not needed for form filling.

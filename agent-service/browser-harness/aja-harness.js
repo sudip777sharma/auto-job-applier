@@ -308,6 +308,27 @@
     if (e.target instanceof HTMLFormElement) record("submit", e.target, { redacted: false });
   }, true);
 
+  // A Yes/No question made of two buttons (Ashby) shows the answer only in its looks. Say it in the
+  // page's accessible names too (aria-pressed), so the agent can read back what is chosen.
+  const TURNED_ON = /(^|[-_])(active|selected|checked|pressed|on)($|[-_\d])/i;
+  const firstLook = new WeakMap();
+  const markPressed = () => {
+    for (const yes of document.querySelectorAll("button")) {
+      if (!/^\s*yes\s*$/i.test(yes.textContent)) continue;
+      const pair = [...yes.parentElement.children].filter((x) => x.tagName === "BUTTON");
+      if (pair.length !== 2 || !pair.some((x) => /^\s*no\s*$/i.test(x.textContent))) continue;
+      const own = pair.some((x) => ["aria-pressed", "aria-checked"].some((a) => x.hasAttribute(a)) && !firstLook.has(x));
+      if (own) continue; // the page says it itself
+      const names = pair.map((x) => new Set(x.classList));
+      pair.forEach((x, i) => { if (!firstLook.has(x)) firstLook.set(x, new Set([...names[i]].filter((c) => !TURNED_ON.test(c)))); });
+      const down = pair.map((x, i) => [...names[i]].some((c) => !names[1 - i].has(c) && !firstLook.get(x).has(c)));
+      pair.forEach((x, i) => {
+        const now = String(down[i] && !down[1 - i]);
+        if (x.getAttribute("aria-pressed") !== now) x.setAttribute("aria-pressed", now);
+      });
+    }
+  };
+
   const badge = () => {
     if (document.getElementById("__aja_badge") || !document.body) return;
     const host = document.createElement("div");
@@ -322,6 +343,13 @@
   const start = () => {
     badge();
     inventory();
+    markPressed();
+    let marking = false;
+    new MutationObserver(() => {
+      if (marking) return;
+      marking = true;
+      requestAnimationFrame(() => { marking = false; markPressed(); });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
   };
   if (document.readyState === "loading") addListener.call(document, "DOMContentLoaded", start, { once: true });

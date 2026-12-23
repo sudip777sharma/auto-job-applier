@@ -27,6 +27,7 @@ from app.api.runtime import Runtime
 from app.autopilot.memory import memory_for, remember
 from app.browser.domains import set_domain
 from app.core import activity
+from app.discovery import boards as feeds
 from app.discovery.finder import find_jobs
 from app.storage import repository as repo
 
@@ -103,7 +104,8 @@ class Autopilot:
         self.run_id, self.state = latest if latest else (None, idle())
         if self.state["phase"] not in {"working", "ask", "review"}:
             self.run_id, self.state = None, idle()  # yesterday's result isn't news after a restart
-            if (found := self.store.last_found()) and time.time() - found["at"] < LOOK_AGAIN_SECONDS:
+            if (found := self.store.last_found()) and time.time() - found["at"] < LOOK_AGAIN_SECONDS and \
+                    found.get("boards") == len(feeds.known_boards()):  # an update can bring more companies
                 self.state.update(phase="found", found=found, message=self._found_line(found))
         self.state = {**idle(), **self.state}
         self.state.setdefault("control", False)

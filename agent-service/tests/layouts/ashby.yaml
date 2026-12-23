@@ -1,0 +1,57 @@
+- generic [ref=e1]:
+  - list [ref=e2]:
+    - listitem [ref=e3]:
+      - link "Back to Acme ’s Job Listings" [ref=e4]:
+        - /url: /acme
+  - generic [ref=e5]:
+    - heading "Backend Engineer - Payments" [level=1] [ref=e6]
+    - generic [ref=e7]:
+      - generic [ref=e8]:
+        - generic [ref=e9]:
+          - heading "Location" [level=2] [ref=e10]
+          - paragraph [ref=e11]: Bengaluru
+        - generic [ref=e12]:
+          - heading "Department" [level=2] [ref=e13]
+          - paragraph [ref=e14]: Engineering
+      - generic [ref=e20]:
+        - tablist [ref=e21]:
+          - tab "Overview" [ref=e22] [cursor=pointer]
+          - tab "Application" [selected] [ref=e23] [cursor=pointer]
+        - tabpanel "Application" [ref=e25]:
+          - generic [ref=e41]:
+            - button "Choose File" [ref=e42]
+            - generic [ref=e44]:
+              - generic [ref=e45]:
+                - img [ref=e47]
+                - heading "Autofill from resume" [level=3] [ref=e49]
+              - paragraph [ref=e50]: Upload your resume here to autofill key application fields.
+              - button "Upload file" [ref=e52]
+          - generic [ref=e54]:
+            - generic [ref=e55]:
+              - generic [ref=e56]: Name*
+              - textbox "Name*" [ref=e58] [cursor=pointer]:
+                - /placeholder: Type here...
+            - generic [ref=e59]:
+              - generic [ref=e60]: Email*
+              - textbox "Email*" [ref=e62] [cursor=pointer]:
+                - /placeholder: hello@example.com...
+            - generic [ref=e63]:
+              - generic [ref=e64]: Current CTC*
+              - spinbutton "Current CTC*" [ref=e65] [cursor=pointer]
+            - generic [ref=e66]:
+              - generic [ref=e67]: Expected CTC*
+              - textbox "Expected CTC*" [ref=e69] [cursor=pointer]:
+                - /placeholder: Type here...
+            - generic [ref=e70]:
+              - generic [ref=e71]: Notice Period*
+              - textbox "Notice Period*" [ref=e73] [cursor=pointer]:
+                - /placeholder: Type here...
+            - generic [ref=e74]:
+              - generic [ref=e75]: Resume*
+              - button "Resume*" [ref=e76]
+              - generic [ref=e77]:
+                - button "Upload File" [ref=e78]
+                - paragraph [ref=e82]: or drag and drop here
+          - button "Submit Application" [ref=e83]:
+            - text: Submit Application
+            - img [ref=e84]

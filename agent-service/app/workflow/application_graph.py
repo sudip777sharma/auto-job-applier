@@ -440,7 +440,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     async def _not_open(url: str) -> str | None:
         """Why the page that opened isn't the chosen job's form (closed, or another page), or None."""
         try:
-            snap = await gateway.snapshot()
+            snap = await gateway.snapshot_when_ready()
         except PageDidNotLoad:
             return None  # asked about in plain words by fill_known
         reader = GenericAdapter()
@@ -540,7 +540,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         try:
-            snap = await gateway.snapshot()
+            snap = await gateway.snapshot_when_ready()
         except PageDidNotLoad:
             # Still the browser's error page after the user had control: ask again, in plain words.
             q = _did_not_load(after_next=False)
@@ -557,7 +557,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             check_apply_allowed(reopen)
             check_url(reopen, gateway.allowed_hosts)
             await gateway.navigate(reopen)
-            snap = await gateway.snapshot()
+            snap = await gateway.snapshot_when_ready()
             reopened = True
         check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
         if (check := GenericAdapter().detect_blocker(snap)) and check.kind == "challenge":
@@ -983,6 +983,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                   "reason": "left empty"}
                  for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now and f.ref not in asked
                  and not f.disabled and _is_empty(f)]
+        # An optional question with choices that nobody answered: said once, for the whole question.
+        final_groups = {g.key: g for g in radio_groups(final.form_fields(), step).values()}
+        empty += [{"label": g.label, "role": "radiogroup", "required": g.required, "section": g.members[0].section, "reason": "left empty"}
+                  for g in final_groups.values() if not g.answered and not any(m.ref in filled_now or m.ref in asked for m in g.members)]
         empty += [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
                    "reason": (f"inside a frame from {urlsplit(f.frame_url or '').hostname or 'an unknown site'}, "
                               "which you haven't approved; not filled") if f.frame_url is not None else
