@@ -7,9 +7,9 @@ model's output is a proposal; the callers decide whether to use it.
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.llm.client import LlmClient, fence_untrusted
 from app.llm.grounding import GroundingReport, check_grounding
@@ -24,37 +24,50 @@ SYSTEM = (
 # ----------------------------------------------------------------------------- job analysis
 
 
+# Limits the model's reply is held to while it is written. Without them qwen3:4b copied whole
+# sentences as skills, ran out of tokens and the reply was cut off (180 s for nothing).
+Skill = Annotated[str, Field(max_length=40)]
+
+
 class JobAnalysis(BaseModel):
-    title: str = ""
-    company: str = ""
-    location: str = ""
+    title: str = Field(default="", max_length=120)
+    company: str = Field(default="", max_length=80)
+    location: str = Field(default="", max_length=80)
     employment_type: Literal["full_time", "contract", "internship", "part_time", "unknown"] = "unknown"
     work_mode: Literal["onsite", "hybrid", "remote", "unknown"] = "unknown"
     experience_min_years: float | None = Field(default=None, ge=0, le=40)
     experience_max_years: float | None = Field(default=None, ge=0, le=40)
-    required_skills: list[str] = Field(default_factory=list, max_length=30)
-    preferred_skills: list[str] = Field(default_factory=list, max_length=30)
-    responsibilities: list[str] = Field(default_factory=list, max_length=12)
+    required_skills: list[Skill] = Field(default_factory=list, max_length=15)
+    preferred_skills: list[Skill] = Field(default_factory=list, max_length=15)
 
-    @field_validator("required_skills", "preferred_skills")
+    # Jobs saved before the limits existed can be longer: cut them, don't refuse them.
+    @field_validator("title", "company", "location", mode="before")
     @classmethod
-    def _clean(cls, v: list[str]) -> list[str]:
+    def _cut(cls, v: object, info: ValidationInfo) -> object:
+        return v.strip()[:120 if info.field_name == "title" else 80] if isinstance(v, str) else v
+
+    @field_validator("required_skills", "preferred_skills", mode="before")
+    @classmethod
+    def _clean(cls, v: object) -> object:
+        if not isinstance(v, list):
+            return v
         seen, out = set(), []
         for s in v:
-            s = s.strip()[:40]
+            s = str(s).strip()[:40]
             if s and s.lower() not in seen:
                 seen.add(s.lower())
                 out.append(s)
-        return out
+        return out[:15]
 
 
 def analyze_job(llm: LlmClient, description: str, *, page_title: str = "") -> JobAnalysis:
     user = (
         "Extract the job facts. Required skills are those stated as must-have/required; preferred are "
-        "nice-to-have/plus/preferred. Use only what the text says; leave unknown values empty.\n"
+        "nice-to-have/plus/preferred. A skill is a short name of a technology or ability, such as Java or REST APIs, "
+        "never a sentence or a duty. Use only what the text says; leave unknown values empty.\n"
         f"Page title: {page_title[:200]}\n" + fence_untrusted("JOB DESCRIPTION", description, 6000)
     )
-    result = llm.complete("analyze_job", SYSTEM, user, JobAnalysis, max_tokens=600)
+    result = llm.complete("analyze_job", SYSTEM, user, JobAnalysis, max_tokens=700)
     if (result.experience_min_years is not None and result.experience_max_years is not None
             and result.experience_min_years > result.experience_max_years):
         result.experience_min_years, result.experience_max_years = result.experience_max_years, result.experience_min_years

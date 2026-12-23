@@ -162,7 +162,9 @@ def mcp_command(s: Settings, npx: str) -> list[str]:
     # the IPv6 address ::1 while the app connects to 127.0.0.1.
     return [npx, "--yes", f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}", "--host", "127.0.0.1",
             "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
-            "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir)]
+            "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir),
+            # Playwright MCP hides the automation from sites unless this flag is already set (see the file).
+            "--config", str(s.harness_script.with_name("mcp-config.json"))]
 
 
 def start_mcp(s: Settings) -> subprocess.Popen | None:

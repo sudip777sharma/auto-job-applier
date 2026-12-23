@@ -18,6 +18,7 @@ _JOB_WORDS = re.compile(
     r"\b(engineer|developer|programmer|architect|analyst|scientist|manager|lead|intern|consultant|specialist|"
     r"administrator|designer|tester|sde|qa|devops|sre|associate)\b", re.I)
 _APPLY = re.compile(r"\b(apply|easy apply|apply now|apply on company site|i'?m interested)\b", re.I)
+_CAN_APPLY = re.compile(_APPLY.pattern + r"|\bsubmit (?:my |your )?application\b", re.I)
 _LOGIN = re.compile(r"\b(sign in|log in|login)\b", re.I)
 # Challenge pages are recognised by their structure (page title, headings,
 # dialogs, the challenge widget's frame or checkbox), never by words in body
@@ -27,9 +28,16 @@ _CHALLENGE = re.compile(r"\b(captcha|verify you are human|verifying you are huma
                         r"human verification|attention required|access denied|request blocked)\b", re.I)
 _CHALLENGE_FRAME = re.compile(r"captcha|turnstile|challenges\.cloudflare\.com|arkoselabs|funcaptcha|"
                               r"perimeterx|px-captcha|datadome|geo\.captcha-delivery", re.I)
+# Google's logo for the reCAPTCHA that scores visitors in the background. It asks nothing, so it
+# doesn't stop a run. If it does want a check, a second frame (bframe) becomes visible.
+_BADGE_FRAME = re.compile(r"/recaptcha/(?:api2|enterprise)/anchor\?(?:[^#]*&)?size=invisible\b", re.I)
 _CHALLENGE_ROLES = frozenset({"heading", "dialog", "alertdialog", "checkbox", "iframe", "alert"})
 _LOCATION = re.compile(r"\b(remote|hybrid|bengaluru|bangalore|pune|hyderabad|chennai|mumbai|delhi|noida|gurgaon|"
                        r"gurugram|kolkata|ahmedabad|india)\b", re.I)
+
+
+_CLOSED = re.compile(r"no longer (?:open|available|active|accepting|exists?)|(?:job|position|role|posting|vacancy) (?:is|has been|was) "
+                     r"(?:closed|filled|expired|removed)|has expired|(?:job|page) not found", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,11 @@ def _texts(node: AriaNode) -> list[str]:
     return [t.strip() for t in out if t and t.strip()]
 
 
+def _path(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{(parts.hostname or '').removeprefix('www.')}{parts.path.rstrip('/')}".lower()
+
+
 def _container_of(snap: PageSnapshot, link: AriaNode) -> AriaNode:
     """Nearest listitem/article/row around a link; the link itself if none."""
     best = link
@@ -91,6 +104,10 @@ def _container_of(snap: PageSnapshot, link: AriaNode) -> AriaNode:
         if search(root, []):
             break
     return best
+
+
+def _is_badge(frame: AriaNode) -> bool:
+    return bool(_BADGE_FRAME.search(frame.base_uri or "")) and not any(n.role in {"checkbox", "button"} for n in frame.walk())
 
 
 @dataclass
@@ -118,12 +135,31 @@ class GenericAdapter:
         if _CHALLENGE.search(snap.title or ""):
             return Blocker("challenge", "The site is showing a human check")
         for n in snap.nodes():
-            if n.role == "iframe" and _CHALLENGE_FRAME.search(f"{n.name} {n.base_uri or ''}"):
+            if n.role == "iframe" and _CHALLENGE_FRAME.search(f"{n.name} {n.base_uri or ''}") and not _is_badge(n):
                 return Blocker("challenge", "The site is showing a human check")
             if n.role in _CHALLENGE_ROLES and _CHALLENGE.search(" ".join(x for x in (n.name, n.value or "") if x)):
                 return Blocker("challenge", "The site is showing a human check")
         if any(f.role == "textbox" and "password" in f.label.lower() for f in snap.form_fields()):
             return Blocker("login", "The site is asking you to sign in")
+        return None
+
+    def not_that_job(self, asked: str, snap: PageSnapshot) -> str | None:
+        """Why the page that ``asked`` opened isn't that one job, in words for the user; None if it is.
+
+        A closed job usually sends the browser to the company's list. The user chose one job, so the
+        app says what happened and never picks another one from the list.
+        """
+        landed = snap.url or asked
+        moved = _path(landed) != _path(asked) and (_path(asked).rsplit("/", 1)[-1] not in landed)
+        can_apply = any(n.role in {"button", "link"} and n.name and _CAN_APPLY.search(n.name) for n in snap.nodes()) or \
+            sum(f.role in {"textbox", "combobox"} for f in snap.form_fields()) >= 2
+        lists_jobs = len(self.extract_listings(snap)) >= 2
+        if (moved or not can_apply) and _CLOSED.search(snap.text_content()):
+            return "That job is closed: the site says it is no longer open"
+        if moved and (lists_jobs or not can_apply):
+            return "That job seems to be closed: the link now opens a different page"
+        if lists_jobs and not can_apply:
+            return "That link opens a list of jobs, not one job. Paste the link of the job you want"
         return None
 
     def extract_listings(self, snap: PageSnapshot) -> list[JobListing]:

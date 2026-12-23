@@ -39,14 +39,14 @@ class Started:
 
 
 def start_discovery(runtime: Runtime, *, site: str, url: str | None = None, query: str = "", location: str = "",
-                    open_top: int = 5) -> TaskInfo:
+                    open_top: int = 5, one_job: bool = False) -> TaskInfo:
     async def work(info: TaskInfo) -> None:
         gw = await runtime.browser()
         adapter = {"naukri": NaukriAdapter(), "indeed": IndeedAdapter()}.get(site)
         with runtime.pool.connection() as c:
             report = await discover(gw, c, runtime.llm, query=query or None, location=location,
                                     url=url if site == "url" else None, adapter=adapter, open_top=open_top,
-                                    pacing=Pacing())
+                                    pacing=Pacing(), one_job=one_job)
         info.result = {"source": report.source, "listings": len(report.listings), "job_ids": report.job_ids,
                        "analyzed": report.analyzed, "errors": report.errors, "seconds": round(report.seconds, 1),
                        "browser_calls": report.browser_calls, "llm_calls": report.llm_calls,

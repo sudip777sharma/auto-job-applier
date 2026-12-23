@@ -88,8 +88,12 @@ def analyze_and_match(conn: psycopg.Connection, llm: LlmClient, job_id: int, des
 
 async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmClient | None, *,
                    query: str | None = None, location: str = "", url: str | None = None,
-                   adapter: GenericAdapter | None = None, open_top: int = 5, pacing: Pacing | None = None) -> DiscoveryReport:
-    """Search by query on a site adapter, by URL, or (both None) read the current page."""
+                   adapter: GenericAdapter | None = None, open_top: int = 5, pacing: Pacing | None = None,
+                   one_job: bool = False) -> DiscoveryReport:
+    """Search by query on a site adapter, by URL, or (both None) read the current page.
+
+    ``one_job``: ``url`` is the one job the user chose. Only that page is read; other jobs that it
+    links to are never opened or saved."""
     started, calls0 = time.perf_counter(), len(gateway.metrics)
     llm_calls0 = len(llm.calls) if llm else 0
     pacing = pacing or Pacing()
@@ -108,7 +112,10 @@ async def discover(gateway: BrowserGateway, conn: psycopg.Connection, llm: LlmCl
         if blocker := adapter.detect_blocker(snap):
             report.blocker = blocker
             return report
-        report.listings = adapter.extract_listings(snap)
+        if one_job and url and (why := adapter.not_that_job(url, snap)):
+            report.blocker = Blocker("closed", why)
+            return report
+        report.listings = [] if one_job else adapter.extract_listings(snap)
         if not report.listings and (url or not query):
             # A single job page (a URL the user gave, or the page they opened).
             posting = adapter.extract_posting(snap)

@@ -285,7 +285,7 @@ _OTHER_PERSON_SECTION = re.compile(
     r"mother|family|nominee|dependa?ents?|relatives?|manager|supervisor|recruiter|hiring|friend|witness|"
     r"contact person|someone else|other person)\b")
 _APPLICANT_SECTION = re.compile(
-    r"\b(personal|contact|your|you|applicant|candidate|basic|profile|about|my|application|apply|resume|cv|"
+    r"\b(personal|contact|phone|mobile|telephone|e ?mail|your|you|applicant|candidate|basic|profile|about|my|application|apply|resume|cv|"
     r"education|experience|employment|work|links|social|address|location|identity|details|information|general|"
     r"preferences|availability|compensation|salary|questions|additional|voluntary|self identification|eeo)\b")
 

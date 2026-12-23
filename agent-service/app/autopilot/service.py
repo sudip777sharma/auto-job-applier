@@ -189,13 +189,15 @@ class Autopilot:
     async def _run(self, url: str, practice: bool) -> None:
         await self._front()
         self._step("Reading the job and scoring it against your profile")
-        found = await self._wait(actions.start_discovery(self.rt, site="url", url=url).task_id)
+        found = await self._wait(actions.start_discovery(self.rt, site="url", url=url, one_job=True).task_id)
         result = found["result"]
         if found["status"] == "error":
             return self._finish("failed", found["error"] or "The job page couldn't be read.")
         if host := result.get("needs_domain"):
             return self._finish("failed", f"You haven't allowed {host} yet. Add it under Details, Domains.")
         if blocker := result.get("blocker"):
+            if blocker["kind"] == "closed":
+                return self._finish("failed", f"{blocker['detail']}. Nothing was filled in.")
             return self._finish("failed", f"{blocker['detail']}. Handle it in the agent's browser, then start again.")
         best = self._best_job(result.get("job_ids") or [])
         if best is None:

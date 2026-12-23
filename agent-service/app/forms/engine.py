@@ -117,6 +117,10 @@ async def _fill_native(gateway: BrowserGateway, actions: list[FillAction], repor
             report.field_errors[a.ref] = plain_refusal(str(exc), a.value)
 
 
+def _tokens(text: str) -> frozenset[str]:
+    return frozenset(re.findall(r"[+\w]+", text.lower()))
+
+
 async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:
     """Open, type, pick, verify. Returns (ok, observed value, reason)."""
     try:
@@ -157,6 +161,12 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tu
     if (observed and normalize_label(observed) == normalize_label(hits[0].name or "")) or \
             normalize_label(hits[0].name or action.value) in normalize_label(shown):
         return True, observed or hits[0].name, "picked from the dropdown"
+    # A phone's country box shows only "+91" after "India +91" was picked: fine when what it shows is
+    # part of the picked option and of no other option in the list.
+    seen = _tokens(observed or shown)
+    if seen and seen <= _tokens(hits[0].name or "") and not any(
+            seen <= _tokens(n.name or n.value or "") for n in options if n.ref != hits[0].ref):
+        return True, hits[0].name, "picked from the dropdown"
     return False, observed, "picked an option but the page doesn't show it as selected"
 
 

@@ -64,7 +64,7 @@ from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceRevie
                              SubmitAlreadyAttempted)
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, usable_fields
-from app.forms.inventory import hints_from_inventory, upload_controls, with_markers
+from app.forms.inventory import hints_from_inventory, resume_controls, upload_controls, with_markers
 from app.forms.planner import FillAction, Hint, Outcome, build_plan
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
@@ -654,8 +654,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         # Resume upload, verified from the harness inventory.
         uploaded = state.get("uploaded_file")
         upload_problem = None
-        controls = upload_controls(snap, inventory)
-        if uploaded and (reopened or (controls and not any(c.chosen for c in controls))):
+        controls = resume_controls(upload_controls(snap, inventory))
+        if uploaded and (reopened or (controls and not any(c.chosen for c in controls)
+                                      and uploaded not in snap.text_content())):
             # A reopened page (after a restart) or a re-rendered form has no file attached any
             # more, whatever the state says: attach it again rather than review a resume that isn't there.
             events.append({"kind": "upload_lost", "file": uploaded, "reopened": reopened})
@@ -667,14 +668,25 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 ctrl = controls[0]
                 outgoing = outgoing_copy(Path(state["resume_path"]), gateway.upload_root, state["task_id"],
                                          state.get("resume_filename") or state.get("resume_label"))
-                await gateway.upload(ctrl.ref, ctrl.label, outgoing)
-                after = upload_controls(await gateway.snapshot(), parse_console(await gateway.console()).inventory)
+                failed = None
+                for ref in (*ctrl.openers, ctrl.ref):
+                    try:
+                        await gateway.upload(ref, ctrl.label, outgoing)
+                        failed = None
+                        break
+                    except ToolCallFailed as exc:  # an invisible input, or a button that opened no chooser
+                        failed = exc
+                        events.append({"kind": "upload_click_failed", "label": ctrl.label, "detail": str(exc)[:160]})
+                shown = await gateway.snapshot()
+                after = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory))
                 expected = outgoing.name
-                if after and expected in after[0].chosen:
+                # Many forms replace the box with the file's name once a file is attached.
+                if any(expected in c.chosen for c in after) or expected in shown.text_content():
                     uploaded = expected
                     events.append({"kind": "uploaded", "file": expected, "label": ctrl.label})
                 else:
-                    upload_problem = "the page doesn't show the resume as attached"
+                    upload_problem = "couldn't attach the resume here" if failed else \
+                        "the page doesn't show the resume as attached"
             snap = await gateway.snapshot()
 
         report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
@@ -1021,6 +1033,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         # The review's resume line says what the page shows attached, not what the state remembers.
         console = await gateway.console()
         attached = attached_files(console) if console.strip() else None  # None: no helper, nothing to read
+        if (uploaded := state.get("uploaded_file")) and attached is not None and uploaded not in attached and \
+                uploaded in (await gateway.snapshot()).text_content():
+            attached = [*attached, uploaded]  # the page replaced the file box with the file's name
         return persist(state, {"review_nonce": uuid.uuid4().hex, "status": "awaiting_approval",
                                "attached_now": attached, "events": _event(state, "ready_for_review")})
 

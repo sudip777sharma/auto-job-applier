@@ -57,7 +57,7 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
         r"(total |overall )?(work |professional )?experience( in years| years)?|(total )?years of experience",
     ),
     (FactKey.PREFERRED_LOCATIONS, r"preferred (job |work )?locations?|location preference"),
-    (FactKey.CURRENT_CITY, r"current (city|location)|city|location"),
+    (FactKey.CURRENT_CITY, r"current (city|location)|city|location( city)?|(which|what) city do you (currently |now )?live in"),
     (FactKey.CURRENT_COMPANY, r"current (company|employer|organi[sz]ation)"),
     (FactKey.CURRENT_TITLE, r"current (job )?(title|designation|role)"),
     (FactKey.HIGHEST_QUALIFICATION, r"highest (qualification|degree|education)"),
@@ -69,6 +69,9 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
     (FactKey.DATE_OF_BIRTH, r"date of birth|dob|birth ?date"),
     (FactKey.WORK_AUTHORIZATION, r"(work authori[sz]ation|are you (legally )?authori[sz]ed to work.*|visa status|do you require (visa )?sponsorship.*)"),
 )
+
+# "What is your notice period?" asks for the same thing as "Notice period".
+_ASKED_AS_QUESTION = re.compile(r"^(?:what is|whats|what s|please (?:enter|provide|share|specify|mention)|enter|provide)(?: us)?(?: with)? your ")
 
 # Searched anywhere in the label (re.search), because these phrases are
 # often embedded in long sentences.
@@ -111,7 +114,7 @@ def classify(field: FormField, *, label_override: str | None = None) -> Classifi
 
     for key, pattern in _FACT_PATTERNS:
         for candidate in filter(None, (label, placeholder if not label else "")):
-            if re.fullmatch(pattern, candidate):
+            if re.fullmatch(pattern, candidate) or re.fullmatch(pattern, _ASKED_AS_QUESTION.sub("", candidate)):
                 return Classification(FieldKind.FACT, key=key, reason=f"label matched {key.value}")
 
     if field.role in {"checkbox", "switch"} and 0 < len(text) <= 30 and len(text.split()) <= 3:
