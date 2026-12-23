@@ -53,3 +53,14 @@ def mentions(place_text: str, city: str) -> bool:
 
 def same_place(a: str, b: str) -> bool:
     return bool(canonical(a)) and canonical(a) == canonical(b)
+
+
+_OTHER_PLACES = frozenset({"india", "hyderabad", "noida", "ahmedabad", "jaipur", "indore", "coimbatore", "bhubaneswar", "nagpur", "chandigarh",
+                           "lucknow", "surat", "nashik", "remote", "hybrid", "onsite", "karnataka", "maharashtra", "telangana", "tamil nadu",
+                           "west bengal", "odisha", "rourkela", "ncr", "delhi ncr", "united states", "usa", "uk", "united kingdom", "singapore"})
+
+
+def is_place(text: str) -> bool:
+    """Is this whole text the name of a place, so not a company's?"""
+    parts = [p for p in (_words(x).strip() for x in re.split(r"[,/]", text)) if p]
+    return bool(parts) and all(p in _CANON or p in _OTHER_PLACES for p in parts)

@@ -19,6 +19,11 @@ _ALIASES = {
     "springboot": "spring boot", "postgres": "postgresql", "js": "javascript", "ts": "typescript",
     "k8s": "kubernetes", "node": "node.js", "nodejs": "node.js", "reactjs": "react", "react.js": "react",
     "golang": "go", "rest": "rest apis", "rest api": "rest apis", "restful apis": "rest apis",
+    "rest api design": "rest apis", "rest api development": "rest apis", "restful": "rest apis", "restful services": "rest apis",
+    "spring framework": "spring", "spring mvc": "spring", "microservice": "microservices", "microservices architecture": "microservices",
+    "github": "git", "gitlab": "git", "core java": "java", "ci cd": "ci/cd", "node js": "node.js", "html5": "html", "css3": "css",
+    "data structures and algorithms": "data structures", "dsa": "data structures", "object oriented programming": "oop",
+    "distributed systems": "system design", "generative ai": "llms", "genai": "llms",
 }
 
 WEIGHTS = {"required_skills": 0.45, "experience": 0.2, "location": 0.15, "preferred_skills": 0.1, "title": 0.1}
@@ -51,8 +56,8 @@ class MatchResult:
 def _skill_hits(wanted: list[str], have: set[str]) -> tuple[list[str], list[str]]:
     have_n = {norm_skill(s) for s in have}
     hit, miss = [], []
-    for s in wanted:
-        (hit if norm_skill(s) in have_n else miss).append(s)
+    for s in wanted:  # "Java or Python" is met by either
+        (hit if any(norm_skill(part) in have_n for part in [s, *s.split(" or ")]) else miss).append(s)
     return hit, miss
 
 
@@ -120,7 +125,7 @@ def match_job(job: JobAnalysis, *, skills: set[str], experience_years: float | N
     confidence = round(0.4 + 0.2 * known, 2)
 
     relevant = []
-    wanted = {norm_skill(s) for s in job.required_skills + job.preferred_skills}
+    wanted = {norm_skill(p) for s in job.required_skills + job.preferred_skills for p in s.split(" or ")}
     for it in items or []:
         overlap = sorted(wanted & {norm_skill(s) for s in it.get("skills", [])})
         if overlap:
@@ -152,8 +157,8 @@ def select_resume(job: JobAnalysis, resumes: list[dict[str, Any]], *, preferred_
     """
     if not resumes:
         return ResumeChoice(None, "", None, [], "No resume uploaded", True)
-    wanted_req = [norm_skill(s) for s in job.required_skills]
-    wanted_pref = [norm_skill(s) for s in job.preferred_skills]
+    wanted_req = [norm_skill(p) for s in job.required_skills for p in s.split(" or ")]
+    wanted_pref = [norm_skill(p) for s in job.preferred_skills for p in s.split(" or ")]
     scored = []
     for r in resumes:
         text = " " + re.sub(r"\s+", " ", r["text"].lower()) + " "

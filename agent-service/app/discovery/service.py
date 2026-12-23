@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from app.browser.gateway import BrowserGateway
 from app.core.errors import AgentError, DomainNotApproved
 from app.discovery.adapters import Blocker, GenericAdapter, JobListing, adapter_for
+from app.discovery.facts import company_from, enough, job_facts
 from app.llm.client import LlmClient
 from app.llm.tasks import JobAnalysis, analyze_job, strip_company
 from app.matching.engine import match_job
@@ -62,24 +63,40 @@ def candidate_context(conn: psycopg.Connection) -> dict[str, Any]:
             "items": [i.model_dump(mode="json") for i in list_items(conn, usable_only=True)]}
 
 
-def analyze_and_match(conn: psycopg.Connection, llm: LlmClient, job_id: int, description: str, title: str,
+def read_job(llm: LlmClient | None, description: str, *, title: str, company: str = "", location: str = "",
+             page_title: str = "") -> tuple[JobAnalysis, str]:
+    """(the job's facts, what read them). Rules read most pages in milliseconds; the model, which takes
+    20 to 90 seconds on a laptop, only the ones where the rules don't find enough."""
+    if company.lower() == "unknown":
+        company = ""
+    company = company or company_from(page_title, title)
+    facts = job_facts(description, title=strip_company(title, company), company=company, location=location)
+    if enough(facts) or llm is None:
+        return facts, "rules"
+    analysis = analyze_job(llm, description, page_title=" | ".join(dict.fromkeys(t for t in (page_title, title) if t)))
+    analysis.company = analysis.company or facts.company
+    analysis.title = strip_company(analysis.title, analysis.company) or facts.title
+    analysis.location = analysis.location or facts.location
+    if analysis.experience_min_years is None:
+        analysis.experience_min_years, analysis.experience_max_years = facts.experience_min_years, facts.experience_max_years
+    return analysis, getattr(llm, "model", "scripted")
+
+
+def analyze_and_match(conn: psycopg.Connection, llm: LlmClient | None, job_id: int, description: str, title: str,
                       listing: JobListing | None, ctx: dict[str, Any], *, page_title: str = "") -> dict[str, Any]:
     """Blocking (model + database). Async callers run it in a thread: a CPU model call takes seconds,
     and a blocked event loop stops answering Playwright MCP's pings, which drops the browser session
     after about 5 s."""
-    analysis = analyze_job(llm, description, page_title=" | ".join(dict.fromkeys(t for t in (page_title, title) if t)))
-    analysis.title = strip_company(analysis.title, analysis.company)
-    if listing:
-        analysis.title = analysis.title or listing.title
-        analysis.company = analysis.company or listing.company
-        analysis.location = analysis.location or listing.location
+    analysis, reader = read_job(llm, description, title=title or (listing.title if listing else ""),
+                                company=listing.company if listing else "", location=listing.location if listing else "",
+                                page_title=page_title)
     m = match_job(analysis, skills=ctx["skills"], experience_years=ctx["experience_years"],
                   preferences=ctx["preferences"], items=ctx["items"])
     conn.execute(
         """INSERT INTO job_analysis (job_id, analysis, match, score, model) VALUES (%s, %s, %s, %s, %s)
            ON CONFLICT (job_id) DO UPDATE SET analysis = EXCLUDED.analysis, match = EXCLUDED.match,
                score = EXCLUDED.score, model = EXCLUDED.model, created_at = now()""",
-        (job_id, Jsonb(analysis.model_dump()), Jsonb(m.as_dict()), m.score, getattr(llm, "model", "scripted")))
+        (job_id, Jsonb(analysis.model_dump()), Jsonb(m.as_dict()), m.score, reader))
     conn.execute("UPDATE jobs SET description = %s WHERE id = %s", (description[:20000], job_id))
     conn.commit()
     return {"job_id": job_id, "title": analysis.title, "company": analysis.company, "score": m.score,

@@ -117,9 +117,8 @@ async def test_end_to_end_discovery_with_matching(mcp, upload_root, pg):
     top = report.analyzed[0]
     assert top["title"] == "Java Developer" and top["score"] > 80 and top["missing_required"] == []
     assert report.analyzed[1]["missing_required"] == ["React", "TypeScript"]
-    assert report.llm_calls == 2
+    assert report.llm_calls == 0, "these pages say enough for the rules; the model costs 20 to 90 seconds a page"
     # Discovering the same page again doesn't create duplicate job rows.
-    llm.responses["analyze_job"] = [llm.prompts[0][1] and json.dumps({"title": "x"})] * 2
     again = await discover(gw, pg, llm, query="Java Developer", location="Pune", adapter=NaukriAdapter(),
                            pacing=Pacing(0, 0))
     assert sorted(again.job_ids) == sorted(report.job_ids)

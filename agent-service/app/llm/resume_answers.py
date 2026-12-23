@@ -77,7 +77,9 @@ def resume_lines(conn: psycopg.Connection) -> list[dict[str, Any]]:
                 seen.add(text.lower())
                 lines.append({"text": text, "chunk_id": r["id"], "section": r["section"], "source": r["text"][:400],
                               "citation": f"{r['title']} v{r['version']}, {r['section']}"})
-    return lines
+    # Chunks overlap, so a line can appear a second time cut off at a chunk's border: keep the whole one.
+    whole = [x["text"].lower() for x in lines]
+    return [x for x in lines if not any(w != x["text"].lower() and w.startswith(x["text"].lower()) for w in whole)]
 
 
 def pick_lines(llm: LlmClient, lines: list[dict[str, Any]], target: str, *, question: bool) -> list[dict[str, Any]]:

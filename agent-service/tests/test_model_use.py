@@ -172,6 +172,21 @@ async def test_the_page_title_reaches_the_job_analysis(pg, tmp_path):
     llm = ScriptedLlm({"analyze_job": [json.dumps({"title": "Backend Engineer \u2013 Northwind Labs",
                                                   "company": "Northwind Labs", "required_skills": ["Java"]})]})
     await discover(gw, pg, llm, url=url, open_top=0)
+    assert not llm.prompts, "the page says enough, so the model isn't asked"
+    row = pg.execute("SELECT analysis FROM job_analysis").fetchone()["analysis"]
+    assert row["title"] == "Backend Engineer" and row["company"] == "Northwind Labs"
+
+
+async def test_the_model_reads_a_page_the_rules_cannot(pg, tmp_path):
+    url = "https://careers.northwind.example/jobs/8"
+    page = FakePage(url=url, title="Backend Engineer \u2013 Northwind Labs | Careers", heading="Backend Engineer",
+                    texts=["Pune", "You care about payments, you write things down and you like small careful teams."],
+                    elements=[El("button", "Apply", "e50")])
+    gw = BrowserGateway(FakeMcp(FakePage(url="http://127.0.0.1/", title="", elements=[]), pages={url: page}),
+                        GatewayConfig(frozenset({"northwind.example"}), tmp_path, frozenset({".pdf"}), 1024))
+    await gw.connect()
+    llm = ScriptedLlm({"analyze_job": [json.dumps({"title": "Backend Engineer \u2013 Northwind Labs", "company": ""})]})
+    await discover(gw, pg, llm, url=url, open_top=0)
     assert "Northwind Labs | Careers" in llm.prompts[0][1]
     row = pg.execute("SELECT analysis FROM job_analysis").fetchone()["analysis"]
     assert row["title"] == "Backend Engineer" and row["company"] == "Northwind Labs"
