@@ -106,7 +106,7 @@ def _greenhouse(board: Board, data: dict[str, Any]) -> Iterable[OpenJob]:
         offices = [o.get("name") or "" for o in j.get("offices") or []]
         place = (j.get("location") or {}).get("name") or ""
         yield OpenJob("greenhouse", board.token, str(j["id"]), j.get("absolute_url") or "", (j.get("title") or "").strip(),
-                      j.get("company_name") or board.name or board.token, place or ", ".join(x for x in offices if x),
+                      board.name or j.get("company_name") or board.token, place or ", ".join(x for x in offices if x),
                       plain(j.get("content") or ""), j.get("updated_at") or "")
 
 

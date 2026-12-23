@@ -23,8 +23,14 @@ _ALIASES = {
     "spring framework": "spring", "spring mvc": "spring", "microservice": "microservices", "microservices architecture": "microservices",
     "github": "git", "gitlab": "git", "core java": "java", "ci cd": "ci/cd", "node js": "node.js", "html5": "html", "css3": "css",
     "data structures and algorithms": "data structures", "dsa": "data structures", "object oriented programming": "oop",
-    "distributed systems": "system design", "generative ai": "llms", "genai": "llms",
+    "distributed systems": "system design", "generative ai": "llms", "genai": "llms", "llm integration": "llms", "llm": "llms",
 }
+
+# Every engineer's basics: resumes rarely name them, so a posting that does says nothing about the fit.
+_BASICS = frozenset({"oop", "data structures", "algorithms", "design patterns", "concurrency", "agile", "git", "system design", "linux"})
+# Naming one of these means knowing the other. Only for matching: nothing is ever written on a form from this.
+_KNOWN_FROM = {"sql": {"mysql", "postgresql", "oracle", "sql server", "mariadb"}, "html": {"react", "angular", "vue"}, "css": {"react", "angular", "vue"},
+               "spring": {"spring boot"}, "oop": {"java", "c++", "c#"}, "javascript": {"typescript", "react"}}
 
 WEIGHTS = {"required_skills": 0.45, "experience": 0.2, "location": 0.15, "preferred_skills": 0.1, "title": 0.1}
 
@@ -55,9 +61,14 @@ class MatchResult:
 
 def _skill_hits(wanted: list[str], have: set[str]) -> tuple[list[str], list[str]]:
     have_n = {norm_skill(s) for s in have}
+    have_n |= {k for k, sources in _KNOWN_FROM.items() if sources & have_n}
     hit, miss = [], []
     for s in wanted:  # "Java or Python" is met by either
-        (hit if any(norm_skill(part) in have_n for part in [s, *s.split(" or ")]) else miss).append(s)
+        parts = [norm_skill(part) for part in [s, *s.split(" or ")]]
+        if any(p in have_n for p in parts):
+            hit.append(s)
+        elif not all(p in _BASICS for p in parts):
+            miss.append(s)
     return hit, miss
 
 
@@ -68,10 +79,11 @@ def match_job(job: JobAnalysis, *, skills: set[str], experience_years: float | N
 
     req_hit, req_miss = _skill_hits(job.required_skills, skills)
     pref_hit, pref_miss = _skill_hits(job.preferred_skills, skills)
-    breakdown["required_skills"] = len(req_hit) / len(job.required_skills) if job.required_skills else 0.5
-    breakdown["preferred_skills"] = len(pref_hit) / len(job.preferred_skills) if job.preferred_skills else 0.5
-    if job.required_skills:
-        reasons.append(f"Has {len(req_hit)} of {len(job.required_skills)} required skills"
+    asked, liked = len(req_hit) + len(req_miss), len(pref_hit) + len(pref_miss)
+    breakdown["required_skills"] = len(req_hit) / asked if asked else 0.5
+    breakdown["preferred_skills"] = len(pref_hit) / liked if liked else 0.5
+    if asked:
+        reasons.append(f"Has {len(req_hit)} of {asked} required skills"
                        + (f"; missing {', '.join(req_miss)}" if req_miss else ""))
     else:
         reasons.append("The posting lists no required skills, so skill fit is uncertain")

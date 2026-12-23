@@ -15,6 +15,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.discovery import boards as feeds
+from app.discovery import fit
 from app.discovery.service import candidate_context
 from app.matching.engine import match_job
 from app.profile.store import preferences
@@ -50,15 +51,16 @@ def find_jobs(conn: psycopg.Connection, *, boards: list[feeds.Board] | None = No
         (list(_OVER),)).fetchall()}
     skipped = {r["canonical_key"] for r in conn.execute(
         "SELECT canonical_key FROM jobs WHERE skipped_at IS NOT NULL").fetchall()}
-    scored = []
+    scored, main = [], fit.main_language(ctx["items"])
     for job in found.jobs:
         m = match_job(job.facts, skills=ctx["skills"], experience_years=ctx["experience_years"],
                       preferences={**ctx["preferences"], "preferred_locations": cities}, items=ctx["items"])
         key = canonical_job_key(job.company, job.title, job.location)
+        score = fit.adjust(m.score, job.facts, job.title, skills=ctx["skills"], main=main, years=ctx["experience_years"])
         # A posting that names none of the user's skills is another kind of work, whatever its title says.
-        if m.hard_reject or m.score < LEAST_SCORE or not m.matched_required or key in applied or key in skipped:
+        if m.hard_reject or score < LEAST_SCORE or not m.matched_required or key in applied or key in skipped:
             continue
-        scored.append((m.score, job, m))
+        scored.append((score, job, m))
     scored.sort(key=lambda x: (-x[0], x[1].company, x[1].title))
 
     shown: list[dict[str, Any]] = []
@@ -80,7 +82,7 @@ def find_jobs(conn: psycopg.Connection, *, boards: list[feeds.Board] | None = No
         conn.commit()
         low, high = job.facts.experience_min_years, job.facts.experience_max_years
         shown.append({"id": job_id, "title": job.title, "company": job.company, "location": job.location, "url": job.url,
-                      "score": m.score, "have": m.matched_required[:6], "missing": m.missing_required[:6],
+                      "score": score, "have": m.matched_required[:6], "missing": m.missing_required[:6],
                       "years": f"{low:g} to {high:g} years" if low is not None and high is not None else
                                f"{low:g}+ years" if low is not None else ""})
         if len(shown) >= SHOWN:
