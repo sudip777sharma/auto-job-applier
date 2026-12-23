@@ -18,7 +18,7 @@ export interface AutoState {
 }
 export interface FoundJob { id: number; title: string; company: string; location: string; url: string; score: number; have: string[];
   missing: string[]; years: string }
-export interface Found { at: number; jobs: FoundJob[]; looked_at: number; boards: number; failed: number }
+export interface Found { at: number; jobs: FoundJob[]; looked_at: number; boards: number; failed: number; tailor?: boolean }
 export interface Doing { n: number; text: string; kind: "do" | "think"; started: number; ended?: number }
 
 export const secs = (n: number) => { const s = Math.max(0, n); return s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`; };
@@ -78,6 +78,7 @@ export function Home({ onDetails }: { onDetails: () => void }) {
 // The jobs the app found by itself. Ticked ones are filled one after another; each stops for a check before it is sent.
 export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b: unknown) => Promise<unknown>; busy: boolean }) {
   const [on, setOn] = useState<Record<number, boolean>>(() => Object.fromEntries(firstTicks(found.jobs).map((id) => [id, true])));
+  const [tailor, setTailor] = useState(found.tailor !== false);
   const chosen = found.jobs.filter((j) => on[j.id]).map((j) => j.id);
   return (
     <div className="jobs">
@@ -88,10 +89,14 @@ export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b:
           <p className="soft">{[j.years, j.have.length ? `You have ${j.have.join(", ")}` : "", j.missing.length ? `Not in your profile: ${j.missing.join(", ")}` : ""]
             .filter(Boolean).join(". ")}</p>
           <p className="links"><a href={j.url} target="_blank" rel="noreferrer">Read the job</a>
+            <button className="link" onClick={() => void send("/api/open", { to: `/api/jobs/${j.id}/resume` })}>My resume for it</button>
             <button className="link" onClick={() => void send("/api/auto/skip", { job: j.id })}>Not for me</button></p>
         </li>))}</ul>
       <button className="primary go" disabled={busy || chosen.length === 0} onClick={() => void send("/api/auto/fill", { jobs: chosen })}>
         {chosen.length === 0 ? "Choose a job" : chosen.length === 1 ? "Fill this one" : `Fill these ${chosen.length}`}</button>
+      <label className="keep"><input type="checkbox" checked={tailor} onChange={(e) => { setTailor(e.target.checked);
+        void api.put("/api/preferences/tailor_resume", { value: e.target.checked }); }} />
+        Put my resume in order for each job. The words stay the same.</label>
       <p className="soft">Your details and resume go into each company's form. Nothing is sent until you check it and press send.</p>
     </div>
   );

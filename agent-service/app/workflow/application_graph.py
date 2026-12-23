@@ -67,7 +67,7 @@ from app.discovery.adapters import GenericAdapter
 from app.forms.answers import follow_up_value, general_question, is_follow_up, matching_option, may_keep, radio_groups
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, read_options, usable_fields
-from app.forms.inventory import hints_from_inventory, resume_controls, upload_controls, with_markers
+from app.forms.inventory import UploadControl, hints_from_inventory, resume_controls, upload_controls, with_markers
 from app.forms.planner import FillAction, Hint, Outcome, build_plan, section_owner
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
@@ -136,6 +136,7 @@ class ApplicationState(TypedDict, total=False):
     resume_document_id: int | None
     resume_path: str | None
     resume_label: str | None
+    resume_ordered: bool  # the attached file is the resume put in order for this job, same words
     resume_filename: str | None  # what the employer sees; the store keeps files under content hashes
     status: str
     rounds: int  # fill rounds in a row that changed nothing
@@ -356,6 +357,9 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
     return taken
 
 
+ATTACH_TRIES, ATTACH_LOOKS, ATTACH_PAUSE = 2, 4, 2.0
+
+
 def _did_not_load(after_next: bool) -> Question:
     """The question when the browser shows its own error page instead of the site's page."""
     what = "The site's next page didn't load" if after_next else "The site's page didn't load"
@@ -538,6 +542,36 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
                 {"answer": result.answer, "evidence": result.evidence, "claims": result.claims, "source": "generated"},
                 "")
+
+    async def _attach(ctrl: UploadControl, outgoing: Path, events: list[dict]) -> bool:
+        """Attach the resume and see that the page shows it. A page can offer its Attach button before its own
+        uploader has loaded (Greenhouse: "Cannot read properties of undefined"), so what fails is tried once more."""
+        for attempt in range(ATTACH_TRIES):
+            if attempt:
+                await gateway.settle(ATTACH_PAUSE)
+                snap = await gateway.snapshot()
+                again = resume_controls(upload_controls(snap, parse_console(await gateway.console()).inventory))
+                if len(again) != 1:
+                    return False  # the box is gone or no longer clear: the user is asked
+                ctrl = again[0]
+                events.append({"kind": "upload_again", "label": ctrl.label})
+            clicked = False
+            for ref in (*ctrl.openers, ctrl.ref):
+                try:
+                    await gateway.upload(ref, ctrl.label, outgoing)
+                    clicked = True
+                    break
+                except ToolCallFailed as exc:  # an invisible input, or a button that opened no chooser
+                    events.append({"kind": "upload_click_failed", "label": ctrl.label, "detail": str(exc)[:160]})
+            for look in range(ATTACH_LOOKS if clicked else 1):
+                if look:
+                    await gateway.settle(1.0)
+                shown = await gateway.snapshot()
+                after = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory))
+                # Many forms replace the box with the file's name once a file is attached.
+                if any(outgoing.name in c.chosen for c in after) or outgoing.name in shown.text_content():
+                    return True
+        return False
 
     async def fill_known(state: ApplicationState) -> ApplicationState:
         try:
@@ -779,24 +813,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 ctrl = controls[0]
                 outgoing = outgoing_copy(Path(state["resume_path"]), gateway.upload_root, state["task_id"],
                                          state.get("resume_filename") or state.get("resume_label"))
-                failed = None
-                for ref in (*ctrl.openers, ctrl.ref):
-                    try:
-                        await gateway.upload(ref, ctrl.label, outgoing)
-                        failed = None
-                        break
-                    except ToolCallFailed as exc:  # an invisible input, or a button that opened no chooser
-                        failed = exc
-                        events.append({"kind": "upload_click_failed", "label": ctrl.label, "detail": str(exc)[:160]})
-                shown = await gateway.snapshot()
-                after = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory))
-                expected = outgoing.name
-                # Many forms replace the box with the file's name once a file is attached.
-                if any(expected in c.chosen for c in after) or expected in shown.text_content():
-                    uploaded = expected
-                    events.append({"kind": "uploaded", "file": expected, "label": ctrl.label})
+                if await _attach(ctrl, outgoing, events):
+                    uploaded = outgoing.name
+                    events.append({"kind": "uploaded", "file": uploaded, "label": ctrl.label})
                 else:
-                    upload_problem = "couldn't attach the resume here" if failed else \
+                    upload_problem = "couldn't attach the resume here" if events[-1]["kind"] == "upload_click_failed" else \
                         "the page doesn't show the resume as attached"
             snap = await gateway.snapshot()
 
@@ -1241,7 +1262,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "page_url": state.get("page_url"),
             "page_heading": state.get("page_heading"),
             "submit_label": state.get("submit_label"),
-            "resume": {"label": state.get("resume_label"),
+            "resume": {"label": state.get("resume_label"), "ordered": bool(state.get("resume_ordered")),
                        "file": state.get("uploaded_file") if state.get("attached_now") is None
                        else ", ".join(state["attached_now"]) or None},
             "empty": state.get("empty", []),  # every field left empty or skipped, required or not

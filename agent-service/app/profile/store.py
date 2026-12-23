@@ -94,7 +94,7 @@ def verified_skills(conn: psycopg.Connection) -> set[str]:
 PREFERENCE_KEYS = frozenset({
     "target_titles", "preferred_companies", "avoid_companies", "preferred_locations", "work_mode",
     "salary_expectation", "employment_types", "resume_preference", "answer_style", "daily_application_cap",
-    "min_match_score",
+    "min_match_score", "tailor_resume",
 })
 
 

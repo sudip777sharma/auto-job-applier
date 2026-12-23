@@ -8,11 +8,13 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import re
 import secrets
 import shutil
 from dataclasses import asdict
 import tempfile
-from urllib.parse import urlsplit
+import webbrowser
+from urllib.parse import quote, urlsplit
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -92,6 +94,14 @@ class AutoControlIn(BaseModel):
     action: Literal["take", "resume"]
 
 
+# The app's own pages that may be opened with the launch link.
+OWN_PAGE = re.compile(r"/|/api/jobs/\d{1,12}/resume|/api/applications/[0-9a-f]{32}/resume")
+
+
+class OpenIn(BaseModel):
+    to: str = Field(max_length=120)
+
+
 class TrackerPatch(BaseModel):
     status: str | None = None
     notes: str | None = None
@@ -168,6 +178,7 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     app = FastAPI(title="Auto Job Applier", lifespan=lifespan)
     app.state.api_token = token
+    app.state.open_in_browser = webbrowser.open
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -184,7 +195,8 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         if path == "/" and (k := request.query_params.get("k")):
             if not hmac.compare_digest(k, token):
                 return JSONResponse({"detail": "wrong launch link; use the one the launcher printed"}, status_code=401)
-            response = RedirectResponse("/", status_code=303)
+            to = request.query_params.get("to") or "/"
+            response = RedirectResponse(to if OWN_PAGE.fullmatch(to) else "/", status_code=303)
             response.set_cookie(TOKEN_COOKIE, token, httponly=True, samesite="strict", path="/")
             return response
         if path.startswith("/api/"):
@@ -439,6 +451,33 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
                 c.commit()
             repo.append_event(c, task_id, "user_update", body.model_dump(mode="json", exclude_none=True))
         return {"task_id": task_id}
+
+    @app.get("/api/jobs/{job_id}/resume")
+    def job_resume(job_id: int) -> FileResponse:
+        """The resume this job would get, to read before it is used."""
+        try:
+            path, name = actions.resume_for(rt(), job_id)
+        except actions.ActionError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
+        return FileResponse(path, filename=name, content_disposition_type="inline")
+
+    @app.get("/api/applications/{task_id}/resume")
+    def sent_resume(task_id: str) -> FileResponse:
+        """Exactly the file that was attached to this application's form."""
+        folder = rt().settings.upload_root / "outgoing" / task_id
+        files = sorted(folder.glob("*")) if re.fullmatch(r"[0-9a-f]{32}", task_id) and folder.is_dir() else []
+        if not files:
+            raise HTTPException(404, "no resume was attached there")
+        return FileResponse(files[0], filename=files[0].name, content_disposition_type="inline")
+
+    @app.post("/api/open")
+    def open_page(body: OpenIn) -> dict[str, bool]:
+        """Open one of the app's own pages in the user's browser. The island is a window of its own: a link in it would
+        reach a browser that wasn't let in since the last restart."""
+        if not OWN_PAGE.fullmatch(body.to):
+            raise HTTPException(422, "not one of the app's pages")
+        s = rt().settings
+        return {"opened": bool(app.state.open_in_browser(f"http://{s.api_host}:{s.api_port}/?k={token}&to={quote(body.to, safe='/')}"))}
 
     @app.get("/api/applications/{task_id}/events")
     def app_events(task_id: str) -> list[dict]:

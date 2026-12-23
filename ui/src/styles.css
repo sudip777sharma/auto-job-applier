@@ -126,7 +126,7 @@ body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.
 .jobs li input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; }
 .jobs li p { margin: 4px 0 0 28px; font-size: 13px; }
 .jobs .links { display: flex; gap: 16px; }
-.jobs button.link { background: none; border: 0; padding: 0; color: #28358f; text-decoration: underline; font: inherit; font-size: 13px; cursor: pointer; }
+.jobs button.link, .isle-body .slip button.link, .isle-body .start button.link { background: none; border: 0; padding: 0; color: #28358f; text-decoration: underline; font: inherit; font-size: 13px; cursor: pointer; }
 .jobs .go { width: 100%; margin-top: 12px; }
 .results li { padding: 5px 0; font-size: 14px; }
 .isle-body .foot { flex-wrap: wrap; }

@@ -154,7 +154,7 @@ function Start({ send, busy }: { send: Send; busy: boolean }) {
       <input type="text" placeholder="Paste a job link" aria-label="Job link" value={url}
         onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
       {url.trim() && <button className="go" disabled={busy} onClick={go}>Start</button>}
-      <p className="soft"><a href="/" target="_blank" rel="noreferrer">Open my profile</a></p>
+      <p className="soft"><button className="link" onClick={() => void send("/api/open", { to: "/" })}>Open my profile</button></p>
     </div>
   );
 }
@@ -286,7 +286,9 @@ function Review({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }
               {unsure.has(f.ref) && f.source !== "generated:confirmed" && <span className="warn"> I guessed what this box is for. Check it.</span>}</dd>
           </div>
         ))}
-        <div><dt>Resume</dt><dd>{it.resume?.file ?? "Not attached"}</dd></div>
+        <div><dt>Resume</dt><dd>{it.resume?.file ?? "Not attached"}{it.resume?.file && <> <button className="link"
+          onClick={() => void send("/api/open", { to: `/api/applications/${it.task_id}/resume` })}>See it</button></>}
+          {it.resume?.ordered && <span className="soft"> Your words, in order for this job.</span>}</dd></div>
       </dl>
       {(it.empty ?? []).length > 0 && <p className="warn">Left empty: {it.empty!.map((x) => x.label || x.role).join(", ")}</p>}
       <div className="row">

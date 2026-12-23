@@ -55,7 +55,7 @@ export interface Interrupt {
   company?: string; role?: string; website?: string; page_url?: string; page_heading?: string | null; submit_label?: string;
   empty?: { label: string; role: string; required: boolean; section: string | null; reason: string }[];
   on_page?: { label: string; role: string; value: string | null; section: string | null }[];
-  resume?: { label: string | null; file: string | null };
+  resume?: { label: string | null; file: string | null; ordered?: boolean };
   filled?: Filled[];
   generated?: Record<string, { answer: string; evidence: Evidence[]; source: string;
     claims?: { text: string; sources: { citation: string; text: string }[] }[] }>;

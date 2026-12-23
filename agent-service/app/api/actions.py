@@ -6,14 +6,18 @@ with the same rules, instead of calling the HTTP API from inside the process.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 from langgraph.types import Command
 
 from app.api.runtime import Runtime, TaskInfo
 from app.browser.policy import check_apply_allowed
+from app.core import activity
 from app.core.errors import PolicyViolation
 from app.discovery.adapters import IndeedAdapter, NaukriAdapter
 from app.discovery.service import Pacing, discover
@@ -21,6 +25,8 @@ from app.llm.tasks import JobAnalysis
 from app.matching.engine import select_resume
 from app.profile import store as pstore
 from app.storage import repository as repo
+
+log = logging.getLogger(__name__)
 
 
 class ActionError(Exception):
@@ -57,8 +63,36 @@ def start_discovery(runtime: Runtime, *, site: str, url: str | None = None, quer
     return runtime.spawn("discovery", work)
 
 
-def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
-                      resume_document_id: int | None = None) -> Started:
+def resume_in_order(runtime: Runtime, stored: str, analysis: JobAnalysis) -> Path | None:
+    """The resume with what fits this job first, same words, or None to use it as it is. Blocking: the search model
+    ranks the lines; without it, the shared skills do."""
+    from app.discovery.facts import skills_in
+    from app.llm.line_search import order_for_job
+    from app.profile.tailor import tailor
+    from app.rag.embed import EmbeddingUnavailable
+
+    def order(texts: list[str], target: str) -> list[int]:
+        embedder = runtime.embedder
+        if embedder is not None and embedder.model != "hashing-256":
+            try:
+                return order_for_job(embedder, texts, target)
+            except EmbeddingUnavailable:
+                log.info("search model not available; ordering the resume by shared skills")
+        want = set(skills_in(target))
+        return sorted(range(len(texts)), key=lambda i: (-len(want & set(skills_in(texts[i]))), i))
+
+    return tailor(Path(stored), title=analysis.title, skills=[*analysis.required_skills, *analysis.preferred_skills], order=order,
+                  folder=runtime.settings.upload_root / "in-order")
+
+
+def resume_for(runtime: Runtime, job_id: int) -> tuple[Path, str]:
+    """(file, name) of the resume this job would get. Raises like start_application when the user must choose."""
+    chosen, analysis, prefs, _, _ = _resume_choice(runtime, job_id, None)
+    made = resume_in_order(runtime, chosen["stored_path"], analysis) if prefs.get("tailor_resume", True) else None
+    return made or Path(chosen["stored_path"]), chosen.get("original_name") or f"{chosen['title']}.pdf"
+
+
+def _resume_choice(runtime: Runtime, job_id: int, resume_document_id: int | None):
     with runtime.pool.connection() as c:
         job_row = c.execute("SELECT j.*, a.analysis FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id "
                             "WHERE j.id = %s", (job_id,)).fetchone()
@@ -70,7 +104,6 @@ def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
                                FROM documents d JOIN chunks ch ON ch.document_id = d.id
                                WHERE d.kind = 'resume' AND NOT d.archived GROUP BY d.id""").fetchall()
         prefs = pstore.preferences(c)
-        profile = repo.load_profile(c)
     by_id = {r["id"]: r for r in resumes}
     if resume_document_id is not None:
         if resume_document_id not in by_id:
@@ -81,6 +114,14 @@ def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
         if choice.needs_user:
             raise ActionError(409, {"reason": choice.reason, "scores": choice.scores})
         chosen, reason = by_id[choice.document_id], choice.reason
+    return chosen, analysis, prefs, job_row, reason
+
+
+def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
+                      resume_document_id: int | None = None) -> Started:
+    chosen, analysis, prefs, job_row, reason = _resume_choice(runtime, job_id, resume_document_id)
+    with runtime.pool.connection() as c:
+        profile = repo.load_profile(c)
     target = url or job_row["url"]
     try:
         check_apply_allowed(target)
@@ -94,6 +135,10 @@ def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
              "resume_filename": chosen.get("original_name") or f"{chosen['title']}.pdf"}
 
     async def work(info: TaskInfo) -> None:
+        if prefs.get("tailor_resume", True):
+            activity.say("Ordering your resume")
+            if made := await asyncio.to_thread(resume_in_order, runtime, chosen["stored_path"], analysis):
+                start.update(resume_path=str(made), resume_ordered=True)
         await runtime.drive_application(info, start, profile)
 
     runtime.spawn("application", work, task_id)

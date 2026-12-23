@@ -45,7 +45,9 @@ cffi==2.1.1 ; platform_python_implementation != 'PyPy' or sys_platform == 'win32
     #   clr-loader
     #   cryptography
 charset-normalizer==3.5.3
-    # via requests
+    # via
+    #   reportlab
+    #   requests
 click==8.5.1
     # via uvicorn
 clr-loader==0.3.1 ; sys_platform == 'win32'
@@ -199,6 +201,8 @@ packaging==26.4
     #   qtpy
 pathable==0.6.0
     # via jsonschema-path
+pillow==13.0.0
+    # via reportlab
 platformdirs==4.16.0
     # via fastmcp-slim
 pluggy==1.7.0
@@ -309,6 +313,8 @@ referencing==0.37.0
     #   jsonschema
     #   jsonschema-path
     #   jsonschema-specifications
+reportlab==4.5.1
+    # via -r requirements.txt
 requests==2.34.2
     # via
     #   langsmith

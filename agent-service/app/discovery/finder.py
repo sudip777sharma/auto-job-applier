@@ -88,4 +88,5 @@ def find_jobs(conn: psycopg.Connection, *, boards: list[feeds.Board] | None = No
         if len(shown) >= SHOWN:
             break
     return {"at": time.time(), "seconds": round(time.time() - started, 1), "jobs": shown, "fitting": len(scored),
-            "looked_at": found.looked_at, "boards": found.boards, "failed": len(found.failed), "cities": cities}
+            "looked_at": found.looked_at, "boards": found.boards, "failed": len(found.failed), "cities": cities,
+            "tailor": ctx["preferences"].get("tailor_resume", True) is not False}

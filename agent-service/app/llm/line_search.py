@@ -71,6 +71,21 @@ def _embed(embedder: Embedder, texts: list[str]) -> list[list[float]]:
     return [_vectors[(embedder.model, t)] for t in texts]
 
 
+def order_for_job(embedder: Embedder, texts: list[str], target: str) -> list[int]:
+    """The lines' positions, the ones that say most about this job first. Equal ones keep their place."""
+    if len(texts) < 2:
+        return list(range(len(texts)))
+    of_target, *vectors = _embed(embedder, [target, *texts])
+    want, words = set(skills_in(target)), _stems(target)
+
+    def worth(i: int) -> float:
+        shared = len(want & set(skills_in(texts[i])))
+        return round(cosine(of_target, vectors[i]) + 0.11 * min(shared, 4) + 0.05 * min(len(words & _stems(texts[i])), 3)
+                     - (0.07 if _VAGUE.match(texts[i]) else 0), 2)
+
+    return sorted(range(len(texts)), key=lambda i: (-worth(i), i))
+
+
 def pick_by_search(embedder: Embedder, lines: list[dict[str, Any]], target: str, *, question: bool) -> Picked:
     """``target`` is the question, or for a job its title and the skills it asks for."""
     if not lines:
