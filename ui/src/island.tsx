@@ -6,8 +6,8 @@
 // Nothing is sent to an employer from here except by the submit button on the review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
-import { AutoState, NEXT_CHOICES, Sources } from "./home";
-import { clock, GONE_AFTER, openOnChange, Phase, title, tone, USE_CHOICES } from "./island-logic";
+import { AutoState, NEXT_CHOICES, Now, own, OwnAnswer, secs, Sources, split } from "./home";
+import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES } from "./island-logic";
 
 declare global {
   interface Window { pywebview?: { api?: { fit?: (w: number, h: number) => void; quit?: () => void } } }
@@ -83,9 +83,10 @@ export function Island() {
     return (
       <div ref={root} className="pill pywebview-drag-region" data-tone={t} role="status"
         title={control ? WATCHING : undefined}>
-        <span>{name}</span>
+        <span className={s.phase === "working" && !control ? "live" : ""} data-kind={s.doing?.kind ?? "do"}>
+          {s.phase === "working" && !control ? s.doing?.text ?? name : name}</span>
         {control && <small className="watching">noting clicks</small>}
-        {s.phase === "working" && !control && last && <time>{clock(s.now - last.started)}</time>}
+        {s.phase === "working" && !control && last && <time title={`This step: ${name}`}>{clock(s.now - (s.doing ?? last).started)}</time>}
         {s.phase === "working" && !control && <button disabled={busy} title={TAKE} onClick={take}>Take control</button>}
         {control
           ? <button disabled={busy} onClick={() => send("/api/auto/control", { action: "resume" })}>Resume</button>
@@ -107,9 +108,10 @@ export function Island() {
         {(s.interrupt?.notes ?? []).map((n) => <p key={n} className="note">{n}</p>)}
         {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} busy={busy} />}
-        {s.phase === "working" && <p>{last?.text ?? "Working"}</p>}
+        {s.phase === "working" && <Now s={s} />}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
         {(s.phase === "idle" || s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <Start send={send} busy={busy} />}
+        {s.steps.length > 0 && s.phase !== "idle" && <Progress s={s} />}
         {s.saved.length > 0 && s.phase !== "ask" && <p className="soft">Saved for next time: {s.saved.join(", ")}</p>}
       </div>
       {(waiting || s.phase === "working") && (
@@ -117,6 +119,22 @@ export function Island() {
           <button className="other" disabled={busy} title={TAKE} onClick={take}>Take control</button>
         </div>
       )}
+    </div>
+  );
+}
+
+// Every step of this run: what is done, what is running, and how long each took. While it works, also the last few
+// things it did. While it waits for the user, one line that opens.
+function Progress({ s }: { s: AutoState }) {
+  const list = (
+    <ol className="steps">{s.steps.map((x, i) => (
+      <li key={i} className={x.ended ? "over" : "now"}><span>{short(x.text)}</span><time>{secs((x.ended ?? s.now) - x.started)}</time></li>))}</ol>
+  );
+  const recent = (s.activity ?? []).filter((a) => a.ended && a.text !== "Reading the page").slice(-5).reverse();
+  if (s.phase !== "working") return <details className="progress"><summary>Progress</summary>{list}</details>;
+  return (
+    <div className="progress">{list}
+      {recent.length > 0 && <ul className="recent">{recent.map((a) => <li key={a.n}><span>{a.text}</span><time>{secs(a.ended! - a.started)}</time></li>)}</ul>}
     </div>
   );
 }
@@ -134,18 +152,40 @@ function Start({ send, busy }: { send: Send; busy: boolean }) {
   );
 }
 
-// One question at a time.
+// What to put on one screen: values the app already has, to confirm together; then each new question by itself;
+// then the consents and personal questions together, since only the user's own press answers them.
+export function pages(questions: Question[]): Question[][] {
+  const known = questions.filter((q) => !own(q) && !!q.proposed && (q.outcome === "needs_approval" || q.outcome === "needs_user"));
+  const mine = questions.filter(own);
+  const rest = questions.filter((q) => !known.includes(q) && !mine.includes(q));
+  return [...(known.length > 1 ? [known] : known.map((q) => [q])), ...rest.map((q) => [q]), ...(mine.length ? [mine] : [])];
+}
+
+function Control({ q, value, set, enter }: { q: Question; value: string; set: (v: string) => void; enter?: () => void }) {
+  if (q.options.length > 0)
+    return <select id={`a-${q.ref}`} value={value} onChange={(e) => set(e.target.value)}>
+      <option value="">Choose</option>
+      {q.options.map((o) => <option key={o} value={o}>
+        {q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : q.outcome === "use_skill" ? USE_CHOICES[o] ?? o : o}</option>)}
+    </select>;
+  if (q.outcome === "needs_generation")
+    return <textarea id={`a-${q.ref}`} value={value} onChange={(e) => set(e.target.value)} />;
+  return <input id={`a-${q.ref}`} type="text" value={value} onChange={(e) => set(e.target.value)}
+    onKeyDown={(e) => { if (e.key === "Enter") enter?.(); }} autoFocus={!!enter} />;
+}
+
 function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
   const questions = it.questions ?? [];
+  const screens = pages(questions);
   const learned = it.learned_skill && !it.learned_skill.decided ? it.learned_skill : null;
   const [skillChoice, setSkillChoice] = useState<boolean | null>(null);
   const [at, setAt] = useState(0);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(questions.map((q) => [q.ref, q.proposed ?? ""])));
   const [keep, setKeep] = useState<Record<string, boolean>>(() => Object.fromEntries(questions.map((q) => [q.ref, !!q.memory?.default])));
-  const q: Question | undefined = questions[Math.min(at, questions.length - 1)];
-  const more = at < questions.length - 1;
+  const screen = screens[Math.min(at, screens.length - 1)] ?? [];
+  const more = at < screens.length - 1;
   const finish = (confirm_skill: boolean | null = skillChoice) => send("/api/auto/reply", {
-    answers: values, remember: Object.keys(keep).filter((k) => keep[k]), ...(confirm_skill === null ? {} : { confirm_skill }) });
+    ...split(questions, values), remember: Object.keys(keep).filter((k) => keep[k]), ...(confirm_skill === null ? {} : { confirm_skill }) });
   const skillBox = learned && (
     <div className="learned">
       <p className="what">I learned these steps{learned.host ? ` on ${learned.host}` : ""}:</p>
@@ -163,40 +203,48 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
     </div>
   );
   const next = () => (more ? setAt(at + 1) : void finish());
+  const confirming = screen.length > 1 && !own(screen[0]);
   const foot = (
     <div className="row">
       {at > 0 && <button className="other" onClick={() => setAt(at - 1)}>Back</button>}
-      <button className="go" disabled={busy} onClick={next}>{more ? "Next" : "Continue"}</button>
+      <button className="go" disabled={busy} onClick={next}>{confirming ? "These are right" : more ? "Next" : "Continue"}</button>
     </div>
   );
-  if (!q) return <div className="ask">{skillBox}{!learned && foot}</div>;
-  const label = q.label || "A box without a name";
-  const count = questions.length > 1 && <p className="soft">Question {at + 1} of {questions.length}</p>;
+  if (screen.length === 0) return <div className="ask">{skillBox}{!learned && foot}</div>;
+  const head = <>{at === 0 && skillBox}{screens.length > 1 && <p className="soft">Question {at + 1} of {screens.length}</p>}</>;
+  const put = (q: Question) => (v: string) => setValues({ ...values, [q.ref]: v });
+  const name = (q: Question) => q.label || "A box without a name";
+  const again = it.again ? "This is still open on the form. " : "";
+
+  if (own(screen[0]))
+    return <div className="ask">{head}
+      {screen.map((q) => <div className="mine" key={q.ref}><p className="what">{name(q)}</p>
+        <OwnAnswer q={q} value={values[q.ref]} set={put(q)} /></div>)}
+      <p className="soft">{again}{screen.some((q) => q.kind === "declaration")
+        ? "The form asks you to agree. I do it only when you say so here, and never remember it."
+        : "Personal. Used for this form only, and never saved."}</p>{foot}</div>;
+  if (confirming)
+    return <div className="ask">{head}<p className="what">Are these still right?</p>
+      {screen.map((q) => <div className="known" key={q.ref}><label htmlFor={`a-${q.ref}`}>{name(q)}</label>
+        <Control q={q} value={values[q.ref]} set={put(q)} /></div>)}
+      <p className="soft">From earlier forms. Change what isn't true for this company.</p>{foot}</div>;
+
+  const q = screen[0];
   if (q.outcome === "user_only" || q.outcome === "upload")
-    return <div className="ask">{at === 0 && skillBox}{count}<label className="what">{label}</label>
-      <p>{q.outcome === "upload" ? q.reason : `${q.reason}. Take control to do it in the agent's browser, then press Resume, or do it there and press Continue.`}</p>{foot}</div>;
-  const set = (v: string) => setValues({ ...values, [q.ref]: v });
+    return <div className="ask">{head}<label className="what">{name(q)}</label>
+      <p>{q.outcome === "upload" ? q.reason : `${again}${q.reason}. Take control to do it in the agent's browser, then press Resume, or do it there and press Continue.`}</p>{foot}</div>;
   return (
     <div className="ask">
-      {at === 0 && skillBox}
-      {count}
-      <label className="what" htmlFor={`a-${q.ref}`}>{label}</label>
-      {(q.outcome === "confirm_next" || q.outcome === "use_skill") && <p className="warn">{q.reason}</p>}
-      {q.options.length > 0
-        ? <select id={`a-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)}>
-            <option value="">Choose</option>
-            {q.options.map((o) => <option key={o} value={o}>
-              {q.outcome === "confirm_next" ? NEXT_CHOICES[o] ?? o : q.outcome === "use_skill" ? USE_CHOICES[o] ?? o : o}</option>)}
-          </select>
-        : q.outcome === "needs_generation"
-          ? <textarea id={`a-${q.ref}`} value={values[q.ref]} onChange={(e) => set(e.target.value)} />
-          : <input id={`a-${q.ref}`} type="text" value={values[q.ref]} onChange={(e) => set(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") next(); }} autoFocus />}
+      {head}
+      <label className="what" htmlFor={`a-${q.ref}`}>{name(q)}</label>
+      {(q.outcome === "confirm_next" || q.outcome === "use_skill" || q.outcome === "verification_failed") && <p className="warn">{q.reason}</p>}
+      <Control key={q.ref} q={q} value={values[q.ref]} set={put(q)} enter={next} />
       {q.outcome === "needs_generation" && <p className="warn">Your resume doesn't cover this, so it needs your words.</p>}
       {q.outcome === "needs_approval" && <p className="warn">This is sensitive. It is filled only for this application.</p>}
+      {q.outcome === "needs_user" && q.proposed && <p className="warn">This is {q.reason}.</p>}
       <Sources claims={q.claims} />
       {q.memory && (
-        <label className="keep"><input type="checkbox" checked={keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
+        <label className="keep"><input type="checkbox" checked={!!keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
           {q.memory.sensitive ? "Save this. I'll still ask before using it." : "Remember this for next time"}</label>
       )}
       {foot}

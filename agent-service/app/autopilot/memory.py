@@ -3,8 +3,11 @@
 Facts go to the profile, reusable written answers to the approved answers. A fact that
 is sensitive (salary, date of birth, work authorization) is kept only when the user
 ticks the box, and the planner still asks before each use (Outcome.NEEDS_APPROVAL).
-An answer that names one company ("Why do you want to join us?") is not kept by
-default, so it can't turn up on another company's form.
+A written answer that names one company ("Why do you want to join us?") is not kept by
+default, so it can't turn up on another company's form. A choice ("Are you at least 18?")
+is kept under the question without the company's name; when its true answer can differ by
+company ("Have you worked here before?") the next form only suggests it (application_graph).
+Consents, declarations, personal questions and identity numbers are never kept.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from typing import Any
 import psycopg
 
 from app.browser.snapshot import FormField
+from app.forms.answers import general_question, may_keep
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.profile import store as pstore
 from app.profile.models import SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem, with_scheme
@@ -41,13 +45,18 @@ class Memory:
                 "sensitive": self.sensitive}
 
 
+def _field(question: dict[str, Any]) -> FormField:
+    return FormField(ref=str(question.get("ref", "")), role=str(question.get("role", "textbox")),
+                     label=question.get("label") or "", value=None, placeholder=None, checked=None, disabled=False,
+                     required=False, invalid=False)
+
+
 def memory_for(question: dict[str, Any]) -> Memory | None:
     """Where an answer to this question can be kept; None when it must never be stored."""
     label = question.get("label") or ""
     if question.get("outcome") in NEVER_KEPT or not label.strip():
         return None
-    found = classify(FormField(ref=str(question.get("ref", "")), role=str(question.get("role", "textbox")), label=label,
-                               value=None, placeholder=None, checked=None, disabled=False, required=False, invalid=False))
+    found = classify(_field(question))
     if found.kind is FieldKind.FACT and found.key:
         sensitive = found.key in SENSITIVE_KEYS
         return Memory("fact", found.key, default=not sensitive, sensitive=sensitive)
@@ -55,7 +64,9 @@ def memory_for(question: dict[str, Any]) -> Memory | None:
         text = normalize_label(label)
         return Memory("answer", None, default=bool(_ANY_COMPANY.search(text)) or not _ONE_COMPANY.search(text),
                       sensitive=False)
-    return None  # credentials, declarations, protected attributes and unknown fields are never kept
+    if found.kind is FieldKind.UNKNOWN and may_keep(label):
+        return Memory("answer", None, default=True, sensitive=False)
+    return None  # credentials, declarations and protected attributes are never kept
 
 
 def typed_value(key: FactKey, value: str) -> FactValue | None:
@@ -72,7 +83,7 @@ def typed_value(key: FactKey, value: str) -> FactValue | None:
 
 
 def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers: dict[str, str],
-             wanted: set[str]) -> list[str]:
+             wanted: set[str], company: str = "") -> list[str]:
     """Save the ticked answers. Returns one line per question for the user, saved or not."""
     out: list[str] = []
     for q in questions:
@@ -81,7 +92,8 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
         if not memory or not value or ref not in wanted:
             continue
         if memory.kind == "answer":
-            pstore.approve_answer(conn, q["label"], value, [])
+            free_text = classify(_field(q)).kind is FieldKind.FREE_TEXT_QUESTION
+            pstore.approve_answer(conn, q["label"] if free_text else general_question(q["label"], company)[0], value, [])
         else:
             assert memory.key is not None
             stored = typed_value(memory.key, value)

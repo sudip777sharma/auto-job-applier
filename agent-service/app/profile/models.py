@@ -34,15 +34,19 @@ class FactKey(StrEnum):
     GITHUB_URL = "github_url"
     PORTFOLIO_URL = "portfolio_url"
     WILLING_TO_RELOCATE = "willing_to_relocate"
+    COUNTRY = "country"
+    STATE = "state"
+    POSTAL_CODE = "postal_code"
     # Sensitive: verified values still need approval per application.
     CURRENT_CTC = "current_ctc"
     EXPECTED_CTC = "expected_ctc"
     DATE_OF_BIRTH = "date_of_birth"
     WORK_AUTHORIZATION = "work_authorization"
+    POSTAL_ADDRESS = "postal_address"
 
 
 SENSITIVE_KEYS = frozenset(
-    {FactKey.CURRENT_CTC, FactKey.EXPECTED_CTC, FactKey.DATE_OF_BIRTH, FactKey.WORK_AUTHORIZATION}
+    {FactKey.CURRENT_CTC, FactKey.EXPECTED_CTC, FactKey.DATE_OF_BIRTH, FactKey.WORK_AUTHORIZATION, FactKey.POSTAL_ADDRESS}
 )
 
 

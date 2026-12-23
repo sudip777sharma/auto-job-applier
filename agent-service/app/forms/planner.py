@@ -49,6 +49,12 @@ class FillAction:
     value: str
     key: FactKey | None
     source: str
+    question: str = ""  # the group a radio button answers: the review shows "Willing to relocate?  Yes", not "Yes  true"
+
+    @property
+    def shown(self) -> tuple[str, str]:
+        """(label, value) as a person reads it."""
+        return (self.question, self.label) if self.question else (self.label, self.value)
 
     def to_mcp(self) -> dict[str, str]:
         return {"target": self.ref, "name": self.label or self.ref, "type": self.field_type, "value": self.value}
@@ -113,7 +119,7 @@ def _experience_range(text: str) -> tuple[float, float] | None:
 _PLACE_KEYS = frozenset({FactKey.CURRENT_CITY, FactKey.PREFERRED_LOCATIONS})
 
 
-def _match_option(fact: CandidateFact, options: tuple[str, ...]) -> tuple[str | None, str]:
+def match_option(fact: CandidateFact, options: tuple[str, ...]) -> tuple[str | None, str]:
     """Pick exactly one option for a fact, or explain why not."""
     real = [o for o in options if normalize_label(o) not in {"", "select", "select one", "choose", "please select", "--"}]
     value = fact.value
@@ -142,6 +148,10 @@ def _match_option(fact: CandidateFact, options: tuple[str, ...]) -> tuple[str | 
         hits = [o for o in real if normalize_label(o) == normalize_label(str(value))]
         if not hits and fact.key in _PLACE_KEYS:
             hits = [o for o in real if same_place(o, str(value))]  # "Bangalore" for a verified "Bengaluru"
+        if not hits and fact.key is FactKey.COUNTRY:
+            # "India (+91)" for "India", but not "British Indian Ocean Territory (+246)".
+            plain = lambda t: re.sub(r"\s+", " ", re.sub(r"\+?\d+", " ", normalize_label(t))).strip()  # noqa: E731
+            hits = [o for o in real if plain(o) == plain(str(value))]
 
     if len(hits) == 1:
         return hits[0], "exact option match"
@@ -165,6 +175,33 @@ def _notice_text(days: int, field_: FormField) -> str | None:
         per = _DAYS_PER[(unit.group(1) or unit.group(2)).lower().rstrip("s")]
         return str(days // per) if days % per == 0 else None
     return str(days) if field_.role == "spinbutton" else f"{days} days"
+
+
+def national_number(phone: str) -> str:
+    """"+91 98765 43210" without its country code, for a form that has a separate box for the code."""
+    text = phone.strip()
+    if m := re.match(r"\+\d{1,3}[\s-]+(\d.*)", text):
+        return m.group(1)
+    digits = re.sub(r"\D", "", text)
+    return digits[2:] if text.startswith("+91") and len(digits) == 12 else text
+
+
+_DIAL_CODE_LABEL = re.compile(r"\b(country|dial(ling|ing)?|phone|mobile|isd|std) (country )?code\b|^code$")
+_PHONE_GROUP = re.compile(r"\b(phone|mobile|telephone|contact number)\b")
+
+
+def dial_code_beside(phone: FormField, fields: list[FormField]) -> bool:
+    """Does the form have its own box for the phone's country code?"""
+    near = phone.section or phone.group or ""
+    for f in fields:
+        if f.role not in {"combobox", "listbox"}:
+            continue
+        label = normalize_label(f.label)
+        if _DIAL_CODE_LABEL.search(label) or (
+                label in {"country", "country region"} and _PHONE_GROUP.search(normalize_label(near))
+                and (f.section or f.group) == (phone.section or phone.group)):
+            return True
+    return False
 
 
 def _format_text(fact: CandidateFact, field_: FormField) -> str | None:
@@ -199,7 +236,7 @@ def _fact_for(key: FactKey, profile: CandidateProfile) -> CandidateFact | None:
     return None
 
 
-def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile) -> Decision:
+def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile, *, code_beside: bool = False) -> Decision:
     assert c.key is not None
     fact = _fact_for(c.key, profile)
     if fact is None:
@@ -212,7 +249,7 @@ def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile) -> 
         return Decision(f, c, Outcome.NEEDS_USER, f"unsupported control role {f.role!r}")
 
     if f.is_choice:
-        option, why = _match_option(fact, f.options)
+        option, why = match_option(fact, f.options)
         if option is None:
             return Decision(f, c, Outcome.NEEDS_USER, why)
         value = option
@@ -224,6 +261,8 @@ def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile) -> 
         text = _format_text(fact, f)
         if text is None:
             return Decision(f, c, Outcome.NEEDS_USER, "value cannot be formatted for this field")
+        if c.key is FactKey.PHONE and code_beside:
+            text = national_number(text)
         if f.role == "spinbutton" and not re.fullmatch(r"-?\d+(\.\d+)?", text):
             return Decision(f, c, Outcome.NEEDS_USER, f"numeric field but value is {text!r}")
         value = text
@@ -265,7 +304,7 @@ def _decide_radio_group(group: str, members: list[FormField], profile: Candidate
             if m.checked is True:
                 results.append(Decision(m, c, Outcome.ALREADY_CORRECT, "radio already selected"))
             else:
-                act = FillAction(m.ref, m.label, "radio", "true", c.key, decision.action.source)
+                act = FillAction(m.ref, m.label, "radio", "true", c.key, decision.action.source, question=group)
                 outcome = Outcome.NEEDS_APPROVAL if decision.outcome is Outcome.NEEDS_APPROVAL else Outcome.FILL
                 results.append(Decision(m, c, outcome, decision.reason, act))
         elif decision.action is None:
@@ -358,7 +397,8 @@ def build_plan(fields: list[FormField], profile: CandidateProfile, hints: dict[s
             continue
         match c.kind:
             case FieldKind.FACT:
-                plan.decisions.append(_decide_fact(f, c, profile))
+                plan.decisions.append(_decide_fact(f, c, profile, code_beside=c.key is FactKey.PHONE and
+                                                   dial_code_beside(f, fields)))
             case FieldKind.SKILL_TOGGLE:
                 plan.decisions.append(_decide_skill(f, c, profile))
             case FieldKind.RESUME_UPLOAD:

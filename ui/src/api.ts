@@ -34,6 +34,8 @@ export interface Memory { kind: "fact" | "answer"; key: string | null; default: 
 export interface Question {
   ref: string; key?: string; label: string; role: string; options: string[]; outcome: string; reason: string; proposed: string | null;
   memory?: Memory | null;
+  // user_only: a consent or a personal question is answered here by the user's own press; a password never is.
+  kind?: "declaration" | "personal" | "credential";
   claims?: { text: string; sources: { citation: string; text: string }[] }[];
 }
 export interface Filled { ref: string; label: string; value: string; source: string }
@@ -46,6 +48,7 @@ export interface Interrupt {
   learned_skill?: { id: number; name: string; purpose: string; procedure: { steps: { action: string; role: string; label: string }[] };
     decided?: boolean; plain?: string[]; host?: string } | null;
   paused?: boolean;
+  again?: boolean;  // the same thing is still open on the page after the last Continue
   notes?: string[];
   visual?: { agreement: number | null; only_visual: string[]; error: string | null } | null;
   company?: string; role?: string; website?: string; page_url?: string; page_heading?: string | null; submit_label?: string;

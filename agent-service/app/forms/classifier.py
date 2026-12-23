@@ -58,6 +58,11 @@ _FACT_PATTERNS: tuple[tuple[FactKey, str], ...] = (
     ),
     (FactKey.PREFERRED_LOCATIONS, r"preferred (job |work )?locations?|location preference"),
     (FactKey.CURRENT_CITY, r"current (city|location)|city|location( city)?|(which|what) city do you (currently |now )?live in"),
+    (FactKey.COUNTRY, r"(current )?country( of residence| region)?|country you (currently )?(live|reside) in|"
+                      r"(which|what) country do you (currently )?(live|reside) in"),
+    (FactKey.STATE, r"(current )?state( province| region)?|state of residence|province"),
+    (FactKey.POSTAL_CODE, r"(postal|zip|pin) ?code|zip|pincode|zip postal code"),
+    (FactKey.POSTAL_ADDRESS, r"(your )?((legal|current|permanent|mailing|postal|home|residential|street|full|complete) )*address"),
     (FactKey.CURRENT_COMPANY, r"current (company|employer|organi[sz]ation)"),
     (FactKey.CURRENT_TITLE, r"current (job )?(title|designation|role)"),
     (FactKey.HIGHEST_QUALIFICATION, r"highest (qualification|degree|education)"),
@@ -75,7 +80,7 @@ _ASKED_AS_QUESTION = re.compile(r"^(?:what is|whats|what s|please (?:enter|provi
 
 # Searched anywhere in the label (re.search), because these phrases are
 # often embedded in long sentences.
-_CREDENTIAL = re.compile(r"\b(password|passcode|otp|one time (password|code)|verification code|captcha|pin)\b")
+_CREDENTIAL = re.compile(r"\b(password|passcode|otp|one time (password|code)|verification code|captcha|pin(?! ?code))\b")
 _DECLARATION = re.compile(
     r"\b(i agree|i accept|i consent|i declare|i certify|i confirm|i acknowledge|i hereby|terms (and|&) conditions|"
     r"terms of (use|service)|privacy (policy|notice)|consent to|declaration|attest|true and correct)\b"
@@ -85,6 +90,12 @@ _PROTECTED = re.compile(
     r"sexual orientation|pronoun|nationality|criminal|convicted)"
 )
 _RESUME = re.compile(r"\b(resume|cv|curriculum vitae)\b")
+# "What is your legal mailing address?" starts like an open question, but only the user knows the answer:
+# no resume says it, and asking the model costs seconds for nothing.
+_PERSONAL_DETAIL = re.compile(
+    r"^(what|which) (is|are|was|were) your (?!.*\b(strength|weakness|goal|motivat|approach|experience|understanding|achievement|"
+    r"accomplishment|philosophy|process|expectation|reason|interest|view|opinion|thought|contribution|role|plan|idea))"
+)
 _FREE_TEXT = re.compile(
     r"^(why|what|how|describe|tell us|explain|briefly|share|summar)|\bcover letter\b|\b(motivation|about yourself)\b"
 )
@@ -120,7 +131,7 @@ def classify(field: FormField, *, label_override: str | None = None) -> Classifi
     if field.role in {"checkbox", "switch"} and 0 < len(text) <= 30 and len(text.split()) <= 3:
         return Classification(FieldKind.SKILL_TOGGLE, reason="short checkbox label, treated as a skill")
 
-    if field.role in {"textbox"} and _FREE_TEXT.search(text):
+    if field.role in {"textbox"} and _FREE_TEXT.search(text) and not _PERSONAL_DETAIL.search(text):
         return Classification(FieldKind.FREE_TEXT_QUESTION, reason="open-ended question")
 
     return Classification(FieldKind.UNKNOWN, reason="no deterministic rule matched")

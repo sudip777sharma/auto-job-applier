@@ -19,6 +19,7 @@ class Mismatch:
     action: FillAction
     observed: str | None
     reason: str
+    options: tuple[str, ...] = ()  # what a dropdown on the page offers, when it was read
 
 
 def _digits(text: str) -> str:

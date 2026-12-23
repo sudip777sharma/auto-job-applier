@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from urllib.parse import urlsplit
 
@@ -16,7 +16,7 @@ from app.core.errors import DomainNotApproved, PolicyViolation, ToolCallFailed
 from app.browser.observer import InventoryField, parse_console
 from app.forms.classifier import normalize_label
 from app.forms.inventory import with_markers
-from app.forms.planner import FillAction, FillPlan, Hint, build_plan
+from app.forms.planner import FillAction, FillPlan, Hint, build_plan, match_option
 from app.forms.verify import Mismatch, verify_fill
 from app.profile.models import CandidateProfile
 
@@ -90,6 +90,7 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
 
 OPTION_WAIT_SECONDS = 3.0
 OPTION_POLL_SECONDS = 0.3
+OPTION_READ_SECONDS = 1.0  # a list that needs no typing shows at once
 
 
 def _is_custom_dropdown(f: FormField | None, action: FillAction) -> bool:
@@ -121,53 +122,93 @@ def _tokens(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"[+\w]+", text.lower()))
 
 
-async def _pick_custom_option(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:
-    """Open, type, pick, verify. Returns (ok, observed value, reason)."""
-    try:
-        await gateway.click(action.ref, action.label or "dropdown")
-        await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
-                                    "value": action.value}])
-    except (ToolCallFailed, PolicyViolation) as exc:
-        return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}"
-    wanted = normalize_label(action.value)
-    # Menus that search a server show their options a moment after typing. Poll
-    # until options appear or about OPTION_WAIT_SECONDS pass.
-    deadline = time.monotonic() + OPTION_WAIT_SECONDS
+MAX_OPTIONS = 60  # a longer list (every city, every college) is typed into, not shown
+
+
+def _name(option) -> str:
+    return (option.name or option.value or " ".join(option.texts)).strip()
+
+
+async def _open_options(gateway: BrowserGateway, *, wait: float = OPTION_WAIT_SECONDS) -> list:
+    """The options an open dropdown shows. Menus that ask a server fill a moment later, so poll."""
+    deadline = time.monotonic() + wait
     while True:
         snap = await gateway.snapshot()
         options = [n for n in snap.nodes() if n.role == "option" and n.ref and not n.disabled]
         if options or time.monotonic() >= deadline:
-            break
+            return options
         await asyncio.sleep(OPTION_POLL_SECONDS)
-    exact = [n for n in options if normalize_label(n.name or n.value or "") == wanted]
-    hits = exact or [n for n in options if normalize_label(n.name or n.value or "").startswith(wanted)]
-    if len(hits) != 1:
-        try:  # leave the box as we found it rather than with half-typed text
-            await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
-                                        "value": ""}])
-        except (ToolCallFailed, PolicyViolation):
-            pass
-        why = "no option matching" if not hits else "several options match"
-        return False, None, f"{why} {action.value!r} appeared in the dropdown; please pick it yourself"
+
+
+async def read_options(gateway: BrowserGateway, ref: str, label: str) -> list[str]:
+    """What a dropdown offers: open it, read it, close it, choose nothing. Empty when it can't be read,
+    or when its list is only shown for what is typed (a city search)."""
+    names: list[str] = []
     try:
-        await gateway.click(hits[0].ref, hits[0].name or action.value)
+        for _ in range(2):  # a menu left open above can swallow the first click as it closes
+            await gateway.click(ref, label or "dropdown", quiet=True)
+            names = list(dict.fromkeys(x for x in map(_name, await _open_options(gateway, wait=OPTION_READ_SECONDS)) if x))
+            await gateway.close_menu()
+            if names:
+                break
+    except (ToolCallFailed, PolicyViolation):
+        return []
+    return names if len(names) <= MAX_OPTIONS else []
+
+
+async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
+                              choose=None) -> tuple[bool, str | None, str, tuple[str, ...]]:
+    """Open, type, pick, verify. Returns (ok, observed value, reason, the choices when none matched).
+
+    ``choose`` picks one of the listed choices for a value that isn't written the same way there
+    ("60 days" where the list says "2 months"); it returns None rather than guess.
+    """
+    async def type_in(text: str) -> None:
+        await gateway.fill_fields([{"target": action.ref, "name": action.label or action.ref, "type": "textbox",
+                                    "value": text}])
+    try:
+        await gateway.click(action.ref, action.label or "dropdown")
+        await type_in(action.value)
     except (ToolCallFailed, PolicyViolation) as exc:
-        return False, None, f"couldn't pick the option: {str(exc)[:120]}"
+        return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}", ()
+    wanted = normalize_label(action.value)
+    options = await _open_options(gateway)
+    exact = [n for n in options if normalize_label(_name(n)) == wanted]
+    hits = exact or [n for n in options if normalize_label(_name(n)).startswith(wanted)]
+    if len(hits) != 1:
+        try:  # leave the box as we found it rather than with half-typed text, and look at the whole list
+            await type_in("")
+            await gateway.click(action.ref, action.label or "dropdown")
+            everything = await _open_options(gateway, wait=OPTION_READ_SECONDS)
+            names = tuple(dict.fromkeys(x for x in map(_name, everything) if x))
+            pick = choose(names) if choose and names else None
+            hits = [n for n in everything if pick and _name(n) == pick]
+            if len(hits) != 1:
+                await gateway.close_menu()
+                why = f"{action.value!r} isn't one of the choices" if names else f"no option matching {action.value!r} appeared"
+                return False, None, f"{why}; please pick it yourself", names if len(names) <= MAX_OPTIONS else ()
+            options = everything
+        except (ToolCallFailed, PolicyViolation) as exc:
+            return False, None, f"no option matching {action.value!r} appeared in the dropdown ({str(exc)[:80]})", ()
+    picked = _name(hits[0])
+    try:
+        await gateway.click(hits[0].ref, picked or action.value)
+    except (ToolCallFailed, PolicyViolation) as exc:
+        return False, None, f"couldn't pick the option: {str(exc)[:120]}", ()
     after = await gateway.snapshot()
     field = next((f for f in after.form_fields() if f.ref == action.ref), None)
     observed = (field.value or field.display) if field else None
     parent = after.parent_of(action.ref)
     shown = " ".join(parent_texts(parent)) if parent else ""
-    if (observed and normalize_label(observed) == normalize_label(hits[0].name or "")) or \
-            normalize_label(hits[0].name or action.value) in normalize_label(shown):
-        return True, observed or hits[0].name, "picked from the dropdown"
+    if (observed and normalize_label(observed) == normalize_label(picked)) or \
+            normalize_label(picked or action.value) in normalize_label(shown):
+        return True, observed or picked, "picked from the dropdown", ()
     # A phone's country box shows only "+91" after "India +91" was picked: fine when what it shows is
     # part of the picked option and of no other option in the list.
     seen = _tokens(observed or shown)
-    if seen and seen <= _tokens(hits[0].name or "") and not any(
-            seen <= _tokens(n.name or n.value or "") for n in options if n.ref != hits[0].ref):
-        return True, hits[0].name, "picked from the dropdown"
-    return False, observed, "picked an option but the page doesn't show it as selected"
+    if seen and seen <= _tokens(picked) and not any(seen <= _tokens(_name(n)) for n in options if n.ref != hits[0].ref):
+        return True, picked, "picked from the dropdown", ()
+    return False, observed, "picked an option but the page doesn't show it as selected", ()
 
 
 def parent_texts(node) -> list[str]:
@@ -175,6 +216,12 @@ def parent_texts(node) -> list[str]:
     for n in node.walk():
         out.extend(x for x in (n.value if n.role not in {"option"} else None, *n.texts) if x)
     return out
+
+
+def _chooser(action: FillAction, profile: CandidateProfile):
+    """For a value from the profile: the choice that means the same ("2 months" for 60 days)."""
+    fact = profile.fillable(action.key) if action.key is not None else None
+    return (lambda names: match_option(fact, tuple(names))[0]) if fact is not None else None
 
 
 async def fill_known_fields(
@@ -211,11 +258,11 @@ async def fill_known_fields(
         await _fill_native(gateway, native, report)
         final: list[Mismatch] = []
         for a in custom:  # one at a time, after the batch, each isolated
-            ok, observed, why = await _pick_custom_option(gateway, a)
+            ok, observed, why, choices = await _pick_custom_option(gateway, a, _chooser(a, profile))
             if ok:
-                report.filled.append(a)
+                report.filled.append(a if not observed or a.key is None else replace(a, value=observed))
             else:
-                final.append(Mismatch(a, observed, why))
+                final.append(Mismatch(a, observed, why, choices))
         snap = await gateway.snapshot()
         mismatches = verify_fill(native, snap.form_fields())
         for m in mismatches:

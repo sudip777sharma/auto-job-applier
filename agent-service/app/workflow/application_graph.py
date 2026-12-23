@@ -62,10 +62,12 @@ from app.llm.resume_answers import experience_answer, motivation_answer, questio
 from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser,
                              SubmitAlreadyAttempted)
+from app.core import activity
+from app.forms.answers import follow_up_value, general_question, is_follow_up, matching_option, may_keep, radio_groups
 from app.forms.classifier import FieldKind, classify, normalize_label
-from app.forms.engine import fill_known_fields, usable_fields
+from app.forms.engine import fill_known_fields, read_options, usable_fields
 from app.forms.inventory import hints_from_inventory, resume_controls, upload_controls, with_markers
-from app.forms.planner import FillAction, Hint, Outcome, build_plan
+from app.forms.planner import FillAction, Hint, Outcome, build_plan, section_owner
 from app.llm.client import LlmClient
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
 from app.profile.models import CandidateProfile, FactKey, with_scheme
@@ -86,9 +88,13 @@ MAX_FILL_ROUNDS = 4
 # Where the user does what only they may do. The harness puts the "Agent browser" badge on every page there.
 AGENT_WINDOW = ("the separate Chrome window this app opened for applying (not your usual browser); "
                 "every page in it shows 'Agent browser' at the bottom-left")
+SUGGESTED = "your answer on an earlier form, for another company; check it is true for this one"
 MAX_STEPS = 10  # "Next" pages in one multi-step form
 _NEXT = re.compile(r"^(next|next step|continue|save (and|&) continue|save (and|&) next|proceed)\b", re.I)
 MAX_GENERATED_PER_ROUND = 3
+# Answered by the user's own press or words in the panel, for this one application. Never kept, never
+# suggested, never answered by the agent. A password or code is not among them: it stays in the browser.
+_DECLARED_KINDS = {FieldKind.DECLARATION: "declaration", FieldKind.PROTECTED_ATTRIBUTE: "personal"}
 _USER_ONLY_KINDS = frozenset({FieldKind.CREDENTIAL, FieldKind.DECLARATION, FieldKind.PROTECTED_ATTRIBUTE})
 _FACT_VALUES = {k.value: k for k in FactKey}
 
@@ -113,6 +119,7 @@ class Question(TypedDict, total=False):
     reason: str
     proposed: str | None
     claims: list[dict[str, Any]]  # confirm_generated: each sentence with its sources
+    kind: str  # user_only: "declaration" and "personal" can be answered in the panel, "credential" never
 
 
 class ApplicationState(TypedDict, total=False):
@@ -130,6 +137,8 @@ class ApplicationState(TypedDict, total=False):
     round_mark: str
     fill_round: int
     questions: list[Question]
+    declared: dict[str, str]  # the user's own consents and personal answers, for this application only
+    choices: dict[str, list[str]]  # what each dropdown offers, read once
     answers: dict[str, str]  # keyed by stable field identity, not by ref: refs change when a page re-renders
     steps: int
     next_ref: str | None
@@ -409,7 +418,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 persist(state, {"status": "failed", "events": _event(state, "failed", step="open_page",
                                                                      error=str(exc)[:300])})
             raise
-        return persist(state, {"status": "opened", "rounds": 0, "answers": {}, "hints": {}, "hinted_by_model": [],
+        return persist(state, {"status": "opened", "rounds": 0, "answers": {}, "declared": {}, "choices": {}, "hints": {}, "hinted_by_model": [],
                                "tried_model": [], "generated": {}, "uploaded_file": None, "handoff": None,
                                "learned_skill": None, "events": _event(state, "opened", url=state["url"])})
 
@@ -554,6 +563,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     fields = {f.ref: f for f in usable}
                     keys = field_keys(usable, step)
         answers = {**answers, **kept_from_user}
+        declared = state.get("declared", {})
+        groups = radio_groups(usable, step)
         stored_hints = dict(state.get("hints", {}))
         stored_generated = dict(state.get("generated", {}))
         stored_tried = set(state.get("tried_model", []))
@@ -586,6 +597,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         refused: list[str] = []
         unreadable: dict[str, str] = {}  # ref -> why the user's answer can't go into this field as typed
         for ref, f in fields.items():
+            if ref in groups:
+                continue  # one question for the whole group, below
+            if (said := declared.get(keys[ref])) and not f.disabled and classify(f).kind in _DECLARED_KINDS:
+                box = f.role in {"checkbox", "switch"}
+                if not box or f.checked is not True:
+                    extra.append(FillAction(ref, f.label, "checkbox" if box else
+                                            "combobox" if f.role in {"combobox", "listbox"} else "textbox",
+                                            "true" if box else said, None, "user:declared"))
+                continue
             value = answers.get(keys[ref])
             if value is None or f.disabled:
                 continue
@@ -607,10 +627,65 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if isinstance(key := classify(f).key, FactKey):
                 value = with_scheme(key, value)  # "linkedin.com/in/name" goes in as an https address
             extra.append(FillAction(ref, f.label, field_type, value, None, source))
+        for ref, group in groups.items():
+            said = declared.get(group.key) or answers.get(group.key)
+            if ref != group.ref or not said:
+                continue
+            if (m := group.member(said)) is None:
+                unreadable[ref] = f"{said!r} isn't one of the choices"
+            elif m.checked is not True:
+                extra.append(FillAction(m.ref, m.label, "radio", "true", None,
+                                        "user:declared" if group.key in declared else "user:this_application",
+                                        question=group.label))
 
         # Open questions: approved or generated, grounded answers.
         generated = {ref: stored_generated[k] for ref, k in keys.items() if k in stored_generated}
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
+        # What the user answered on an earlier form. The same answer goes in without asking; when the true answer
+        # can differ by company ("Have you worked here before?") it is only suggested.
+        suggested: dict[str, str] = {}
+        remembered: set[str] = set()
+        if svc.conn is not None:
+            for d in plan.by_outcome(Outcome.NEEDS_USER):
+                group = groups.get(d.field.ref)
+                ref, key = (group.ref, group.key) if group else (d.field.ref, keys.get(d.field.ref, ""))
+                asked_as = group.label if group else d.field.label
+                if d.classification.kind is not FieldKind.UNKNOWN or ref in remembered or ref in suggested or \
+                        key in answers or d.field.disabled or not may_keep(asked_as) or \
+                        section_owner(d.field.section) != "applicant" or not _is_empty(d.field) or (group and group.answered):
+                    continue
+                general, about_them = general_question(asked_as, state.get("company", ""))
+                row = await asyncio.to_thread(find_approved_answer, svc.conn, general)
+                if row is None:
+                    continue
+                value, offered = row["answer"], group.options if group else list(d.field.options)
+                if offered and (value := matching_option(value, offered)) is None:
+                    continue  # this form doesn't offer that answer: ask
+                if about_them:
+                    suggested[ref] = value
+                    continue
+                remembered.add(ref)
+                source = f"approved_answer:{row['id']}"
+                if group:
+                    m = group.member(value)
+                    extra.append(FillAction(m.ref, m.label, "radio", "true", None, source, question=group.label))
+                else:
+                    extra.append(FillAction(ref, d.field.label, {"spinbutton": "textbox", "searchbox": "textbox",
+                                                                 "listbox": "combobox", "switch": "checkbox"}.get(
+                                                                     d.field.role, d.field.role), value, None, source))
+        # "If you answered no, please type N/A": what the form itself says to type.
+        typed = {a.ref: a.shown[1] for a in [*plan.actions, *extra]}
+        above: str | None = None
+        for f in usable:
+            group = groups.get(f.ref)
+            if group is None and f.role == "textbox" and keys[f.ref] not in answers and _is_empty(f) and not f.disabled \
+                    and f.ref not in typed and (says := follow_up_value(f.label, above)):
+                extra.append(FillAction(f.ref, f.label, "textbox", says, None, "the form's own instructions"))
+                remembered.add(f.ref)
+            if group is not None:
+                above = next((m.label for m in group.members if m.ref in typed or m.checked is True), None)
+            elif f.role not in {"checkbox", "switch"}:
+                above = typed.get(f.ref) or f.value or f.display
         gen_problems: dict[str, str] = {}
         gen_confirm: dict[str, dict[str, Any]] = {}  # drafts the user must confirm before anything is typed
         budget = MAX_GENERATED_PER_ROUND
@@ -692,10 +767,26 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
                                          snapshot=snap, inventory=inventory)
 
-        answered = {ref for ref, k in keys.items() if k in answers}
+        answered = {ref for ref, k in keys.items() if k in answers or k in declared} | remembered
         questions: list[Question] = []
+        asked_groups: set[str] = set()
         for d in report.plan.decisions:
             ref = d.field.ref
+            if group := groups.get(ref):
+                if group.key in asked_groups or group.key in answers or group.key in declared or group.answered or \
+                        group.ref in remembered or d.outcome not in {Outcome.USER_ONLY, Outcome.NEEDS_USER, Outcome.NEEDS_APPROVAL}:
+                    continue
+                if group.required or d.outcome is Outcome.NEEDS_APPROVAL:
+                    asked_groups.add(group.key)
+                    q = Question(ref=group.ref, key=group.key, label=group.label, role="radiogroup", options=group.options,
+                                 outcome=d.outcome.value, reason=d.classification.reason or d.reason,
+                                 proposed=d.field.label if d.outcome is Outcome.NEEDS_APPROVAL else None)
+                    if d.outcome is Outcome.USER_ONLY:
+                        q["kind"] = _DECLARED_KINDS.get(d.classification.kind, "credential")
+                    elif group.ref in suggested:
+                        q.update(proposed=suggested[group.ref], reason=SUGGESTED)
+                    questions.append(q)
+                continue
             if ref in answered and ref not in refused:
                 continue
             if ref in gen_confirm:
@@ -717,25 +808,62 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if waiting and (d.field.required or d.outcome is Outcome.NEEDS_APPROVAL):
                 reason = gen_problems.get(ref, d.reason)
                 if d.outcome is Outcome.USER_ONLY:
+                    reason = {FieldKind.DECLARATION: "The form asks you to agree to this. I do it only when you say so",
+                              FieldKind.PROTECTED_ATTRIBUTE: "A personal question. Your answer is used for this form only "
+                                                             "and never saved"}.get(d.classification.kind, reason)
+                kind = _DECLARED_KINDS.get(d.classification.kind, "credential") if d.outcome is Outcome.USER_ONLY else None
+                if kind == "credential":
                     reason = f"{reason}. Only you can answer this: do it in {AGENT_WINDOW}, then press Continue"
-                questions.append(Question(ref=ref, key=keys.get(ref, ""), label=d.field.label, role=d.field.role,
-                                          options=list(d.field.options),
-                                          outcome=d.outcome.value, reason=reason,
-                                          proposed=d.action.value if d.action else None))
+                q = Question(ref=ref, key=keys.get(ref, ""), label=d.field.label, role=d.field.role,
+                             options=list(d.field.options), outcome=d.outcome.value,
+                             reason=SUGGESTED if ref in suggested else reason,
+                             proposed=d.action.value if d.action else suggested.get(ref))
+                if kind:
+                    q["kind"] = kind
+                questions.append(q)
         for ref, why in unreadable.items():
             f = fields[ref]
             questions.append(Question(ref=ref, key=keys.get(ref, ""), label=f.label, role=f.role, options=[],
                                       outcome="needs_user", reason=why, proposed=None))
         for m in report.mismatches:
-            questions.append(Question(ref=m.action.ref, key=keys.get(m.action.ref, ""), label=m.action.label,
-                                      role=m.action.field_type, options=[],
-                                      outcome="verification_failed", reason=m.reason, proposed=m.action.value))
+            group = groups.get(m.action.ref)
+            offered = group.options if group else list(m.options)
+            questions.append(Question(ref=group.ref if group else m.action.ref,
+                                      key=group.key if group else keys.get(m.action.ref, ""), label=m.action.shown[0],
+                                      role="radiogroup" if group else m.action.field_type, options=offered,
+                                      outcome="verification_failed", reason=m.reason,
+                                      proposed=m.action.shown[1] if not offered or m.action.shown[1] in offered else None))
         if upload_problem:
             questions.append(Question(ref=controls[0].ref if controls else "", label="Resume", role="button", options=[],
                                       outcome="upload", reason=upload_problem, proposed=state.get("resume_label")))
         elif controls and not uploaded and not state.get("resume_path") and not any(c.chosen for c in controls):
             questions.append(Question(ref=controls[0].ref, label=controls[0].label, role="button", options=[],
                                       outcome="upload", reason="no resume selected for this application", proposed=None))
+
+        # "If you answered no, type N/A" waits for the answer above it when that is being asked now.
+        order = {ref: i for i, ref in enumerate(fields)}
+        asked_at = {order[q["ref"]] for q in questions if q["ref"] in order}
+        questions = [q for q in questions if not (is_follow_up(q["label"]) and q["ref"] in order
+                                                  and order[q["ref"]] - 1 in asked_at)]
+
+        # A dropdown built from a text box shows its choices only while it is open. Read them once, so the
+        # user picks from the list instead of guessing what it says.
+        choices = dict(state.get("choices", {}))
+        choices.update({keys[m.action.ref]: list(m.options) for m in report.mismatches
+                        if m.action.ref in keys and m.action.ref not in groups and m.action.field_type == "combobox"})
+        looked = False
+        for q in questions:
+            f = fields.get(q["ref"])
+            if f is None or f.role != "combobox" or q["options"] or q.get("kind") == "credential" or \
+                    q["outcome"] not in {"needs_user", "user_only", "needs_approval", "verification_failed"}:
+                continue
+            if q["key"] not in choices:
+                activity.say(f"Reading choices: {activity.short(q['label'], 3)}")
+                choices[q["key"]] = await read_options(gateway, q["ref"], q["label"])
+                looked = True
+            q["options"] = choices[q["key"]]
+            if q["options"] and q.get("proposed") and q["proposed"] not in q["options"]:
+                q["proposed"] = matching_option(q["proposed"], q["options"])
 
         # Mirage only when unlabelled fields are still unknown.
         visual = state.get("visual")
@@ -747,7 +875,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             visual = {"agreement": v.agreement, "only_visual": v.only_visual, "seconds": round(v.seconds, 2),
                       "error": v.error}
 
-        final = report.snapshot or snap
+        final = await gateway.snapshot() if looked else report.snapshot or snap
         relevant = {a.ref for a in report.filled} | {f.ref for f in final.form_fields()
                                                      if f.required or not _is_empty(f) or f.checked is True}
         submit = _choose_submit(final, harness, relevant)
@@ -838,9 +966,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                             and _values_same(typed_before[keys.get(f.ref)], f.value or f.display))]
         # Only a round that changes nothing counts toward giving up: a field filled with a new value, a new set of
         # questions, new answers from the user or a reopened page is progress (s5).
-        mark = _round_mark(questions, state.get("answers", {}))
+        mark = _round_mark(questions, {**state.get("answers", {}), **declared})
         before = {(f.get("key"), str(f.get("value"))) for f in state.get("filled", [])}
-        newly = {(keys.get(a.ref, a.ref), str(a.value)) for a in report.filled} - before
+        filled_key = lambda ref: groups[ref].key if ref in groups else keys.get(ref, ref)  # noqa: E731
+        newly = {(filled_key(a.ref), str(a.shown[1])) for a in report.filled} - before
         moved = bool(newly) or reopened or mark != state.get("round_mark")
         update: ApplicationState = {
             "status": "waiting_user" if questions else "filled",
@@ -861,9 +990,10 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             "visual": visual,
             # Keyed by field key, so a later step whose refs repeat (e2, e3...) can't overwrite step 1's values.
             "filled": list({**{f.get("key", f["ref"]): f for f in state.get("filled", [])},
-                            **{keys.get(a.ref, a.ref): {"ref": a.ref, "key": keys.get(a.ref, a.ref), "label": a.label,
-                                                        "value": a.value, "source": a.source}
+                            **{filled_key(a.ref): {"ref": a.ref, "key": filled_key(a.ref), "label": a.shown[0],
+                                                   "value": a.shown[1], "source": a.source}
                                for a in report.filled}}.values()),
+            "choices": choices,
             "mismatches": [{"ref": m.action.ref, "observed": m.observed, "reason": m.reason} for m in report.mismatches],
             "submit_ref": submit.ref if submit else None,
             "submit_label": _text_of(submit) if submit else None,
@@ -964,7 +1094,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         reply = interrupt({
             "kind": "needs_input", "task_id": state["task_id"], "questions": state.get("questions", []),
             "can_take_control": True, "learned_skill": state.get("learned_skill"), "visual": state.get("visual"),
-            "notes": state.get("notes", []),
+            "notes": state.get("notes", []), "again": state.get("rounds", 0) > 0,
         }) or {}
         skill = state.get("learned_skill")
         if skill and not skill.get("decided"):
@@ -974,7 +1104,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         given = {by_ref.get(k) or k: v for k, v in (reply.get("answers") or {}).items() if v is not None}
         approved_next = [q for q in state.get("questions", []) if q.get("outcome") == "confirm_next"
                          and str(given.get(q.get("key") or "", "")).strip().lower() == "next"]
+        # The user's own press or choice in the panel for a consent, declaration or personal question.
+        may = {q.get("key"): q for q in state.get("questions", []) if q.get("kind") in {"declaration", "personal"}}
+        said = {by_ref.get(k) or k: str(v) for k, v in (reply.get("declared") or {}).items() if v}
+        declared = {k: v for k, v in said.items() if k in may and
+                    (v == "true" if may[k]["role"] in {"checkbox", "switch"} else bool(v.strip()))}
         return {"answers": {**state.get("answers", {}), **given}, "approved_next": approved_next,
+                "declared": {**state.get("declared", {}), **declared},
+                # Giving up is for a run going round by itself. A person who pressed Continue is still there.
+                "rounds": 0 if reply.get("by_user") else state.get("rounds", 0),
                 "handoff": reply.get("handoff"), "learned_skill": skill, "notes": [],
                 "after_control": bool(reply.get("after_control"))}
 

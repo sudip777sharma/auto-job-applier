@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 from app.api import actions
 from app.api.runtime import Runtime
 from app.autopilot.memory import memory_for, remember
+from app.core import activity
 from app.storage import repository as repo
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,8 @@ class Autopilot:
         self._island_seen = 0.0
         latest = self.store.latest()
         self.run_id, self.state = latest if latest else (None, idle())
+        if self.state["phase"] not in {"working", "ask", "review"}:
+            self.run_id, self.state = None, idle()  # yesterday's result isn't news after a restart
         self.state.setdefault("control", False)
 
     # ------------------------------------------------------------ state
@@ -98,7 +101,8 @@ class Autopilot:
         now = time.time()
         if from_island:
             self._island_seen = now
-        return {**self.state, "now": now, "busy": self.busy, "island": now - self._island_seen < ISLAND_SEEN_SECONDS}
+        return {**self.state, "now": now, "busy": self.busy, "island": now - self._island_seen < ISLAND_SEEN_SECONDS,
+                **activity.view()}
 
     def _save(self) -> None:
         if self.run_id is not None:
@@ -118,6 +122,7 @@ class Autopilot:
         if self.state["steps"]:
             self.state["steps"][-1].setdefault("ended", time.time())
         self.state.update(phase=phase, message=message, interrupt=None, drafts={}, control=False)
+        activity.rest()
         if (gw := self.rt.gateway) is not None:
             gw.hand_back()  # a Take control that never took effect must not stop the next run
         self._save()
@@ -167,6 +172,7 @@ class Autopilot:
         parts = urlsplit(url)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             raise FlowError(422, "That isn't a web link")
+        activity.clear()
         self.state = {**idle(), "phase": "working", "url": url}
         self.run_id = self.store.create(self.state)
         self._launch(self._run(url, practice))
@@ -281,6 +287,7 @@ class Autopilot:
             questions = [{**q, "memory": m.as_dict() if (m := memory_for(q)) else None}
                          for q in waiting.get("questions") or [] if q["ref"] not in drafts]
             waiting = {**waiting, "questions": questions}
+        activity.rest()
         self._step("Waiting for your answers" if asks else "Waiting for your approval")
         # A Take control that arrived as the run reached this point still stands.
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
@@ -288,7 +295,7 @@ class Autopilot:
 
     def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
               approve: bool | None = None, edits: dict[str, str] | None = None,
-              confirm_skill: bool | None = None) -> None:
+              confirm_skill: bool | None = None, declared: dict[str, str] | None = None) -> None:
         waiting = self.state.get("interrupt")
         if self.busy or not waiting:
             raise FlowError(409, "Nothing is waiting for an answer right now")
@@ -309,8 +316,9 @@ class Autopilot:
         else:
             given = {ref: v.strip() for ref, v in (answers or {}).items() if v and v.strip()}
             with self.rt.pool.connection() as c:
-                self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []))
-            payload = {"answers": {**self.state.get("drafts", {}), **given}}
+                self.state["saved"] += remember(c, waiting.get("questions") or [], given, set(remember_refs or []),
+                                                (self.state.get("job") or {}).get("company") or "")
+            payload = {"answers": {**self.state.get("drafts", {}), **given}, "declared": declared or {}, "by_user": True}
             if confirm_skill is not None:
                 payload["confirm_skill"] = confirm_skill
             text = "Typing in the answers and checking the form"
@@ -382,7 +390,7 @@ class Autopilot:
             return
         payload: dict[str, Any] = ({"reread": True, "handoff": handoff} if waiting["kind"] == "approve_submit"
                                    else {"answers": dict(self.state.get("drafts", {})), "after_control": True,
-                                         "handoff": handoff})
+                                         "handoff": handoff, "by_user": True})
         self.state.update(phase="working", interrupt=None, restored=False)
         self._step("Reading the page you left and carrying on")
         task_id = self.state["task_id"]

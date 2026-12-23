@@ -19,6 +19,7 @@ from typing import Any, Protocol, TypeVar
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from app.core import activity
 from app.core.errors import AgentError
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,12 @@ def require_all(schema: Any) -> Any:
     return out
 
 
+# What the panel says while the model works on each task.
+THINKING = {"analyze_job": "Thinking: job skills", "classify_fields": "Thinking: what boxes mean",
+            "pick_resume_lines": "Thinking: best resume lines", "generate_answer": "Writing an answer",
+            "extract_procedure": "Learning your steps"}
+
+
 class OllamaLlm:
     def __init__(self, base_url: str, model: str = "qwen3:4b", *, num_ctx: int = 4096, timeout: float = 180.0,
                  keep_alive: str = "15m") -> None:
@@ -99,7 +106,10 @@ class OllamaLlm:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         json_schema = require_all(schema.model_json_schema())
         last_error = ""
+        activity.say(THINKING.get(task, "Thinking"), "think")
         for attempt in range(2):  # one repair attempt, then give up
+            if attempt:
+                activity.say("Thinking: trying again", "think")
             started = time.perf_counter()
             body = self._chat(messages, json_schema, think, max_tokens)
             content = body.get("message", {}).get("content", "")

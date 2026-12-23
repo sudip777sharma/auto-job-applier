@@ -25,7 +25,8 @@ HARNESS_TOOLS = frozenset(
         "browser_take_screenshot",
         "browser_tabs",
         "browser_console_messages",
-        # Only ever ScrollLock and Pause, to arm and release the harness's send barrier (gateway.py).
+        # Only ever ScrollLock and Pause, to arm and release the harness's send barrier, and Escape,
+        # to close a dropdown whose choices were read (gateway.py).
         "browser_press_key",
     }
 )
@@ -35,6 +36,7 @@ HARNESS_TOOLS = frozenset(
 ARM_KEY = "ScrollLock"
 RELEASE_KEY = "Pause"
 BARRIER_KEYS = frozenset({ARM_KEY, RELEASE_KEY})
+CLOSE_MENU_KEY = "Escape"  # types nothing and submits nothing
 
 # The subset a language model may ever request: observation only. Anything
 # that changes the page goes through the planner and the gateway.

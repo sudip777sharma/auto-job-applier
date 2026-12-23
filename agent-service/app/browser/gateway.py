@@ -23,6 +23,7 @@ from typing import Any, Protocol
 
 from app.browser import policy
 from app.browser.snapshot import FIELD_ROLES, AriaNode, PageSnapshot, parse_tool_response
+from app.core import activity
 from app.core.errors import (ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser, PolicyViolation,
                              SubmitAlreadyAttempted, ToolCallFailed, ToolUnavailable)
 
@@ -251,8 +252,8 @@ class BrowserGateway:
     async def _call(self, name: str, arguments: dict[str, Any]) -> str:
         await self._gate()  # between two actions: the user may have taken control
         policy.check_tool(name)
-        if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS:
-            raise PolicyViolation("the agent only presses the send barrier's two keys")
+        if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS | {policy.CLOSE_MENU_KEY}:
+            raise PolicyViolation("the agent only presses the send barrier's two keys and Escape")
         if name == "browser_tabs" and arguments.get("action") not in {"list", "select"}:
             raise PolicyViolation("the agent only lists tabs and brings one to the front")
         if name not in self._tools:
@@ -273,10 +274,12 @@ class BrowserGateway:
 
     async def navigate(self, url: str) -> None:
         policy.check_url(url, self._config.allowed_hosts)
+        activity.say("Opening the page")
         await self._call("browser_navigate", {"url": url})
         self._last_snapshot = None
 
     async def snapshot(self) -> PageSnapshot:
+        activity.say("Reading the page")
         text = await self._call("browser_snapshot", {})
         snap = parse_tool_response(text)
         if (snap.url or "").startswith(("chrome-error:", "about:neterror")):
@@ -313,6 +316,8 @@ class BrowserGateway:
             self._refuse_submit_like(ref)
             self._check_frame(ref)
             payload.append(item)
+        name = str(fields[0].get("name") or "")
+        activity.say(f"Filling {len(fields)} boxes" if len(fields) > 1 else f"Filling: {activity.short(name)}")
         await self._call("browser_fill_form", {"fields": payload})
 
     async def upload(self, ref: str, label: str, path: str | Path) -> Path:
@@ -325,14 +330,22 @@ class BrowserGateway:
         safe = policy.check_upload(
             path, self._config.upload_root, self._config.upload_extensions, self._config.upload_max_bytes
         )
-        await self.click(ref, label)
+        activity.say("Attaching resume")
+        await self.click(ref, label, quiet=True)
         await self._call("browser_file_upload", {"paths": [str(safe)]})
         return safe
 
-    async def click(self, ref: str, label: str) -> None:
+    async def click(self, ref: str, label: str, *, quiet: bool = False) -> None:
+        if not quiet:
+            activity.say(f"Choosing: {activity.short(label)}")
         self._refuse_submit_click(ref)
         self._check_frame(ref)
         await self._call("browser_click", {self._click_target_key: ref, "element": label})
+
+    async def close_menu(self) -> None:
+        """Close an open dropdown without choosing anything."""
+        if "browser_press_key" in self._tools:
+            await self._call("browser_press_key", {"key": policy.CLOSE_MENU_KEY})
 
     async def _barrier_events(self) -> tuple[int, bool | None]:
         from app.browser.observer import parse_console

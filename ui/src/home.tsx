@@ -12,9 +12,11 @@ export interface AutoState {
   job: { title: string; company: string; score: number | null; reasons: string[]; missing: string[]; errors: string[]; resume?: string } | null;
   interrupt: Interrupt | null;
   control?: boolean; island?: boolean;
+  doing?: Doing | null; activity?: Doing[];
 }
+export interface Doing { n: number; text: string; kind: "do" | "think"; started: number; ended?: number }
 
-const secs = (s: number) => (s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
+export const secs = (n: number) => { const s = Math.max(0, n); return s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`; };
 const ENDED = new Set(["done", "failed", "scored"]);
 export const NEXT_CHOICES: Record<string, string> = {
   next: "It only moves to the next step: press it, and remember that for this site",
@@ -55,7 +57,7 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
       {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} />}
       <Control s={s} send={send} />
-      {s.phase === "working" && <section><h2>Working</h2><p className="soft">The model runs on your laptop, so this can take a few minutes. You can leave this page open.</p></section>}
+      {s.phase === "working" && <section><h2>Working</h2><Now s={s} /><p className="soft">The model runs on your laptop, so this can take a few minutes. You can leave this page open.</p></section>}
       {s.saved.length > 0 && <section><h2>Saved for next time</h2><p>{s.saved.join(", ")}</p></section>}
       {s.job && <JobCard job={s.job} />}
       {s.steps.length > 0 && <Steps steps={s.steps} now={s.now} />}
@@ -90,6 +92,31 @@ function JobCard({ job }: { job: NonNullable<AutoState["job"]> }) {
       {job.errors.map((e) => <p key={e} className="bad">{e}</p>)}
     </section>
   );
+}
+
+// What is happening this second, in a few words: "Thinking: job skills", "Filling 8 boxes".
+export function Now({ s }: { s: AutoState }) {
+  const d = s.doing;
+  return <p className="doing" data-kind={d?.kind ?? "do"}><i aria-hidden="true" /><span>{d?.text ?? "Working"}</span>
+    {d && <time>{secs(s.now - d.started)}</time>}</p>;
+}
+
+// Consent boxes and personal questions. Only the user's own press answers them; nothing is ticked beforehand or kept.
+export function OwnAnswer({ q, value, set }: { q: Question; value: string; set: (v: string) => void }) {
+  if (q.role === "checkbox" || q.role === "switch")
+    return <div className="agree"><button type="button" aria-pressed={value === "true"} onClick={() => set(value === "true" ? "" : "true")}>
+      {value === "true" ? "✓ You agreed. It will be ticked for you" : "I agree, tick it for me"}</button></div>;
+  if (q.options.length > 0)
+    return <select id={`own-${q.ref}`} aria-label={q.label} value={value} onChange={(e) => set(e.target.value)}>
+      <option value="">Choose</option>{q.options.map((o) => <option key={o} value={o}>{o}</option>)}</select>;
+  return <input id={`own-${q.ref}`} aria-label={q.label} type="text" value={value} onChange={(e) => set(e.target.value)} />;
+}
+export const own = (q: Question) => q.outcome === "user_only" && (q.kind === "declaration" || q.kind === "personal");
+// The answers in two parts: ordinary ones, and the user's own consents and personal answers.
+export function split(questions: Question[], values: Record<string, string>) {
+  const mine = new Set(questions.filter(own).map((q) => q.ref));
+  const pick = (want: boolean) => Object.fromEntries(Object.entries(values).filter(([ref]) => mine.has(ref) === want));
+  return { answers: pick(false), declared: pick(true) };
 }
 
 function Steps({ steps, now }: { steps: Step[]; now: number }) {
@@ -130,6 +157,10 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
           Keep these steps and offer them the next time this comes up there (they never submit, sign in or tick a declaration)</label></div>}
       {questions.map((q) => {
         const label = q.label || "A field without a name";
+        if (own(q))
+          return <div className="q" key={q.ref}><label>{label}</label>
+            <div className="soft">{it.again ? "This is still open on the form. " : ""}{q.reason}.</div>
+            <OwnAnswer q={q} value={values[q.ref]} set={(v) => setValues({ ...values, [q.ref]: v })} /></div>;
         if (q.outcome === "user_only" || q.outcome === "upload")
           return <div className="q" key={q.ref}><label>{label}</label>
             <div className="warn">{q.outcome === "upload" ? q.reason : "Only you can do this one. Do it in the agent's browser: the separate Chrome window this app opened for applying, not your usual browser. Every page in it shows \"Agent browser\" at the bottom-left. Then press Continue."}</div></div>;
@@ -151,6 +182,8 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
                 : <input id={`q-${q.ref}`} type="text" value={values[q.ref]} onChange={(e) => set(e.target.value)} />}
             {q.outcome === "needs_generation" && <div className="warn">Your resume doesn't say enough to write this one, so it needs your words.</div>}
             {q.outcome === "needs_approval" && <div className="warn">This is sensitive. It is filled only for this application.</div>}
+            {q.outcome === "needs_user" && q.proposed && <div className="warn">This is {q.reason}.</div>}
+            {q.outcome === "verification_failed" && <div className="warn">{q.reason}</div>}
             <Sources claims={q.claims} />
             {q.memory && (
               <label className="keep"><input type="checkbox" checked={keep[q.ref]} onChange={(e) => setKeep({ ...keep, [q.ref]: e.target.checked })} />
@@ -161,7 +194,7 @@ function Ask({ it, send }: { it: NonNullable<AutoState["interrupt"]>; send: (p: 
       })}
       <div className="row"><button className="primary" disabled={busy} onClick={() => {
         setBusy(true);
-        void send("/api/auto/reply", { answers: values, remember: Object.keys(keep).filter((k) => keep[k]),
+        void send("/api/auto/reply", { ...split(questions, values), remember: Object.keys(keep).filter((k) => keep[k]),
           ...(learned ? { confirm_skill: keepSkill } : {}) });
       }}>Continue</button></div>
     </section>

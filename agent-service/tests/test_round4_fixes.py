@@ -235,8 +235,18 @@ def test_other_facts_are_not_given_a_scheme():
     assert fact.value == "example.com"
 
 
-async def test_a_question_only_the_user_can_answer_says_where_the_agent_window_is(profile, upload_root):
+async def test_a_consent_can_be_given_in_the_panel_and_only_there(profile, upload_root):
+    """The user pressed Continue four times without finding the box in the other window (24 Dec). The panel now asks for
+    the consent itself: it is ticked only on the user's own press, and an ordinary answer never ticks it."""
     graph = await graph_on(FakeMcp(consent_page()), upload_root, profile, InMemorySaver())
     ask = (await graph.ainvoke({"task_id": "t", "url": URL}, cfg("t")))["__interrupt__"][0].value
-    reason = next(q["reason"] for q in ask["questions"] if q["label"].startswith("I agree"))
-    assert "separate Chrome window" in reason and "'Agent browser' at the bottom-left" in reason
+    q = next(q for q in ask["questions"] if q["label"].startswith("I agree"))
+    assert q["outcome"] == "user_only" and q["kind"] == "declaration" and q["proposed"] is None
+    ask = (await graph.ainvoke(Command(resume={"answers": {q["ref"]: "true"}}), cfg("t")))["__interrupt__"][0].value
+    assert ask["kind"] == "needs_input", "an ordinary answer must not tick a consent"
+    for _ in range(6):  # pressing Continue without agreeing never ends the run; the panel says it is still open
+        ask = (await graph.ainvoke(Command(resume={"answers": {}, "by_user": True}), cfg("t")))["__interrupt__"][0].value
+    assert ask["kind"] == "needs_input" and ask["again"]
+    ask = (await graph.ainvoke(Command(resume={"declared": {q["ref"]: "true"}}), cfg("t")))["__interrupt__"][0].value
+    assert ask["kind"] == "approve_submit", ask.get("questions")
+    assert next(f for f in ask["filled"] if f["label"].startswith("I agree"))["source"] == "user:declared"
