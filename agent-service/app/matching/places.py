@@ -55,6 +55,32 @@ def same_place(a: str, b: str) -> bool:
     return bool(canonical(a)) and canonical(a) == canonical(b)
 
 
+# The state a city's name means when a list offers the same name in more than one ("Bangalore, Tamil Nadu").
+_STATE = {
+    "bengaluru": "karnataka", "mumbai": "maharashtra", "chennai": "tamil nadu", "kolkata": "west bengal", "gurugram": "haryana", "pune": "maharashtra",
+    "hyderabad": "telangana", "noida": "uttar pradesh", "delhi": "delhi", "thiruvananthapuram": "kerala", "kochi": "kerala", "mysuru": "karnataka",
+    "ahmedabad": "gujarat", "vadodara": "gujarat", "jaipur": "rajasthan", "indore": "madhya pradesh", "coimbatore": "tamil nadu",
+    "bhubaneswar": "odisha", "rourkela": "odisha", "nagpur": "maharashtra", "chandigarh": "chandigarh", "lucknow": "uttar pradesh",
+    "visakhapatnam": "andhra pradesh", "mangaluru": "karnataka",
+}
+
+
+def other_names(city: str) -> list[str]:
+    """The city's other names, to type when a list doesn't know this one: "Bengaluru" for "Bangalore"."""
+    name = canonical(city)
+    return [n for group in _GROUPS if group[0] == name for n in group if n != _words(city).strip() and len(n) > 3]
+
+
+def pick_city(city: str, choices: list[str], country: str = "india") -> str | None:
+    """The one choice that is this city, or None when that isn't certain. "Bangalore (East)" is a part of it, not it."""
+    named = [(c, [canonical(p) for p in re.split(r"[,|]", c) if p.strip()]) for c in choices if "(" not in c]
+    hits = [(c, parts) for c, parts in named if parts and parts[0] == canonical(city)]
+    for wanted in (_STATE.get(canonical(city)), country):
+        if len(hits) > 1 and wanted:
+            hits = [h for h in hits if wanted in h[1][1:]] or hits
+    return hits[0][0] if len(hits) == 1 else None
+
+
 _OTHER_PLACES = frozenset({"india", "hyderabad", "noida", "ahmedabad", "jaipur", "indore", "coimbatore", "bhubaneswar", "nagpur", "chandigarh",
                            "lucknow", "surat", "nashik", "remote", "hybrid", "onsite", "karnataka", "maharashtra", "telangana", "tamil nadu",
                            "west bengal", "odisha", "rourkela", "ncr", "delhi ncr", "united states", "usa", "uk", "united kingdom", "singapore"})

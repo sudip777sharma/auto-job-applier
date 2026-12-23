@@ -18,7 +18,8 @@ from app.forms.classifier import normalize_label
 from app.forms.inventory import with_markers
 from app.forms.planner import FillAction, FillPlan, Hint, build_plan, match_option
 from app.forms.verify import Mismatch, verify_fill
-from app.profile.models import CandidateProfile
+from app.matching.places import is_place, other_names, pick_city
+from app.profile.models import CandidateProfile, FactKey
 
 
 @dataclass(slots=True)
@@ -122,6 +123,8 @@ def _tokens(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"[+\w]+", text.lower()))
 
 
+_NOTHING_FOUND = re.compile(r"\bno (?:options|results|matches|cities|locations)\b|\b0 results\b|not found", re.I)
+PLACES = frozenset({FactKey.CURRENT_CITY, FactKey.PREFERRED_LOCATIONS})
 MAX_OPTIONS = 60  # a longer list (every city, every college) is typed into, not shown
 
 
@@ -174,6 +177,20 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
     wanted = normalize_label(action.value)
     options = await _open_options(gateway)
     exact = [n for n in options if normalize_label(_name(n)) == wanted]
+    if not exact and (action.key in PLACES or is_place(action.value)):
+        # A city search lists the same name in other states, and parts of the city, and may know only one of its names.
+        for spelling in ["", *other_names(action.value)[:2]]:
+            if spelling:
+                if not options and not _NOTHING_FOUND.search((await gateway.snapshot()).text_content()):
+                    break  # the list never came; another spelling won't bring it
+                try:
+                    await type_in(spelling)
+                except (ToolCallFailed, PolicyViolation):
+                    break
+                options = await _open_options(gateway)
+            if city := pick_city(action.value, [_name(n) for n in options]):
+                exact = [n for n in options if _name(n) == city][:1]
+                break
     hits = exact or [n for n in options if normalize_label(_name(n)).startswith(wanted)]
     if len(hits) != 1:
         try:  # leave the box as we found it rather than with half-typed text, and look at the whole list
@@ -268,6 +285,7 @@ async def fill_known_fields(
     extra_refs = {a.ref for a in extra}
     pending = [a for a in plan.actions if a.ref not in extra_refs] + extra
     report = FillReport(plan=plan, snapshot=snap)
+    final: list[Mismatch] = []  # what a second try can't fix, from any round
 
     for _ in range(max_attempts):
         if not pending:
@@ -277,7 +295,6 @@ async def fill_known_fields(
         pressed = [a for a in native if a.ref in by_ref and by_ref[a.ref].button]
         await _fill_native(gateway, [a for a in native if a not in pressed], report)
         await _press_choices(gateway, pressed, report)
-        final: list[Mismatch] = []
         for a in custom:  # one at a time, after the batch, each isolated
             ok, observed, why, choices = await _pick_custom_option(gateway, a, _chooser(a, profile))
             if ok:

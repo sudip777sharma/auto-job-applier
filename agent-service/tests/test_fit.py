@@ -43,3 +43,17 @@ def test_basics_are_never_called_missing():
     facts = JobAnalysis(title="x", required_skills=["OOP", "Algorithms", "Agile", "SQL", "HTML", "Kafka"])
     m = match_job(facts, skills=SKILLS, experience_years=2, preferences={})
     assert m.missing_required == ["Kafka"] and "SQL" in m.matched_required and "HTML" in m.matched_required
+
+
+def test_a_city_is_picked_from_a_list_of_places_with_the_same_name():
+    """What Greenhouse's city search showed for "Bangalore" on 24 December 2026. The app picked none and left the box empty."""
+    from app.matching.places import other_names, pick_city
+
+    shown = ["Bangalore, Karnataka, India", "Bangalore, Tamil Nadu, India", "Bangalore (East), Karnataka, India",
+             "Bangalore (South), Karnataka, India", "Bangalore (North), Karnataka, India"]
+    assert pick_city("Bangalore", shown) == pick_city("Bengaluru", shown) == shown[0]
+    assert pick_city("Bangalore", ["Bengaluru, Karnataka, India"]) == "Bengaluru, Karnataka, India"
+    assert pick_city("Hyderabad", ["Hyderabad, Sindh, Pakistan", "Hyderabad, Telangana, India"]) == "Hyderabad, Telangana, India"
+    assert pick_city("Springfield", ["Springfield, Illinois, United States", "Springfield, Ohio, United States"]) is None
+    assert pick_city("Pune", ["Mumbai, Maharashtra, India"]) is None
+    assert other_names("Bangalore") == ["bengaluru"]

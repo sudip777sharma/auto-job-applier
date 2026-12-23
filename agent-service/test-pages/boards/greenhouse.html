@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Job Application for Backend Engineer at Acme</title>
+<!-- A made-up company's form with the layout of a real Greenhouse form: dropdowns are text boxes that open a list, the city
+     list comes from a search and has the same name in two states, and the phone box rewrites what is typed. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:24px auto}.f{margin:14px 0}.lab{display:block;font-weight:600;margin-bottom:4px}input[type=text],input[type=email],input[type=tel]{padding:8px;width:100%;box-sizing:border-box}
+[role=listbox]{border:1px solid #aaa}[role=option]{padding:6px;cursor:pointer}.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}fieldset,[role=group]{border:0;padding:0}</style></head>
+<body><main><h1>Backend Engineer</h1><p>Bangalore</p><h2>Apply for this job</h2><p>*</p><p>indicates a required field</p>
+<div id="application">
+<div class="f"><div><label class="lab" for="first_name">First Name<span>*</span></label><input type="text" id="first_name" aria-required="true"></div></div>
+<div class="f"><div><label class="lab" for="last_name">Last Name<span>*</span></label><input type="text" id="last_name" aria-required="true"></div></div>
+<div class="f"><div><label class="lab" for="email">Email<span>*</span></label><input type="email" id="email" aria-required="true"></div></div>
+<fieldset class="f" aria-label="Phone"><div class="select" data-id="country" data-label="Country" data-required="1"></div>
+<div><label class="lab" for="phone">Phone<span>*</span></label><input type="tel" id="phone" aria-required="true"></div></fieldset>
+<div class="f select" data-id="city" data-label="Location (City)" data-required="1" data-search="1"></div>
+<div role="group" aria-label="Resume/CV" class="f"><div>Resume/CV</div><div><button type="button" id="attach">Attach</button><label class="vh" for="resume">Attach</label><input class="vh" type="file" id="resume"><p id="file">Accepted file types: pdf, doc, docx, txt, rtf</p></div></div>
+<div class="f select" data-id="notice" data-label="Applicant Privacy Notice" data-required="1"></div>
+<div class="f select" data-id="gender" data-label="I identify my gender as:" data-required="1"></div>
+<div class="f"><div><label class="lab" for="linkedin">LinkedIn Profile</label><input type="text" id="linkedin"></div></div>
+<button type="button" id="submit">Submit application</button></div></main>
+<script>
+const LISTS = { country: ["Afghanistan +93", "India +91", "British Indian Ocean Territory +246"], notice: ["I acknowledge", "No"], gender: ["Man", "Woman", "Non-binary", "I don't wish to answer"] };
+const CITIES = { bangalore: ["Bangalore, Karnataka, India", "Bangalore, Tamil Nadu, India", "Bangalore (East), Karnataka, India", "Bangalore (South), Karnataka, India"],
+  bengaluru: ["Bengaluru, Karnataka, India"], pune: ["Pune, Maharashtra, India", "Pune Cantonment, Maharashtra, India"] };
+window.got = {};
+for (const box of document.querySelectorAll(".select")) {
+  const { id, label, required, search } = box.dataset;
+  box.innerHTML = `<div><label class="lab" id="${id}-label" for="${id}">${label}${required ? "<span>*</span>" : ""}</label><div><span role="log" class="vh"></span><div><div class="v"></div>
+    <input type="text" id="${id}" role="combobox" aria-expanded="false" aria-labelledby="${id}-label" autocomplete="off"></div><div class="menu"></div></div></div>`;
+  const input = box.querySelector("input"), menu = box.querySelector(".menu"), shown = box.querySelector(".v"); let timer;
+  const close = () => { menu.innerHTML = ""; input.setAttribute("aria-expanded", "false"); };
+  const draw = (names) => { menu.innerHTML = `<div role="listbox">${names.length ? names.map((n) => `<div role="option">${n}</div>`).join("") : "<div>No options</div>"}</div>`; input.setAttribute("aria-expanded", "true"); };
+  const open = () => { clearTimeout(timer); const q = input.value.trim().toLowerCase();
+    if (!search) return draw(LISTS[id].filter((n) => n.toLowerCase().includes(q)));
+    if (!q) return close(); menu.innerHTML = "<div role=listbox><div>Loading...</div></div>"; timer = setTimeout(() => draw(CITIES[q] || []), 700); };
+  input.addEventListener("input", open); input.addEventListener("mousedown", () => (menu.innerHTML ? close() : open()));
+  input.addEventListener("keydown", (e) => e.key === "Escape" && close());
+  menu.addEventListener("mousedown", (e) => { const o = e.target.closest("[role=option]"); if (!o) return; e.preventDefault(); got[id] = o.textContent; input.value = "";
+    shown.textContent = id === "country" ? o.textContent.replace(/.*(\+\d+)/, "$1") : o.textContent; close(); });
+  input.addEventListener("blur", () => { input.value = ""; close(); });
+}
+document.querySelector("#phone").addEventListener("input", (e) => { const d = e.target.value.replace(/\D/g, "").replace(/^91(?=\d{10})/, ""); e.target.value = d.length === 10 ? `${d.slice(0, 5)} ${d.slice(5)}` : d; });
+document.querySelector("#attach").onclick = () => document.querySelector("#resume").click();
+document.querySelector("#resume").onchange = (e) => { got.resume = e.target.files[0].name; document.querySelector("#file").textContent = got.resume; };
+document.querySelector("#submit").onclick = () => { document.body.innerHTML = "<h1>Thank you for applying</h1>"; };
+</script></body></html>

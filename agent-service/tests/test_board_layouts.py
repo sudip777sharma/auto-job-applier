@@ -97,6 +97,14 @@ def boards():
     server.shutdown()
 
 
+def someone(**facts):
+    from app.profile.models import CandidateFact, CandidateProfile, FactStatus
+
+    known = {FactKey.FULL_NAME: "Demo Candidate", FactKey.EMAIL: "demo@example.com", FactKey.PHONE: "+91 9000000001", FactKey.COUNTRY: "India",
+             **{FactKey(k): v for k, v in facts.items()}}
+    return CandidateProfile.from_facts([CandidateFact(key=k, value=v, status=FactStatus.VERIFIED, source="user:synthetic") for k, v in known.items()])
+
+
 async def _run(site, page, profile):
     """Fill until the review, answering what is asked. Returns the review, every question, and what the page holds."""
     from langgraph.checkpoint.memory import InMemorySaver
@@ -130,16 +138,17 @@ async def _run(site, page, profile):
                     label = q["label"].replace("✱", "").replace("*", "").strip()
                     seen[label] = q
                     if q["outcome"] == "user_only":
-                        declared[q["ref"]] = "I agree" if "I agree" in (q.get("options") or []) else "true"
+                        options = q.get("options") or []
+                        declared[q["ref"]] = next((o for o in options if o in {"I agree", "I acknowledge", "I don't wish to answer"}), "true")
                     else:
-                        reply[q["ref"]] = ANSWERS.get(label, "x")
+                        reply[q["ref"]] = ANSWERS.get(label, "Pune" if "City" in label else "x")
                 state = Command(resume={"answers": reply, "declared": declared})
             held = await client.call("browser_evaluate", {"function": """() => 'GOT' + JSON.stringify({
                 boxes: Object.fromEntries([...document.querySelectorAll('input,select,textarea')].filter(x => !['file','hidden','checkbox','radio'].includes(x.type))
                     .map(x => [x.name || x.id, x.value])),
                 ticked: [...document.querySelectorAll('input:checked')].map(x => x.closest('label,div').innerText.trim()),
                 yesno: [...document.querySelectorAll('._yesno_1')].map(x => x.dataset.v || ''),
-                files: [...document.querySelectorAll('input[type=file]')].map(x => x.files.length), url: location.pathname, title: document.body.innerText.slice(0, 40)}) + 'END'"""})
+                got: window.got || {}, files: [...document.querySelectorAll('input[type=file]')].map(x => x.files.length), url: location.pathname, title: document.body.innerText.slice(0, 40)}) + 'END'"""})
             raw = held.split("GOT", 1)[1].split("END", 1)[0]
             return ask, seen, json.loads(raw.replace('\\\\', '\0').replace('\\"', '"').replace('\0', '\\'))
     finally:
@@ -163,6 +172,26 @@ async def test_an_ashby_form_is_filled_and_stops_before_sending(boards, profile)
     assert page["files"] == [0, 1], "the resume goes in the Resume box, not in the one that fills other boxes"
     assert page["yesno"] == ["No", "Yes"] and page["ticked"] == ["I agree"]
     assert page["boxes"]["_systemfield_name"] != "WRONG BOX"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("city", ["Bangalore", "Bengaluru", "Pune"])
+async def test_a_greenhouse_form_gets_its_city(boards, city):
+    """On the first real form the city list showed five places called Bangalore. None was picked, and the review opened
+    with the required box empty, because a second try at the phone box threw the first problem away."""
+    ask, seen, page = await _run(boards, "greenhouse.html", someone(current_city=city))
+    assert ask["kind"] == "approve_submit", [(q["label"], q["reason"]) for q in ask.get("questions", [])]
+    assert page["got"]["city"] == {"Pune": "Pune, Maharashtra, India"}.get(city, f"{city}, Karnataka, India"), (page, seen.keys())
+    assert page["got"]["country"] == "India +91" and page["got"]["resume"] == "Layout Demo.pdf"
+    assert page["got"]["notice"] == "I acknowledge" and page["got"]["gender"] == "I don't wish to answer"
+    assert not [e for e in ask["empty"] if e["required"]], ask["empty"]
+
+
+@pytest.mark.integration
+async def test_a_required_box_that_stays_empty_is_asked_about(boards):
+    ask, seen, page = await _run(boards, "greenhouse.html", someone(current_city="Atlantis"))
+    assert "Location (City)" in seen, "the city isn't in the list, so the user is asked"
+    assert ask["kind"] != "approve_submit" or not [e for e in ask["empty"] if e["required"]]
 
 
 def test_the_list_of_companies_is_well_formed():

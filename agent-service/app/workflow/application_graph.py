@@ -975,6 +975,19 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     options=["yes", "no"], outcome="use_skill", proposed=None,
                     reason=f"On {host} you did this: " + "; ".join(skills.describe(draft)) + "."))
                 break
+        # Whatever went wrong before: a box the form needs is never left empty in silence. The review only opens
+        # when each one is filled, or asked about.
+        done = {a.ref for a in report.filled} | {q["ref"] for q in questions}
+        groups_now = {g.key: g for g in radio_groups(final.form_fields(), step).values()}
+        for f in final.form_fields():
+            if f.required and f.role not in {"radio", "checkbox", "switch"} and _is_empty(f) and not f.disabled and f.landmark is None \
+                    and f.frame_url is None and f.ref not in done and f.label:
+                questions.append(Question(ref=f.ref, key=keys.get(f.ref, ""), label=f.label, role=f.role, options=list(f.options),
+                                          outcome="needs_user", reason="the form needs this and it is still empty", proposed=None))
+        for g in groups_now.values():
+            if g.required and not g.answered and not any(m.ref in done for m in g.members):
+                questions.append(Question(ref=g.ref, key=g.key, label=g.label, role="radiogroup", options=g.options, outcome="needs_user",
+                                          reason="the form needs this and it is still empty", proposed=None))
         if questions:
             await gateway.release_barrier()  # the user may need to act in the agent's browser
         filled_now = {a.ref for a in report.filled}
@@ -984,9 +997,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                  for f in final.form_fields() if f.frame_url is None and f.ref not in filled_now and f.ref not in asked
                  and not f.disabled and _is_empty(f)]
         # An optional question with choices that nobody answered: said once, for the whole question.
-        final_groups = {g.key: g for g in radio_groups(final.form_fields(), step).values()}
         empty += [{"label": g.label, "role": "radiogroup", "required": g.required, "section": g.members[0].section, "reason": "left empty"}
-                  for g in final_groups.values() if not g.answered and not any(m.ref in filled_now or m.ref in asked for m in g.members)]
+                  for g in groups_now.values() if not g.answered and not any(m.ref in filled_now or m.ref in asked for m in g.members)]
         empty += [{"label": f.label, "role": f.role, "required": f.required, "section": f.section,
                    "reason": (f"inside a frame from {urlsplit(f.frame_url or '').hostname or 'an unknown site'}, "
                               "which you haven't approved; not filled") if f.frame_url is not None else
