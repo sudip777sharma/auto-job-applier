@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     log_dir: Path = PROJECT_ROOT / "data" / "private" / "logs"
     ui_dist: Path = PROJECT_ROOT / "ui" / "dist"
     embedding_model: str = "all-minilm"
+    # Let the model guess what a box with an unfamiliar label means. Off: slow and mostly wrong with qwen3:4b.
+    guess_fields: bool = False
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     mcp_port: int = 8931
@@ -58,6 +60,9 @@ class Settings(BaseSettings):
     # The floating island (app/island.py): a small always-on-top window for the one-screen flow.
     # AJA_ISLAND=0 keeps the panel in the browser page only.
     island: bool = True
+    # Look for jobs that fit when the app starts, if the last look was more than half a day ago. It only reads
+    # companies' public job feeds. The launcher turns it on; AJA_FIND_JOBS_AT_START=0 keeps it off.
+    find_jobs_at_start: bool = False
     # Off until the user turns it on: real job sites are read and scored, not filled.
     fill_real_sites: bool = False
 

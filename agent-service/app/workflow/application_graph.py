@@ -63,6 +63,7 @@ from app.browser.snapshot import FIELD_ROLES, PageSnapshot, field_keys
 from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser,
                              SubmitAlreadyAttempted)
 from app.core import activity
+from app.discovery.adapters import GenericAdapter
 from app.forms.answers import follow_up_value, general_question, is_follow_up, matching_option, may_keep, radio_groups
 from app.forms.classifier import FieldKind, classify, normalize_label
 from app.forms.engine import fill_known_fields, read_options, usable_fields
@@ -107,6 +108,9 @@ class Services:
     vision: VisionService | None = None
     screenshot_dir: Path | None = None
     answer_style: str = ""
+    # Ask the model what boxes with unfamiliar labels mean. On the laptop it took 25 seconds and got 3 of 8
+    # right, so the app asks the user instead, once, and remembers the answer.
+    guess_fields: bool = True
 
 
 class Question(TypedDict, total=False):
@@ -360,6 +364,15 @@ def _did_not_load(after_next: bool) -> Question:
                     proposed=None)
 
 
+def _human_check(after_submit: bool = False) -> Question:
+    """The site asks to prove a person is there. Only the user does that, in the agent's browser."""
+    then = ("The form was sent once and won't be sent again; I'll read what the site says after the check" if after_submit
+            else "I'll carry on from there")
+    return Question(ref="", key="human_check", label="The site asks if you're a person", role="", options=[], outcome="user_only",
+                    kind="credential", proposed=None,
+                    reason=f"Do its check yourself in {AGENT_WINDOW}, then press Continue. {then}")
+
+
 def _round_mark(questions: list[dict], answers: dict) -> str:
     """What a fill round left open, and what it had to go on; equal marks mean no progress."""
     open_ = sorted((q.get("ref", ""), q.get("label", ""), q.get("outcome", ""), q.get("reason", "")) for q in questions)
@@ -413,6 +426,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 return {"status": "duplicate", "events": _event(state, "duplicate", detail=exc.detail)}
         try:
             await gateway.navigate(state["url"])
+            if gone := await _not_open(state["url"]):
+                return persist(state, {"status": "closed", "events": _event(state, "closed", reason=gone)})
         except Exception as exc:
             if svc.conn is not None and state.get("job_id"):
                 persist(state, {"status": "failed", "events": _event(state, "failed", step="open_page",
@@ -421,6 +436,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return persist(state, {"status": "opened", "rounds": 0, "answers": {}, "declared": {}, "choices": {}, "hints": {}, "hinted_by_model": [],
                                "tried_model": [], "generated": {}, "uploaded_file": None, "handoff": None,
                                "learned_skill": None, "events": _event(state, "opened", url=state["url"])})
+
+    async def _not_open(url: str) -> str | None:
+        """Why the page that opened isn't the chosen job's form (closed, or another page), or None."""
+        try:
+            snap = await gateway.snapshot()
+        except PageDidNotLoad:
+            return None  # asked about in plain words by fill_known
+        reader = GenericAdapter()
+        return None if reader.detect_blocker(snap) else reader.not_that_job(url, snap)
 
     async def _use_skill(skill_id: int, host: str, *, auto: bool) -> str:
         """Run a kept skill with the send barrier armed, and say in plain words what happened."""
@@ -473,7 +497,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return {"status": "resumed", "handoff": reply.get("handoff"), "after_control": True, "notes": [],
                 "events": _event(state, "handed_back")}
 
-    def after_open(state: ApplicationState) -> Literal["fill_known", "duplicate"]:
+    def after_open(state: ApplicationState) -> Literal["fill_known", "duplicate", "__end__"]:
+        if state.get("status") == "closed":
+            return END
         return "duplicate" if state.get("status") == "duplicate" else "fill_known"
 
     async def _generate(state: ApplicationState, ref: str, question: str) -> tuple[FillAction | None, dict, str]:
@@ -485,14 +511,16 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             return None, {}, "needs a written answer"
         if kind := question_kind(question):
             # Built from the resume's own lines: the model only picks which ones (resume_answers.py).
-            job = svc.conn.execute("SELECT description FROM jobs WHERE id = %s", (state.get("job_id"),)).fetchone() \
-                if state.get("job_id") else None
+            job = svc.conn.execute("SELECT j.description, a.analysis FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id "
+                                   "WHERE j.id = %s", (state.get("job_id"),)).fetchone() if state.get("job_id") else None
+            activity.say(f"Writing: {activity.short(question, 4)}", "think")
             if kind == "motivation":
                 result = await asyncio.to_thread(motivation_answer, svc.llm, svc.conn, question,
                                                  title=state.get("title", ""), company=state.get("company", ""),
-                                                 job=(job or {}).get("description") or "")
+                                                 job=(job or {}).get("description") or "", embedder=svc.embedder,
+                                                 skills=((job or {}).get("analysis") or {}).get("required_skills"))
             else:
-                result = await asyncio.to_thread(experience_answer, svc.llm, svc.conn, question)
+                result = await asyncio.to_thread(experience_answer, svc.llm, svc.conn, question, svc.embedder)
             if result.status != "ok":
                 return None, {"problems": result.problems}, "; ".join(result.problems)[:300]
             return (FillAction(ref, question, "textbox", result.answer, None, "generated"),
@@ -532,6 +560,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             snap = await gateway.snapshot()
             reopened = True
         check_apply_allowed(snap.url or state["url"])  # also after a redirect to Indeed Apply
+        if (check := GenericAdapter().detect_blocker(snap)) and check.kind == "challenge":
+            # A check that tells people from programs is the user's to do. The agent never tries one.
+            q = _human_check()
+            mark = _round_mark([q], state.get("answers", {}))
+            return persist(state, {"status": "human_check", "questions": [q], "round_mark": mark,
+                                   "rounds": 0 if mark != state.get("round_mark") else state.get("rounds", 0) + 1,
+                                   "events": _event(state, "human_check")})
         harness = parse_console(await gateway.console())
         inventory = harness.inventory
         usable, foreign = usable_fields(snap, gateway.allowed_hosts)
@@ -579,7 +614,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         plan = build_plan(list(fields.values()), profile, _hint_objects(hints_raw))
         unknown = [d for d in plan.decisions if d.classification.kind is FieldKind.UNKNOWN
                    and not d.field.disabled and d.field.ref not in tried and keys.get(d.field.ref) not in answers]
-        if svc.llm is not None and unknown:
+        if svc.llm is not None and svc.guess_fields and unknown:
             try:
                 guesses = await asyncio.to_thread(classify_unknown_fields, svc.llm, [{"ref": d.field.ref, "role": d.field.role,
                                                              "label": d.field.label, "placeholder": d.field.placeholder or ""}
@@ -1245,6 +1280,12 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                                     reason="a submit click was already attempted for this approval")})
         after = await gateway.snapshot()
         confirmed = bool(_CONFIRMATION.search(after.text_content()))
+        if not confirmed and (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
+            # The site wants a human check before it takes the application. The send button is not pressed again.
+            return persist(state, {"status": "human_check", "events": _event(state, "human_check", after_submit=True)})
+        return _sent(state, after, confirmed)
+
+    def _sent(state: ApplicationState, after: PageSnapshot, confirmed: bool) -> ApplicationState:
         status = "submitted" if confirmed else "submitted_unconfirmed"
         if svc.conn is not None and state.get("job_id"):
             app_row = svc.conn.execute("SELECT id FROM applications WHERE task_id = %s", (state["task_id"],)).fetchone()
@@ -1259,7 +1300,19 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 svc.conn.commit()
         return persist(state, {"status": status, "events": _event(state, status, page_url=after.url)})
 
-    def after_submit(state: ApplicationState) -> Literal["fill_known", "__end__"]:
+    async def after_check(state: ApplicationState) -> ApplicationState:
+        """The user does the site's human check that came up after sending; then see what the page says."""
+        interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_human_check(after_submit=True)],
+                   "can_take_control": True, "notes": state.get("notes", [])})
+        after = await gateway.snapshot()
+        confirmed = bool(_CONFIRMATION.search(after.text_content()))
+        if not confirmed and (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
+            return {"status": "human_check"}
+        return _sent(state, after, confirmed)
+
+    def after_submit(state: ApplicationState) -> Literal["fill_known", "after_check", "__end__"]:
+        if state.get("status") == "human_check":
+            return "after_check"
         return "fill_known" if state.get("status") == "changed_since_review" else END
 
     def cancelled(state: ApplicationState) -> ApplicationState:
@@ -1277,11 +1330,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     for name, fn in [("open_page", pausable(open_page)), ("fill_known", pausable(fill_known)), ("ask_user", ask_user),
                      ("learn", learn), ("next_step", pausable(next_step)), ("paused", paused),
                      ("prepare_review", pausable(prepare_review)), ("review", review), ("submit", pausable(submit)),
-                     ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
+                     ("after_check", after_check), ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
         g.add_node(name, fn)
     g.add_edge(START, "open_page")
     g.add_conditional_edges("open_page", unless_paused(after_open),
-                            {"fill_known": "fill_known", "duplicate": "duplicate", "paused": "paused"})
+                            {"fill_known": "fill_known", "duplicate": "duplicate", "paused": "paused", END: END})
     g.add_conditional_edges("fill_known", unless_paused(route),
                             {"ask_user": "ask_user", "prepare_review": "prepare_review", "next_step": "next_step",
                              "stuck": "stuck", "fill_known": "fill_known", "paused": "paused"})
@@ -1292,7 +1345,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_edge("learn", "fill_known")
     g.add_conditional_edges("prepare_review", unless_paused(lambda s: "review"), {"review": "review", "paused": "paused"})
     g.add_conditional_edges("review", after_review, {"submit": "submit", "cancelled": "cancelled", "learn": "learn"})
-    g.add_conditional_edges("submit", unless_paused(after_submit), {"fill_known": "fill_known", END: END, "paused": "paused"})
+    g.add_conditional_edges("submit", unless_paused(after_submit),
+                            {"fill_known": "fill_known", "after_check": "after_check", END: END, "paused": "paused"})
+    g.add_conditional_edges("after_check", after_submit, {"after_check": "after_check", "fill_known": "fill_known", END: END})
     for end in ("cancelled", "stuck", "duplicate"):
         g.add_edge(end, END)
     return g.compile(checkpointer=checkpointer)

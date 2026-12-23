@@ -7,13 +7,18 @@ import { USE_CHOICES } from "./island-logic";
 
 interface Step { text: string; started: number; ended?: number }
 export interface AutoState {
-  phase: "idle" | "working" | "ask" | "review" | "done" | "failed" | "scored";
+  phase: "idle" | "found" | "working" | "ask" | "review" | "done" | "failed" | "scored";
   url: string; steps: Step[]; message: string; saved: string[]; restored: boolean; busy: boolean; now: number;
   job: { title: string; company: string; score: number | null; reasons: string[]; missing: string[]; errors: string[]; resume?: string } | null;
   interrupt: Interrupt | null;
   control?: boolean; island?: boolean;
   doing?: Doing | null; activity?: Doing[];
+  found?: Found | null; filling?: { title: string; company: string; n: number; of: number } | null;
+  results?: { id: number; title: string; company: string; message: string; sent: boolean }[];
 }
+export interface FoundJob { id: number; title: string; company: string; location: string; url: string; score: number; have: string[];
+  missing: string[]; years: string }
+export interface Found { at: number; jobs: FoundJob[]; looked_at: number; boards: number; failed: number }
 export interface Doing { n: number; text: string; kind: "do" | "think"; started: number; ended?: number }
 
 export const secs = (n: number) => { const s = Math.max(0, n); return s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`; };
@@ -53,6 +58,8 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.island && <section className="soft">The panel is floating at the top of your screen. You can answer there or here.</section>}
       {s.restored && <section className="warn">The app restarted while this was waiting for you. The form is opened again before anything is typed or sent.</section>}
       {s.phase === "idle" && <Start label="Start" send={send} />}
+      {s.phase === "found" && s.found && <section><h2>Jobs for you</h2><p className="soft">{s.message}</p>
+        <Jobs key={s.found.at} found={s.found} send={send} busy={false} /></section>}
       {ENDED.has(s.phase) && <section><h2 className={s.phase === "failed" ? "bad" : ""}>{s.message}</h2></section>}
       {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
       {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} />}
@@ -61,10 +68,38 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.saved.length > 0 && <section><h2>Saved for next time</h2><p>{s.saved.join(", ")}</p></section>}
       {s.job && <JobCard job={s.job} />}
       {s.steps.length > 0 && <Steps steps={s.steps} now={s.now} />}
-      {ENDED.has(s.phase) && <Start label="Run another" send={send} />}
+      {(s.results ?? []).length > 0 && <section><h2>How they went</h2><Results s={s} /></section>}
+      {(ENDED.has(s.phase) || s.phase === "found") && <Start label="Something else" send={send} />}
       <p><button className="link" onClick={onDetails}>Details</button></p>
     </div>
   );
+}
+
+// The jobs the app found by itself. Ticked ones are filled one after another; each stops for a check before it is sent.
+export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b: unknown) => Promise<unknown>; busy: boolean }) {
+  const [on, setOn] = useState<Record<number, boolean>>(() => Object.fromEntries(found.jobs.map((j, i) => [j.id, i < 3])));
+  const chosen = found.jobs.filter((j) => on[j.id]).map((j) => j.id);
+  return (
+    <div className="jobs">
+      <ul>{found.jobs.map((j) => (
+        <li key={j.id}>
+          <label><input type="checkbox" checked={!!on[j.id]} onChange={(e) => setOn({ ...on, [j.id]: e.target.checked })} />
+            <span><b>{j.title}</b><br />{j.company}, {j.location}</span></label>
+          <p className="soft">{[j.years, j.have.length ? `you have ${j.have.join(", ")}` : "", j.missing.length ? `not in your profile: ${j.missing.join(", ")}` : ""]
+            .filter(Boolean).join(". ")}</p>
+          <p className="links"><a href={j.url} target="_blank" rel="noreferrer">Read the job</a>
+            <button className="link" onClick={() => void send("/api/auto/skip", { job: j.id })}>Not for me</button></p>
+        </li>))}</ul>
+      <button className="primary go" disabled={busy || chosen.length === 0} onClick={() => void send("/api/auto/fill", { jobs: chosen })}>
+        {chosen.length === 0 ? "Choose a job" : chosen.length === 1 ? "Fill this one" : `Fill these ${chosen.length}`}</button>
+      <p className="soft">Your details and resume go into each company's form. Nothing is sent until you check it and press send.</p>
+    </div>
+  );
+}
+
+export function Results({ s }: { s: AutoState }) {
+  return <ul className="results">{(s.results ?? []).map((r) => <li key={r.id}><b>{r.sent ? "Sent" : "Not sent"}</b> {r.title}, {r.company}
+    {!r.sent && <span className="soft"> {r.message}</span>}</li>)}</ul>;
 }
 
 function Start({ label, send }: { label: string; send: (p: string, b: unknown) => Promise<void> }) {
@@ -73,11 +108,12 @@ function Start({ label, send }: { label: string; send: (p: string, b: unknown) =
   return (
     <section>
       <h2>{label}</h2>
+      <p><button className="primary" onClick={() => send("/api/auto/find", {})}>Find jobs for me</button></p>
+      <p className="soft">Looks through companies' own job boards for open jobs that fit your profile and cities. Or give it one job:</p>
       <div className="row">
         <input ref={ref} type="text" placeholder="Paste a job link" aria-label="Job link" value={url} onChange={(e) => setUrl(e.target.value)} />
         <button onClick={() => (url.trim() ? send("/api/auto/start", { url }) : ref.current?.focus())}>Score this job</button>
       </div>
-      <p className="soft">Real job sites are read and scored. Filling them stays off until you turn it on.</p>
     </section>
   );
 }

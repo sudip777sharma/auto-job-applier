@@ -71,6 +71,14 @@ class AutoStartIn(BaseModel):
     url: str = Field(default="", max_length=2000)  # empty: the practice job
 
 
+class AutoFillIn(BaseModel):
+    jobs: list[int] = Field(min_length=1, max_length=20)
+
+
+class AutoSkipIn(BaseModel):
+    job: int | None = None  # a found job not to show again; empty: leave the form that is waiting
+
+
 class AutoReplyIn(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
     remember: list[str] = Field(default_factory=list)  # refs whose answers the user ticked to keep
@@ -151,6 +159,7 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
             await pilot.recover()  # a run that was waiting for the user before a restart
         except Exception:  # the home page shows the old state; Details still works
             log.exception("could not restore the last run")
+        pilot.look_at_start()
         # In a thread, so a big backlog doesn't hold up the home page.
         indexing = asyncio.get_running_loop().run_in_executor(None, index_documents, state["rt"])
         yield
@@ -459,6 +468,30 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         except FlowError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"started": True}
+
+    @app.post("/api/auto/find")
+    async def auto_find() -> dict[str, bool]:
+        try:
+            pilot().find()
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"started": True}
+
+    @app.post("/api/auto/fill")
+    async def auto_fill(body: AutoFillIn) -> dict[str, bool]:
+        try:
+            pilot().fill(body.jobs)
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"started": True}
+
+    @app.post("/api/auto/skip")
+    async def auto_skip(body: AutoSkipIn) -> dict[str, bool]:
+        try:
+            pilot().skip_found(body.job) if body.job is not None else pilot().skip()
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"accepted": True}
 
     @app.post("/api/auto/reply")
     async def auto_reply(body: AutoReplyIn) -> dict[str, bool]:

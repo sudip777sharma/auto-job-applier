@@ -1,7 +1,7 @@
 // What the floating island shows and when it opens, kept apart from React so it can be tested alone
 // (ui/test/island_check.mjs). The island itself is ui/src/island.tsx, in its own window (app/island.py).
 
-export type Phase = "idle" | "working" | "ask" | "review" | "done" | "failed" | "scored";
+export type Phase = "idle" | "found" | "working" | "ask" | "review" | "done" | "failed" | "scored";
 // Blue is working, yellow needs the user, green finished, red stopped.
 export type Tone = "work" | "you" | "done" | "bad";
 
@@ -9,6 +9,7 @@ export interface Step { text: string; started: number; ended?: number }
 
 // The steps the app writes, said in a few words for the one-line island.
 const SHORT: Record<string, string> = {
+  "Looking for jobs that fit you": "Looking for jobs",
   "Reading the job and scoring it against your profile": "Reading the job",
   "Picking your resume and filling the form": "Filling the form",
   "Writing the answers from your resume": "Writing your answers",
@@ -24,7 +25,7 @@ export function short(text: string | undefined): string {
 }
 
 export function tone(phase: Phase, control: boolean): Tone {
-  if (control || phase === "ask" || phase === "review") return "you";
+  if (control || phase === "ask" || phase === "review" || phase === "found") return "you";
   if (phase === "failed") return "bad";
   if (phase === "done" || phase === "scored") return "done";
   return "work";
@@ -34,6 +35,7 @@ export function title(phase: Phase, message: string, steps: Step[], control: boo
   if (control) return phase === "working" ? "Stopping after this action" : "You have control";
   switch (phase) {
     case "idle": return "Ready";
+    case "found": return "Jobs for you";
     case "working": return short(steps.at(-1)?.text);
     case "ask": return "I need you";
     case "review": return "Check, then send";

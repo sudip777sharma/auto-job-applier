@@ -105,7 +105,8 @@ class Runtime:
         with self.pool.connection() as conn:
             graph = build_application_graph(gateway, profile, self.checkpointer,
                                             Services(llm=self.llm, conn=conn, embedder=self.embedder,
-                                                     vision=self.vision, screenshot_dir=self.settings.screenshot_dir))
+                                                     vision=self.vision, screenshot_dir=self.settings.screenshot_dir,
+                                                     guess_fields=self.settings.guess_fields))
             cfg = {"configurable": {"thread_id": info.task_id}, "recursion_limit": 80}
             result = await graph.ainvoke(payload, cfg)
         if "__interrupt__" in result:

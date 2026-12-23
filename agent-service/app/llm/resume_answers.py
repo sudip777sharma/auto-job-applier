@@ -13,6 +13,7 @@ user still sees every draft, with its sources, before anything is sent.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Literal
 
@@ -21,7 +22,11 @@ from pydantic import BaseModel, Field
 
 from app.llm.client import LlmClient, fence_untrusted
 from app.llm.grounding import _TECH, _has_word
+from app.llm.line_search import pick_by_search
 from app.llm.tasks import GroundedAnswer
+from app.rag.embed import Embedder, EmbeddingUnavailable
+
+log = logging.getLogger(__name__)
 
 # Questions about leaving, gaps or changing jobs are not motivation questions.
 MOTIVATION = re.compile(
@@ -82,6 +87,20 @@ def resume_lines(conn: psycopg.Connection) -> list[dict[str, Any]]:
     return [x for x in lines if not any(w != x["text"].lower() and w.startswith(x["text"].lower()) for w in whole)]
 
 
+def choose_lines(llm: LlmClient | None, embedder: Embedder | None, lines: list[dict[str, Any]], target: str, *,
+                 question: bool) -> list[dict[str, Any]]:
+    """The search model first (0.03 s); the big one (about 10 s) only when that isn't sure."""
+    found = None
+    if embedder is not None and embedder.model != "hashing-256":  # the test double compares letters, not meaning
+        try:
+            found = pick_by_search(embedder, lines, target, question=question)
+        except EmbeddingUnavailable:
+            log.info("search model not available; asking the big model")
+    if found is not None and (found.sure or llm is None):
+        return found.lines
+    return pick_lines(llm, lines, target, question=question) if llm is not None else []
+
+
 def pick_lines(llm: LlmClient, lines: list[dict[str, Any]], target: str, *, question: bool) -> list[dict[str, Any]]:
     listing = "\n".join(f"{i}. {x['text']}" for i, x in enumerate(lines, 1))
     ask = ("Which one or two resume lines directly answer this application question?" if question else
@@ -110,10 +129,11 @@ def _answer(picked: list[dict[str, Any]], opening: str = "") -> GroundedAnswer:
                           claims=claims)
 
 
-def motivation_answer(llm: LlmClient, conn: psycopg.Connection, question: str, *, title: str, company: str,
-                      job: str) -> GroundedAnswer:
+def motivation_answer(llm: LlmClient | None, conn: psycopg.Connection, question: str, *, title: str, company: str,
+                      job: str, embedder: Embedder | None = None, skills: list[str] | None = None) -> GroundedAnswer:
     lines = resume_lines(conn)
-    picked = pick_lines(llm, lines, job or title, question=False) if lines else []
+    wanted = f"{title}. {', '.join(skills)}" if embedder is not None and skills else job or title
+    picked = choose_lines(llm, embedder, lines, wanted, question=False) if lines else []
     if not picked:
         return GroundedAnswer(status="needs_user", answer="", evidence=[], problems=["no resume line fits this job"])
     named = re.search(r"\b(?:join|at|for|with)\s+((?:[A-Z][\w&.-]*\s?)+)", question)
@@ -123,14 +143,15 @@ def motivation_answer(llm: LlmClient, conn: psycopg.Connection, question: str, *
     return _answer(picked, opening)
 
 
-def experience_answer(llm: LlmClient, conn: psycopg.Connection, question: str) -> GroundedAnswer:
+def experience_answer(llm: LlmClient | None, conn: psycopg.Connection, question: str,
+                      embedder: Embedder | None = None) -> GroundedAnswer:
     """Resume lines that answer the question, or nothing if it names a technology the resume doesn't list."""
     asked = [t for t in _TECH if _has_word(t, question.lower())]
     lines = [x for x in resume_lines(conn) if all(_has_word(t, x["text"].lower()) for t in asked)]
     if not lines:
         what = f"your resume has no work line about {', '.join(sorted(asked))}" if asked else "your resume has no work lines"
         return GroundedAnswer(status="needs_user", answer="", evidence=[], problems=[what])
-    picked = pick_lines(llm, lines, question, question=True)
+    picked = choose_lines(llm, embedder, lines, question, question=True)
     if not picked:
         return GroundedAnswer(status="needs_user", answer="", evidence=[], problems=["no resume line answers this"])
     return _answer(picked)

@@ -37,7 +37,8 @@ _LOCATION = re.compile(r"\b(remote|hybrid|bengaluru|bangalore|pune|hyderabad|che
 
 
 _CLOSED = re.compile(r"no longer (?:open|available|active|accepting|exists?)|(?:job|position|role|posting|vacancy) (?:is|has been|was) "
-                     r"(?:closed|filled|expired|removed)|has expired|(?:job|page) not found", re.I)
+                     r"(?:closed|filled|expired|removed)|has expired|(?:job|page) not found|"
+                     r"couldn.?t find (?:anything|this|that|the) |(?:page|job) you(?:.re| are| were) looking for", re.I)
 
 
 @dataclass(frozen=True, slots=True)

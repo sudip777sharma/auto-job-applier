@@ -25,7 +25,9 @@ from psycopg.types.json import Jsonb
 from app.api import actions
 from app.api.runtime import Runtime
 from app.autopilot.memory import memory_for, remember
+from app.browser.domains import set_domain
 from app.core import activity
+from app.discovery.finder import find_jobs
 from app.storage import repository as repo
 
 log = logging.getLogger(__name__)
@@ -34,12 +36,16 @@ POLL_SECONDS = 0.7
 ISLAND_SEEN_SECONDS = 5.0  # the island polls every second; longer than this and it is gone
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ENDED = frozenset({"withdrawn", "cancelled", "failed"})
+OVER = frozenset({"done", "failed"})  # phases in which a run has nothing left to do
+WAITING = frozenset({"ask", "review"})
+LOOK_AGAIN_SECONDS = 12 * 3600
 FINISHED = {
     "submitted": "Submitted. The page confirmed it.",
     "submitted_unconfirmed": "The button was pressed, but the page didn't confirm. Check the site before trying again.",
     "cancelled": "Cancelled. Nothing was submitted.",
     "duplicate": "You already have an application for this job.",
     "stuck": "I couldn't finish this form. Open Details to see where it stopped.",
+    "closed": "That job is closed. Nothing was filled in.",
 }
 
 
@@ -60,6 +66,13 @@ class RunStore:
             row = c.execute("SELECT id, data FROM autopilot_runs ORDER BY id DESC LIMIT 1").fetchone()
         return (row["id"], row["data"]) if row else None
 
+    def last_found(self) -> dict[str, Any] | None:
+        """The newest search for jobs, whatever run it is kept with."""
+        with self._pool.connection() as c:
+            row = c.execute("SELECT data->'found' AS found FROM autopilot_runs WHERE jsonb_typeof(data->'found') = 'object' "
+                            "ORDER BY id DESC LIMIT 1").fetchone()
+        return row["found"] if row else None
+
     def create(self, data: dict[str, Any]) -> int:
         with self._pool.connection() as c:
             row = c.execute("INSERT INTO autopilot_runs (data) VALUES (%s) RETURNING id", (Jsonb(data),)).fetchone()
@@ -74,7 +87,10 @@ class RunStore:
 
 def idle() -> dict[str, Any]:
     return {"phase": "idle", "url": "", "steps": [], "job": None, "interrupt": None, "task_id": None, "message": "",
-            "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False}
+            "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False,
+            "found": None,  # what the last search for jobs brought
+            # Filling the chosen jobs one after another: those still to do, which one this is, and how the others went.
+            "queue": [], "filling": None, "results": []}
 
 
 class Autopilot:
@@ -87,6 +103,9 @@ class Autopilot:
         self.run_id, self.state = latest if latest else (None, idle())
         if self.state["phase"] not in {"working", "ask", "review"}:
             self.run_id, self.state = None, idle()  # yesterday's result isn't news after a restart
+            if (found := self.store.last_found()) and time.time() - found["at"] < LOOK_AGAIN_SECONDS:
+                self.state.update(phase="found", found=found, message=self._found_line(found))
+        self.state = {**idle(), **self.state}
         self.state.setdefault("control", False)
 
     # ------------------------------------------------------------ state
@@ -128,15 +147,23 @@ class Autopilot:
         self._save()
 
     def _launch(self, work: Awaitable[None]) -> None:
-        async def guarded() -> None:
+        async def one(part: Awaitable[None]) -> None:
             try:
-                await work
+                await part
             except actions.ActionError as exc:
                 detail = exc.detail.get("reason") if isinstance(exc.detail, dict) else exc.detail
                 self._finish("failed", str(detail))
             except Exception as exc:  # shown on the page, full trace in the log
                 log.exception("autopilot failed")
                 self._finish("failed", f"{type(exc).__name__}: {exc}")
+
+        async def guarded() -> None:
+            await one(work)
+            # The chosen jobs, one after another: when one is over, whatever way, the next one starts.
+            while self.state.get("filling") and self.state["phase"] in OVER:
+                if (job := self._next_job()) is None:
+                    return
+                await one(self._fill_chosen(job["id"]))
 
         self._work = asyncio.get_running_loop().create_task(guarded())
 
@@ -160,6 +187,119 @@ class Autopilot:
         status = (saved or {}).get("values", {}).get("status") if saved else None
         self._finish("failed" if status not in FINISHED else "done",
                      FINISHED.get(status or "", "The app stopped while it was working. Open Details to see where."))
+
+        if self.state.get("filling"):
+            self._launch(asyncio.sleep(0))  # the other chosen jobs still wait their turn
+
+    def look_at_start(self) -> None:
+        """Called once when the app starts: look for jobs if there is no fresh list and nothing is waiting."""
+        if self.rt.settings.find_jobs_at_start and self.state["phase"] == "idle" and not self.busy:
+            self.find()
+
+    # ------------------------------------------------------------ finding jobs, and filling the chosen ones
+
+    @staticmethod
+    def _found_line(found: dict[str, Any]) -> str:
+        n = len(found.get("jobs") or [])
+        looked = f"{found.get('looked_at', 0):,} open jobs at {found.get('boards', 0) - found.get('failed', 0)} companies"
+        return (f"{n} {'job fits' if n == 1 else 'jobs fit'} you, out of {looked}" if n else
+                f"I looked at {looked}. None fits you right now. I'll look again next time the app starts")
+
+    def _free(self) -> None:
+        if self.busy:
+            raise FlowError(409, "A run is already going")
+        if self.state["phase"] in WAITING:
+            raise FlowError(409, "A form is waiting for you. Finish it or skip it first")
+
+    def find(self) -> None:
+        """Look for open jobs that fit, in companies' public job feeds. Reads only; no form is opened."""
+        self._free()
+        activity.clear()
+        self.state = {**idle(), "phase": "working"}
+        self.run_id = self.store.create(self.state)
+        self._launch(self._find())
+
+    async def _find(self) -> None:
+        self._step("Looking for jobs that fit you")
+
+        def look() -> dict[str, Any]:
+            with self.rt.pool.connection() as c:
+                return find_jobs(c, progress=lambda n, of, name: activity.say(f"Checking {activity.short(name, 3)} ({n} of {of})"))
+
+        found = await asyncio.to_thread(look)
+        self.state["found"] = found
+        self._finish("found" if found["jobs"] else "done", self._found_line(found))
+
+    def skip_found(self, job_id: int) -> None:
+        """Not this one: it isn't shown again."""
+        with self.rt.pool.connection() as c:
+            c.execute("UPDATE jobs SET skipped_at = now() WHERE id = %s", (job_id,))
+            c.commit()
+        if found := self.state.get("found"):
+            found["jobs"] = [j for j in found["jobs"] if j["id"] != job_id]
+            if self.state["phase"] == "found":
+                self.state["message"] = self._found_line(found)
+            self._save()
+
+    def fill(self, job_ids: list[int]) -> None:
+        """Fill the chosen jobs' forms, one after another. Each stops for the user before anything is sent."""
+        self._free()
+        found = self.state.get("found") or {}
+        listed = {j["id"]: j for j in found.get("jobs") or []}
+        chosen = [{k: listed[i][k] for k in ("id", "title", "company")} for i in dict.fromkeys(job_ids) if i in listed]
+        if not chosen:
+            raise FlowError(422, "Choose at least one job")
+        with self.rt.pool.connection() as c:
+            for row in c.execute("SELECT COALESCE(apply_url, url) AS url FROM jobs WHERE id = ANY(%s)",
+                                 ([j["id"] for j in chosen],)).fetchall():
+                if host := urlsplit(row["url"]).hostname:
+                    set_domain(c, host, "approved", "you chose a job there")
+        self.state = {**idle(), "phase": "working", "found": found, "queue": chosen[1:], "filling": {**chosen[0], "n": 1, "of": len(chosen)}}
+        self.run_id = self.store.create(self.state)
+        self._launch(self._fill_chosen(chosen[0]["id"]))
+
+    def _next_job(self) -> dict[str, Any] | None:
+        """Note how the job that just ended went, and make the next one current. None when all are done."""
+        s = self.state
+        now = s["filling"]
+        results = [*s["results"], {"id": now["id"], "title": now["title"], "company": now["company"], "message": s["message"],
+                                   "sent": s["message"] == FINISHED["submitted"]}]
+        if not s["queue"]:
+            sent = sum(r["sent"] for r in results)
+            s.update(filling=None, results=results)
+            left = [j for j in (s.get("found") or {}).get("jobs") or [] if j["id"] not in {r["id"] for r in results}]
+            if s.get("found"):
+                s["found"] = {**s["found"], "jobs": left}
+            if len(results) > 1:
+                self._finish("done", f"All {len(results)} are done: {sent} sent, {len(results) - sent} not sent")
+            else:
+                self._save()
+            return None
+        job = s["queue"][0]
+        activity.clear()
+        self.state = {**idle(), "phase": "working", "found": s["found"], "queue": s["queue"][1:], "results": results,
+                      "filling": {**job, "n": now["n"] + 1, "of": now["of"]}}
+        self.run_id = self.store.create(self.state)
+        return job
+
+    async def _fill_chosen(self, job_id: int) -> None:
+        await self._front()
+        with self.rt.pool.connection() as c:
+            job = c.execute("""SELECT j.id, COALESCE(j.apply_url, j.url) AS url, j.company, j.title, a.score, a.match, a.analysis
+                               FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE j.id = %s""", (job_id,)).fetchone()
+        self.state["url"] = job["url"]
+        self._about(job, [])
+        await self._apply(job["id"], url=job["url"])
+
+    def skip(self) -> None:
+        """Leave the form that is waiting. Nothing is sent; the next chosen job starts."""
+        if self.busy or self.state["phase"] not in WAITING:
+            raise FlowError(409, "No form is waiting for you")
+        with self.rt.pool.connection() as c:
+            repo.set_status(c, self.state["task_id"], "withdrawn")
+        self._finish("done", "Skipped. Nothing was sent.")
+        if self.state.get("filling"):
+            self._launch(asyncio.sleep(0))
 
     # ------------------------------------------------------------ flow
 
@@ -208,20 +348,25 @@ class Autopilot:
         best = self._best_job(result.get("job_ids") or [])
         if best is None:
             return self._finish("failed", "No job was found on that page.")
-        match, analysis = best.get("match") or {}, best.get("analysis") or {}
-        self.state["job"] = {"id": best["id"], "title": analysis.get("title") or best["title"],
-                             "company": analysis.get("company") or best["company"], "score": best["score"],
-                             "reasons": match.get("reasons", []), "missing": match.get("missing_required", []),
-                             "errors": result.get("errors") or []}
-        self._save()
+        self._about(best, result.get("errors") or [])
         local = urlsplit(best["url"]).hostname in LOCAL_HOSTS
         if not local and not self.rt.settings.fill_real_sites:
             return self._finish("scored", "Scored. Filling real job sites is off. Turn it on with AJA_FILL_REAL_SITES=1 "
                                           "once the browser checks pass on this computer.")
         if practice:
             self._retire_practice_runs()
+        await self._apply(best["id"])
+
+    def _about(self, job: dict[str, Any], errors: list[str]) -> None:
+        match, analysis = job.get("match") or {}, job.get("analysis") or {}
+        self.state["job"] = {"id": job["id"], "title": analysis.get("title") or job["title"],
+                             "company": analysis.get("company") or job["company"], "score": job["score"],
+                             "reasons": match.get("reasons", []), "missing": match.get("missing_required", []), "errors": errors}
+        self._save()
+
+    async def _apply(self, job_id: int, *, url: str | None = None) -> None:
         self._step("Picking your resume and filling the form")
-        started = actions.start_application(self.rt, best["id"])
+        started = actions.start_application(self.rt, job_id, url=url)
         self.state["task_id"] = started.task_id
         self.state["job"]["resume"] = started.resume
         self._save()

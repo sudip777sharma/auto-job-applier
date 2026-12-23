@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import importlib.util
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -334,6 +335,7 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="don't open the UI in a browser")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    os.environ.setdefault("AJA_FIND_JOBS_AT_START", "1")
     s = get_settings()
 
     if not args.check:

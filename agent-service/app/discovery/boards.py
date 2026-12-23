@@ -65,6 +65,18 @@ class OpenJob:
     def source(self) -> str:
         return f"{self.ats}:{self.token}"
 
+    @property
+    def form_url(self) -> str:
+        """The page with the application form, on the job board's own address."""
+        if self.ats == "lever":
+            return self.url.rstrip("/") + "/apply"
+        if self.ats == "ashby":
+            return self.url.rstrip("/") + "/application"
+        if board_of(self.url):
+            return self.url
+        # The company shows its jobs on its own site, with Greenhouse's form in a frame there. This is that form.
+        return f"https://boards.greenhouse.io/embed/job_app?for={self.token}&token={self.id}"
+
 
 @dataclass(slots=True)
 class Search:

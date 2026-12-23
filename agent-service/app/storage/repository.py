@@ -24,7 +24,7 @@ from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactSta
 
 log = logging.getLogger(__name__)
 MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql", "004_next_approvals.sql",
-              "005_skill_obstacles.sql")
+              "005_skill_obstacles.sql", "006_found_jobs.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 
@@ -198,7 +198,7 @@ _STATUS_FROM_WORKFLOW = {
     # Waiting for the user, not failed: a Next the agent wouldn't press, a send the barrier stopped,
     # a page that didn't load, the user taking control. And work in progress after those.
     "next_refused": "waiting_user", "send_blocked": "waiting_user", "page_not_loaded": "waiting_user",
-    "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
+    "closed": "failed", "human_check": "waiting_user", "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
 }
 TRACKER_STATUSES = frozenset({
     "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",

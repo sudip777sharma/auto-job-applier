@@ -6,7 +6,7 @@
 // Nothing is sent to an employer from here except by the submit button on the review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Interrupt, Question } from "./api";
-import { AutoState, NEXT_CHOICES, Now, own, OwnAnswer, secs, Sources, split } from "./home";
+import { AutoState, Jobs, NEXT_CHOICES, Now, own, OwnAnswer, Results, secs, Sources, split } from "./home";
 import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES } from "./island-logic";
 
 declare global {
@@ -101,7 +101,8 @@ export function Island() {
       <div className="state pywebview-drag-region" data-tone={t} role="status">
         <div className="now"><h2>{name}</h2>
           <button className="shrink" aria-label="Make it small" title="Make it small" onClick={() => setOpen(false)}>▴</button></div>
-        {s.job && <div className="job" title={`${s.job.title}, ${s.job.company}`}>{s.job.title}, {s.job.company}</div>}
+        {s.job && <div className="job" title={`${s.job.title}, ${s.job.company}`}>
+          {s.filling && s.filling.of > 1 ? `${s.filling.n} of ${s.filling.of}: ` : ""}{s.job.title}, {s.job.company}</div>}
       </div>
       <div className="body">
         {notice && <p className="bad">{notice}</p>}
@@ -110,6 +111,8 @@ export function Island() {
         {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "working" && <Now s={s} />}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
+        {s.phase === "found" && s.found && <><p className="soft">{s.message}.</p><Jobs key={s.found.at} found={s.found} send={send} busy={busy} /></>}
+        {(s.results ?? []).length > 0 && s.phase !== "ask" && s.phase !== "review" && <Results s={s} />}
         {(s.phase === "idle" || s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <Start send={send} busy={busy} />}
         {s.steps.length > 0 && s.phase !== "idle" && <Progress s={s} />}
         {s.saved.length > 0 && s.phase !== "ask" && <p className="soft">Saved for next time: {s.saved.join(", ")}</p>}
@@ -117,6 +120,8 @@ export function Island() {
       {(waiting || s.phase === "working") && (
         <div className="foot">
           <button className="other" disabled={busy} title={TAKE} onClick={take}>Take control</button>
+          {waiting && <button className="other" disabled={busy} title="Leave this form. Nothing is sent."
+            onClick={() => void send("/api/auto/skip", {})}>{s.filling && s.filling.n < s.filling.of ? "Skip to the next job" : "Leave this form"}</button>}
         </div>
       )}
     </div>
@@ -144,10 +149,12 @@ function Start({ send, busy }: { send: Send; busy: boolean }) {
   const go = () => { if (url.trim()) void send("/api/auto/start", { url: url.trim() }); };
   return (
     <div className="start">
+      <button className="go" disabled={busy} onClick={() => void send("/api/auto/find", {})}>Find jobs for me</button>
+      <p className="soft">Or give me one job:</p>
       <input type="text" placeholder="Paste a job link" aria-label="Job link" value={url}
         onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
-      <button className="go" disabled={busy || !url.trim()} onClick={go}>Start</button>
-      <p className="soft">Real job sites are read and scored; filling them stays off until you turn it on. <a href="/" target="_blank" rel="noreferrer">Open my profile</a></p>
+      {url.trim() && <button className="go" disabled={busy} onClick={go}>Start</button>}
+      <p className="soft"><a href="/" target="_blank" rel="noreferrer">Open my profile</a></p>
     </div>
   );
 }
