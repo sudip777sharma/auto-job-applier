@@ -82,7 +82,7 @@ def test_the_chosen_jobs_are_filled_one_after_another_and_each_waits(env, feed):
         s = wait_phase(c, "review", "ask", "failed", "done")
         assert s["phase"] == "review" and s["job"]["company"] == "Acme" and s["filling"]["n"] == 1 and s["filling"]["of"] == 3
         assert c.post("/api/auto/find").status_code == 409, "a form is waiting"
-        assert not c.mcp.submitted if hasattr(c.mcp, "submitted") else True
+        assert not [a for n, a in c.mcp.calls if n == "browser_click" and a.get("target") == "e9"], "nothing was sent"
         c.post("/api/auto/reply", json={"approve": False})
         # The second job is closed: it is noted, and the third one is next.
         end = time.time() + 20
@@ -128,3 +128,52 @@ def test_the_list_is_kept_for_the_next_start(env, feed):
 
 def check_page(url):
     return FakePage(url=url, title="Just a moment...", heading="Verify you are human", elements=[])
+
+
+def _sends(c):
+    return sum(1 for n, a in c.mcp.calls if n == "browser_click" and a.get("target") == "e9")
+
+
+def test_a_human_check_before_the_form_is_left_to_the_user(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: check_page(JOBS[0].url)})
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        c.post("/api/auto/fill", json={"jobs": [next(j["id"] for j in s["found"]["jobs"] if j["company"] == "Acme")]})
+        s = wait_phase(c, "ask", "failed", "done", "review")
+        assert s["phase"] == "ask", s["message"]
+        [q] = s["interrupt"]["questions"]
+        assert q["key"] == "human_check" and "yourself" in q["reason"]
+        assert not [n for n, _ in c.mcp.calls if n in {"browser_click", "browser_fill_form"}], "the check wasn't touched"
+        c.mcp.page = form(JOBS[0])  # the user did it in the agent's browser
+        c.mcp.pages.clear()
+        assert c.post("/api/auto/reply", json={"answers": {}}).status_code == 200
+        s = wait_phase(c, "review", "failed", "done")
+        assert s["phase"] == "review", s["message"]
+
+
+def test_a_human_check_after_sending_never_presses_send_again(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+
+        def pressed(p):
+            p.title, p.elements = "Just a moment...", []
+
+        page.elements[-1].on_click = pressed
+        c.mcp.pages.update({JOBS[0].url: page})
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        c.post("/api/auto/fill", json={"jobs": [next(j["id"] for j in s["found"]["jobs"] if j["company"] == "Acme")]})
+        s = wait_phase(c, "review", "ask", "failed", "done")
+        assert s["phase"] == "review" and _sends(c) == 0
+        c.post("/api/auto/reply", json={"approve": True})
+        s = wait_phase(c, "ask", "failed", "done")
+        assert s["phase"] == "ask", s["message"]
+        assert "won't be sent again" in s["interrupt"]["questions"][0]["reason"]
+        page.title, page.texts = "Thank you", ["Thank you for applying. Your application has been received."]
+        c.post("/api/auto/reply", json={"answers": {}})
+        s = wait_phase(c, "done", "failed", "review")
+        assert s["phase"] == "done" and s["results"][0]["sent"] is True, (s["phase"], s["message"])
+        assert _sends(c) == 1

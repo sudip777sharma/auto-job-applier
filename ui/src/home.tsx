@@ -85,7 +85,7 @@ export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b:
         <li key={j.id}>
           <label><input type="checkbox" checked={!!on[j.id]} onChange={(e) => setOn({ ...on, [j.id]: e.target.checked })} />
             <span><b>{j.title}</b><br />{j.company}, {j.location}</span></label>
-          <p className="soft">{[j.years, j.have.length ? `you have ${j.have.join(", ")}` : "", j.missing.length ? `not in your profile: ${j.missing.join(", ")}` : ""]
+          <p className="soft">{[j.years, j.have.length ? `You have ${j.have.join(", ")}` : "", j.missing.length ? `Not in your profile: ${j.missing.join(", ")}` : ""]
             .filter(Boolean).join(". ")}</p>
           <p className="links"><a href={j.url} target="_blank" rel="noreferrer">Read the job</a>
             <button className="link" onClick={() => void send("/api/auto/skip", { job: j.id })}>Not for me</button></p>

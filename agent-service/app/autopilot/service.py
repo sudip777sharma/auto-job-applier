@@ -201,7 +201,8 @@ class Autopilot:
     @staticmethod
     def _found_line(found: dict[str, Any]) -> str:
         n = len(found.get("jobs") or [])
-        looked = f"{found.get('looked_at', 0):,} open jobs at {found.get('boards', 0) - found.get('failed', 0)} companies"
+        read = found.get("boards", 0) - found.get("failed", 0)
+        looked = f"{found.get('looked_at', 0):,} open jobs at {read} {'company' if read == 1 else 'companies'}"
         return (f"{n} {'job fits' if n == 1 else 'jobs fit'} you, out of {looked}" if n else
                 f"I looked at {looked}. None fits you right now. I'll look again next time the app starts")
 
