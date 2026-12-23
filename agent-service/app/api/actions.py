@@ -12,14 +12,14 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from langgraph.types import Command
 
 from app.api.runtime import Runtime, TaskInfo
-from app.browser.policy import check_apply_allowed
+from app.browser.policy import NO_APPLY_AUTOMATION_HOSTS, check_apply_allowed, host_allowed
 from app.core import activity
 from app.core.errors import PolicyViolation
-from app.discovery.adapters import IndeedAdapter, NaukriAdapter
 from app.discovery.service import Pacing, discover
 from app.llm.tasks import JobAnalysis
 from app.matching.engine import select_resume
@@ -46,12 +46,15 @@ class Started:
 
 def start_discovery(runtime: Runtime, *, site: str, url: str | None = None, query: str = "", location: str = "",
                     open_top: int = 5, one_job: bool = False) -> TaskInfo:
+    if site in {"naukri", "indeed"} or (url and host_allowed((urlsplit(url).hostname or "").lower(), NO_APPLY_AUTOMATION_HOSTS)):
+        raise ActionError(422, f"{'Indeed' if site == 'indeed' or 'indeed.' in (url or '') else 'Naukri'}'s terms don't allow a program to search or "
+                               "apply there, and your account could be closed. Use its own job alerts and multi-apply there.")
+
     async def work(info: TaskInfo) -> None:
         gw = await runtime.browser()
-        adapter = {"naukri": NaukriAdapter(), "indeed": IndeedAdapter()}.get(site)
         with runtime.pool.connection() as c:
             report = await discover(gw, c, runtime.llm, query=query or None, location=location,
-                                    url=url if site == "url" else None, adapter=adapter, open_top=open_top,
+                                    url=url if site == "url" else None, adapter=None, open_top=open_top,
                                     pacing=Pacing(), one_job=one_job)
         info.result = {"source": report.source, "listings": len(report.listings), "job_ids": report.job_ids,
                        "analyzed": report.analyzed, "errors": report.errors, "seconds": round(report.seconds, 1),

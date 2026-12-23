@@ -82,8 +82,10 @@ from app.vision.observer import VisionService
 
 log = logging.getLogger(__name__)
 
-_CONFIRMATION = re.compile(r"\b(thank you for applying|application (was )?(submitted|received)|submission successful|"
-                           r"successfully (applied|submitted))\b", re.I)
+_CONFIRMATION = re.compile(r"\b(thank(s| you) for (applying|your (application|interest))|application (was |has been |is )?(successfully )?(submitted|received|sent)|"
+                           r"(received|got) your application|submission (was )?successful|successfully (applied|submitted))\b", re.I)
+_CONFIRMED_PAGE = re.compile(r"/(thanks|thank[-_]you|confirmation|submitted|success)/?$", re.I)
+SEND_LOOKS, SEND_PAUSE = 20, 1.0  # a site can take a while to answer, and its human check opens a moment after the click
 
 MAX_FILL_ROUNDS = 4
 # Where the user does what only they may do. The harness puts the "Agent browser" badge on every page there.
@@ -383,6 +385,15 @@ def _round_mark(questions: list[dict], answers: dict) -> str:
     open_ = sorted((q.get("ref", ""), q.get("label", ""), q.get("outcome", ""), q.get("reason", "")) for q in questions)
     given = sorted((str(k), json.dumps(v, sort_keys=True, default=str)) for k, v in answers.items())
     return hashlib.sha256(json.dumps([open_, given]).encode()).hexdigest()[:16]
+
+
+def _path_of(url: str | None) -> str:
+    parts = urlsplit(url or "")
+    return f"{parts.hostname}{parts.path.rstrip('/')}"
+
+
+def _plain_label(text: str) -> str:
+    return re.sub(r"\s*[*\u2731]\s*", " ", text).strip()
 
 
 def _is_empty(f) -> bool:
@@ -1316,12 +1327,37 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             return persist(state, {"status": "submitted_unconfirmed",
                                    "events": _event(state, "submit_attempt_found",
                                                     reason="a submit click was already attempted for this approval")})
-        after = await gateway.snapshot()
-        confirmed = bool(_CONFIRMATION.search(after.text_content()))
-        if not confirmed and (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
+        said, after, why = await _site_answer(state)
+        if said == "human_check":
             # The site wants a human check before it takes the application. The send button is not pressed again.
             return persist(state, {"status": "human_check", "events": _event(state, "human_check", after_submit=True)})
-        return _sent(state, after, confirmed)
+        if said == "refused":
+            # The form is still there and says what is wrong, so nothing was sent. Fill, and ask for a new approval.
+            return persist(state, {"status": "changed_since_review", "notes": [f"The site didn't take the form yet: {why}"],
+                                   "events": _event(state, "site_refused_form", reason=why)})
+        return _sent(state, after, said == "confirmed")
+
+    async def _site_answer(state: ApplicationState) -> tuple[str, PageSnapshot, str]:
+        """What the site says after send: confirmed, human_check, refused (with what is wrong) or nothing clear."""
+        before = state.get("page_url") or state["url"]
+        after = PageSnapshot(url=before, title="", roots=[], raw="")
+        for look in range(SEND_LOOKS):
+            if look:
+                activity.say("Waiting for the site's answer")
+                await gateway.settle(SEND_PAUSE)
+            try:
+                after = await gateway.snapshot()
+            except PageDidNotLoad:
+                continue
+            moved = _path_of(after.url) != _path_of(before)
+            if _CONFIRMATION.search(after.text_content()) or (moved and _CONFIRMED_PAGE.search(urlsplit(after.url or "").path)):
+                return "confirmed", after, ""
+            if (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
+                return "human_check", after, ""
+            wrong = [f.label or f.group or "a box" for f in after.form_fields() if f.invalid]
+            if look >= 2 and wrong and not moved:
+                return "refused", after, ", ".join(dict.fromkeys(_plain_label(w) for w in wrong))[:200]
+        return "unclear", after, ""
 
     def _sent(state: ApplicationState, after: PageSnapshot, confirmed: bool) -> ApplicationState:
         status = "submitted" if confirmed else "submitted_unconfirmed"
@@ -1342,11 +1378,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         """The user does the site's human check that came up after sending; then see what the page says."""
         interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_human_check(after_submit=True)],
                    "can_take_control": True, "notes": state.get("notes", [])})
-        after = await gateway.snapshot()
-        confirmed = bool(_CONFIRMATION.search(after.text_content()))
-        if not confirmed and (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
+        said, after, why = await _site_answer(state)
+        if said == "human_check":
             return {"status": "human_check"}
-        return _sent(state, after, confirmed)
+        if said == "refused":
+            return persist(state, {"status": "changed_since_review", "notes": [f"The site didn't take the form yet: {why}"],
+                                   "events": _event(state, "site_refused_form", reason=why)})
+        return _sent(state, after, said == "confirmed")
 
     def after_submit(state: ApplicationState) -> Literal["fill_known", "after_check", "__end__"]:
         if state.get("status") == "human_check":

@@ -28,6 +28,8 @@ HARNESS_TOOLS = frozenset(
         # Only ever ScrollLock and Pause, to arm and release the harness's send barrier, and Escape,
         # to close a dropdown whose choices were read (gateway.py).
         "browser_press_key",
+        # Only to close a message box that a page put up, so that the page can be read again.
+        "browser_handle_dialog",
     }
 )
 
@@ -61,8 +63,9 @@ SUBMIT_WORDS = re.compile(
 
 # Sites whose terms forbid automating the application itself. Discovery may
 # read their listings; the application workflow refuses to fill or submit there.
-# Indeed's job seeker terms (A.3.5) prohibit bots for Indeed Apply.
-NO_APPLY_AUTOMATION_HOSTS = frozenset({"indeed.com"})
+# Indeed's job seeker terms (A.3.5) prohibit bots for Indeed Apply. Naukri's terms (naukri.com/termsconditions, read
+# on 24 December 2026) prohibit automated tools on the whole site, and the user's account there could be closed.
+NO_APPLY_AUTOMATION_HOSTS = frozenset({"indeed.com", "naukri.com"})
 
 
 def check_apply_allowed(url: str) -> None:

@@ -11,7 +11,7 @@ import psycopg
 from app.discovery.adapters import ATS_HOSTS
 
 ALWAYS_ALLOWED = frozenset({"127.0.0.1", "localhost"})
-SUGGESTED = ("naukri.com", "indeed.com", "instahyre.com", "google.com") + ATS_HOSTS
+SUGGESTED = ATS_HOSTS
 
 
 def normalize_host(host: str) -> str:

@@ -7,7 +7,7 @@ const done = (t: TaskInfo) => t.status !== "running" && t.status !== "queued";
 export function Jobs({ onApply }: { onApply: (taskId: string) => void }) {
   const jobs = useData<Job[]>("/api/jobs");
   const resumes = useData<Doc[]>("/api/documents");
-  const [form, setForm] = useState({ site: "naukri", query: "", location: "", url: "", open_top: 5 });
+  const [form, setForm] = useState({ site: "url", query: "", location: "", url: "", open_top: 5 });
   const [taskId, setTaskId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [applyFor, setApplyFor] = useState<Job | null>(null);
@@ -49,17 +49,13 @@ export function Jobs({ onApply }: { onApply: (taskId: string) => void }) {
         <h2>Find jobs</h2>
         <div className="row">
           <select value={form.site} onChange={(e) => setForm({ ...form, site: e.target.value })}>
-            <option value="naukri">Naukri search</option><option value="indeed">Indeed search</option>
             <option value="url">A URL (job, search or careers page)</option><option value="current_page">The page open in the agent browser</option>
           </select>
-          {(form.site === "naukri" || form.site === "indeed") && <>
-            <input placeholder="query, e.g. Java backend developer" value={form.query} onChange={(e) => setForm({ ...form, query: e.target.value })} />
-            <input placeholder="location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></>}
           {form.site === "url" && <input placeholder="https://…" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} style={{ minWidth: 340 }} />}
           <label>open top <input type="number" min={0} max={15} value={form.open_top} onChange={(e) => setForm({ ...form, open_top: Number(e.target.value) })} style={{ width: 60 }} /></label>
           <button className="act" disabled={task?.status === "running"} onClick={start}>Search</button>
         </div>
-        <p className="muted">Pages are opened at a human pace with pauses. If a site asks you to sign in or shows a human check, do it yourself in the agent browser, then search again.</p>
+        <p className="muted">Naukri and Indeed don't allow programs to search or apply, so use them yourself. Pages are opened at a human pace with pauses. If a site asks you to sign in or shows a human check, do it yourself in the agent browser, then search again.</p>
         {task && <div className="banner">Search: {task.status}{result?.listings !== undefined && ` · ${result.listings} listings · ${result.seconds}s`}
           {task.error && <div className="bad">{task.error}</div>}
           {result?.needs_domain && <div>The agent hasn't been allowed on <b>{result.needs_domain}</b>.{" "}

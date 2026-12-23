@@ -107,6 +107,16 @@ class SubmitLedger:
     def attempted(self, task_id: str, nonce: str) -> bool:
         return self._path(task_id, nonce).exists()
 
+    def pressed_for(self, task_id: str) -> bool:
+        """Was send pressed for this application, under any approval? Unreadable entries count as yes."""
+        for path in self._dir.glob("*.json") if self._dir.is_dir() else ():
+            try:
+                if json.loads(path.read_text(encoding="utf-8")).get("task_id") == task_id:
+                    return True
+            except (OSError, ValueError):
+                return True
+        return False
+
     def begin(self, task_id: str, nonce: str, detail: dict[str, Any]) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
         path = self._path(task_id, nonce)
@@ -274,6 +284,23 @@ class BrowserGateway:
     # ------------------------------------------------------------------ calls
 
     async def _call(self, name: str, arguments: dict[str, Any]) -> str:
+        try:
+            return await self._call_once(name, arguments)
+        except ToolCallFailed as exc:
+            # A click of the user's can leave a file window or a message box open. The browser tool refuses every
+            # other call until it is closed, so close it (choosing nothing, agreeing to nothing) and go on.
+            said = str((exc.detail or {}).get("response", ""))
+            if "modal state" not in said or name in {"browser_file_upload", "browser_handle_dialog"}:
+                raise
+            if "File chooser" in said:
+                await self._call_once("browser_file_upload", {})
+            elif "ialog" in said and "browser_handle_dialog" in self._tools:
+                await self._call_once("browser_handle_dialog", {"accept": False})
+            else:
+                raise
+            return await self._call_once(name, arguments)
+
+    async def _call_once(self, name: str, arguments: dict[str, Any]) -> str:
         await self._gate()  # between two actions: the user may have taken control
         policy.check_tool(name)
         if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS | {policy.CLOSE_MENU_KEY}:

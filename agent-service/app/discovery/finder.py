@@ -26,7 +26,9 @@ SHOWN = 12
 LEAST_SCORE = 55.0
 PER_COMPANY = 3  # one big employer shouldn't fill the list
 # An application in one of these states doesn't stop the user from trying that job again.
-_OVER = ("cancelled", "failed", "withdrawn", "stuck")
+_OVER = ("cancelled", "failed", "withdrawn")
+# Not finished. Looking for jobs is only possible when no form is waiting, so one of these was left behind.
+UNFINISHED = ("preparing", "waiting_user", "ready_for_review", "stuck")
 
 
 def wanted_cities(conn: psycopg.Connection) -> list[str]:
@@ -48,7 +50,7 @@ def find_jobs(conn: psycopg.Connection, *, boards: list[feeds.Board] | None = No
 
     applied = {r["canonical_key"] for r in conn.execute(
         "SELECT j.canonical_key FROM applications a JOIN jobs j ON j.id = a.job_id WHERE NOT (a.status = ANY(%s))",
-        (list(_OVER),)).fetchall()}
+        ([*_OVER, *UNFINISHED],)).fetchall()}
     skipped = {r["canonical_key"] for r in conn.execute(
         "SELECT canonical_key FROM jobs WHERE skipped_at IS NOT NULL").fetchall()}
     scored, main = [], fit.main_language(ctx["items"])

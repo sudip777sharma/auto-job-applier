@@ -370,8 +370,11 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     @app.post("/api/discover")
     async def start_discovery(body: DiscoverIn) -> dict[str, str]:
-        info = actions.start_discovery(rt(), site=body.site, url=body.url, query=body.query, location=body.location,
-                                       open_top=body.open_top)
+        try:
+            info = actions.start_discovery(rt(), site=body.site, url=body.url, query=body.query, location=body.location,
+                                           open_top=body.open_top)
+        except actions.ActionError as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
         return {"task_id": info.task_id}
 
     @app.get("/api/jobs")

@@ -1,5 +1,6 @@
 """Finding jobs by itself, and filling the chosen ones one after another (app/discovery/finder.py, app/autopilot)."""
 
+import json
 import time
 
 import pytest
@@ -153,6 +154,65 @@ def test_a_human_check_before_the_form_is_left_to_the_user(env, feed):
         assert s["phase"] == "review", s["message"]
 
 
+def test_the_work_goes_on_by_itself_when_the_human_check_is_done(env, feed, monkeypatch):
+    """The first real send: the site's picture check opened a moment after the click. The app had looked too early, called it
+    unconfirmed and opened the next job, which threw the application away."""
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page, looks = form(JOBS[0]), []
+        page.elements[-1].on_click = lambda p: looks.append(0)
+        real = c.mcp.call
+
+        async def call(name, arguments):
+            if name == "browser_snapshot" and looks:
+                looks.append(1)
+                if len(looks) == 5:
+                    page.title = "Just a moment..."
+            return await real(name, arguments)
+
+        c.mcp.call = call
+        c.mcp.pages.update({JOBS[0].url: page, JOBS[1].url: form(JOBS[1])})
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        ids = {j["company"]: j["id"] for j in s["found"]["jobs"]}
+        c.post("/api/auto/fill", json={"jobs": [ids["Acme"], ids["Beta"]]})
+        wait_phase(c, "review")
+        c.post("/api/auto/reply", json={"approve": True})
+        s = wait_phase(c, "ask", "review", "failed", "done")
+        assert s["phase"] == "ask" and s["interrupt"]["questions"][0]["key"] == "human_check" and s["job"]["company"] == "Acme"
+        page.title, page.elements, page.texts = "Acme", [], ["Application submitted!"]  # the user did the check
+        end = time.time() + 15
+        while time.time() < end and c.get("/api/auto/state").json()["job"]["company"] != "Beta":
+            time.sleep(0.1)
+        s = wait_phase(c, "review")
+        assert s["job"]["company"] == "Beta" and s["results"][0]["sent"] is True, s["results"]
+        assert _sends(c) == 1
+
+
+def test_a_form_the_site_refuses_is_shown_again_with_the_reason(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0], extra=[El("textbox", "Portfolio code", "e4")])
+
+        def refused(p):
+            p.find("e4").invalid = True
+
+        page.elements[-1].on_click = refused
+        c.mcp.pages.update({JOBS[0].url: page})
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        c.post("/api/auto/fill", json={"jobs": [next(j["id"] for j in s["found"]["jobs"] if j["company"] == "Acme")]})
+        first = wait_phase(c, "review")
+        c.post("/api/auto/reply", json={"approve": True})
+        time.sleep(0.3)
+        s = wait_phase(c, "review", "ask", "failed", "done")
+        assert s["phase"] in {"review", "ask"} and s["interrupt"].get("nonce") != first["interrupt"]["nonce"], s["message"]
+        assert "Portfolio code" in json.dumps(s), "the reason is shown"
+
+
 def test_a_human_check_after_sending_never_presses_send_again(env, feed):
     with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
         ready(c, env)
@@ -187,3 +247,89 @@ def test_a_longer_list_of_companies_means_a_new_look(env, feed, monkeypatch):
     monkeypatch.setattr(feeds, "known_boards", lambda: [Board("greenhouse", str(n)) for n in range(9)])
     with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
         assert c.get("/api/auto/state").json()["phase"] == "idle"
+
+
+# ----------------------------------------------------------------- when the browser stops answering
+
+
+def _pick(c, company="Acme"):
+    c.post("/api/auto/find")
+    s = wait_phase(c, "found")
+    return next(j["id"] for j in s["found"]["jobs"] if j["company"] == company)
+
+
+def test_a_file_window_the_user_left_open_is_closed_and_the_work_goes_on(env, feed):
+    """The user pressed Attach in the agent's browser. The browser tool then refuses every call until that window is closed;
+    the run stopped with "tool_call_failed: browser_console_messages failed"."""
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        open_windows, real = ["File chooser"], c.mcp.call
+
+        async def call(name, arguments):
+            if open_windows and name == "browser_file_upload" and not arguments:
+                open_windows.pop()
+                return "### Result\\nDone"
+            if open_windows and name != "browser_navigate":
+                return (f'### Error\\nError: Tool "{name}" does not handle the modal state.\\n### Modal state\\n'
+                        f"- [{open_windows[-1]}]: can be handled by browser_file_upload")
+            return await real(name, arguments)
+
+        c.mcp.call = call
+        c.post("/api/auto/fill", json={"jobs": [_pick(c)]})
+        s = wait_phase(c, "review", "ask", "failed", "done")
+        assert s["phase"] == "review", s["message"]
+        assert not open_windows
+
+
+def test_a_run_that_breaks_says_so_plainly_and_the_job_can_be_tried_again(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        real, broken = c.mcp.call, [True]
+
+        async def call(name, arguments):
+            if broken and name == "browser_fill_form":
+                raise RuntimeError("browser_fill_form: Target page, context or browser has been closed")
+            return await real(name, arguments)
+
+        c.mcp.call = call
+        job = _pick(c)
+        c.post("/api/auto/fill", json={"jobs": [job]})
+        s = wait_phase(c, "failed", "done", "review", "ask")
+        assert s["phase"] == "failed" and "Nothing was sent" in s["message"] and "browser_" not in s["message"], s["message"]
+        assert [r["status"] for r in env[3].execute("SELECT status FROM applications").fetchall()] == ["failed"]
+        broken.clear()
+        assert _pick(c) == job, "it is listed again"
+        c.post("/api/auto/fill", json={"jobs": [job]})
+        assert wait_phase(c, "review", "ask", "failed", "done")["phase"] == "review"
+
+
+def test_a_form_left_behind_does_not_hide_its_job(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        job = _pick(c)
+        env[3].execute("INSERT INTO applications (task_id, job_id, status) VALUES ('old', %s, 'waiting_user')", (job,))
+        env[3].commit()
+        assert _pick(c) == job
+        c.post("/api/auto/fill", json={"jobs": [job]})
+        assert wait_phase(c, "review", "ask", "failed", "done")["phase"] == "review"
+        assert env[3].execute("SELECT status FROM applications WHERE task_id = 'old'").fetchone()["status"] == "withdrawn"
+
+
+def test_a_job_that_may_have_been_sent_is_never_filled_again(env, feed):
+    from app.browser.gateway import SubmitLedger
+
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        job = _pick(c)
+        env[3].execute("INSERT INTO applications (task_id, job_id, status) VALUES ('old', %s, 'ready_for_review')", (job,))
+        env[3].commit()
+        SubmitLedger(c.app.state.autopilot.rt.settings.state_dir / "submits").begin("old", "n", {})
+        c.post("/api/auto/fill", json={"jobs": [job]})
+        s = wait_phase(c, "failed", "done", "review", "ask")
+        assert s["phase"] in {"failed", "done"}, s["message"]
+        assert env[3].execute("SELECT status FROM applications WHERE task_id = 'old'").fetchone()["status"] == "submitted_unconfirmed"
+        assert _sends(c) == 0 and not [n for n, _ in c.mcp.calls if n == "browser_fill_form"]

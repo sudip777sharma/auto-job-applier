@@ -17,7 +17,19 @@ from app.rag.embed import HashingEmbedder
 from tests.conftest import PG_DSN
 from tests.docs_fixtures import RESUME_LINES, write_pdf
 from tests.fakes import El, FakeMcp, FakePage
-from tests.test_discovery import JOB1, JOB2, SEARCH, job_page, search_page
+from tests import test_discovery as listing
+from tests.test_discovery import job_page
+
+BOARD = "https://www.jobs-board.example"  # a made-up site with the listing pages of test_discovery
+SEARCH, JOB1, JOB2 = (u.replace("https://www.naukri.com", BOARD) for u in (listing.SEARCH, listing.JOB1, listing.JOB2))
+
+
+def search_page():
+    page = listing.search_page()
+    page.url = SEARCH
+    for el in page.all():
+        el.url = el.url and el.url.replace("https://www.naukri.com", BOARD)
+    return page
 
 
 @pytest.fixture
@@ -92,15 +104,13 @@ def test_profile_preferences_and_documents(client, tmp_path):
 
 def test_discovery_needs_domain_then_runs(client):
     client.put("/api/profile/facts/skills", json={"value": ["Java", "Spring Boot"]})
-    t = client.post("/api/discover", json={"site": "naukri", "query": "Java Developer", "location": "Pune",
-                                           "open_top": 2}).json()
+    t = client.post("/api/discover", json={"site": "url", "url": SEARCH, "open_top": 2}).json()
     done = wait(client, t["task_id"])
-    assert done["status"] == "needs_domain" and done["result"]["needs_domain"] == "www.naukri.com"
-    assert client.post("/api/domains", json={"host": "www.naukri.com", "status": "approved"}).json()["host"] == "naukri.com"
+    assert done["status"] == "needs_domain" and done["result"]["needs_domain"] == "www.jobs-board.example"
+    assert client.post("/api/domains", json={"host": "www.jobs-board.example", "status": "approved"}).json()["host"] == "jobs-board.example"
     import app.discovery.service as svc
     svc.Pacing.__init__.__defaults__ = (0.0, 0.0)  # no waiting in tests
-    t = client.post("/api/discover", json={"site": "naukri", "query": "Java Developer", "location": "Pune",
-                                           "open_top": 2}).json()
+    t = client.post("/api/discover", json={"site": "url", "url": SEARCH, "open_top": 2}).json()
     done = wait(client, t["task_id"])
     assert done["status"] == "done", done
     jobs = client.get("/api/jobs").json()
@@ -108,8 +118,17 @@ def test_discovery_needs_domain_then_runs(client):
     assert "Has 2 of 2 required skills" in jobs[0]["match"]["reasons"][0]
 
 
+def test_sites_that_forbid_programs_are_refused(client):
+    """Naukri's and Indeed's terms. The user's own account there is at stake."""
+    for body in ({"site": "naukri", "query": "Java"}, {"site": "indeed", "query": "Java"}, {"site": "url", "url": listing.JOB1},
+                 {"site": "url", "url": "https://in.indeed.com/viewjob?jk=1"}):
+        r = client.post("/api/discover", json=body)
+        assert r.status_code == 422 and "terms" in r.json()["detail"], body
+    assert not [n for n, _ in client.mcp.calls if n == "browser_navigate"]
+
+
 def test_apply_requires_resume_then_runs_to_review_and_tracks(client, tmp_path):
-    client.post("/api/domains", json={"host": "naukri.com", "status": "approved"})
+    client.post("/api/domains", json={"host": "jobs-board.example", "status": "approved"})
     client.put("/api/profile/facts/full_name", json={"value": "Demo Candidate"})
     job = client.post("/api/discover", json={"site": "url", "url": JOB1, "open_top": 0}).json()
     wait(client, job["task_id"])

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any, Awaitable
 from urllib.parse import urlsplit
@@ -26,9 +27,10 @@ from app.api import actions
 from app.api.runtime import Runtime
 from app.autopilot.memory import memory_for, remember
 from app.browser.domains import set_domain
+from app.browser.gateway import SubmitLedger
 from app.core import activity
 from app.discovery import boards as feeds
-from app.discovery.finder import find_jobs
+from app.discovery.finder import UNFINISHED, find_jobs
 from app.storage import repository as repo
 
 log = logging.getLogger(__name__)
@@ -42,7 +44,7 @@ WAITING = frozenset({"ask", "review"})
 LOOK_AGAIN_SECONDS = 12 * 3600
 FINISHED = {
     "submitted": "Submitted. The page confirmed it.",
-    "submitted_unconfirmed": "The button was pressed, but the page didn't confirm. Check the site before trying again.",
+    "submitted_unconfirmed": "Send was pressed, but the site didn't say it arrived. Look for a mail from them before trying again.",
     "cancelled": "Cancelled. Nothing was submitted.",
     "duplicate": "You already have an application for this job.",
     "stuck": "I couldn't finish this form. Open Details to see where it stopped.",
@@ -54,6 +56,9 @@ class FlowError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
+
+
+CHECK_LOOK_SECONDS = 3.0
 
 
 class RunStore:
@@ -99,6 +104,7 @@ class Autopilot:
         self.rt = runtime
         self.store = RunStore(runtime)
         self._work: asyncio.Task | None = None
+        self._watching: asyncio.Task | None = None  # kept so it isn't dropped half way
         self._island_seen = 0.0
         latest = self.store.latest()
         self.run_id, self.state = latest if latest else (None, idle())
@@ -187,6 +193,8 @@ class Autopilot:
             self._show(waiting)
             return
         status = (saved or {}).get("values", {}).get("status") if saved else None
+        if status not in FINISHED:
+            self._give_up(task_id)
         self._finish("failed" if status not in FINISHED else "done",
                      FINISHED.get(status or "", "The app stopped while it was working. Open Details to see where."))
 
@@ -252,7 +260,13 @@ class Autopilot:
         chosen = [{k: listed[i][k] for k in ("id", "title", "company")} for i in dict.fromkeys(job_ids) if i in listed]
         if not chosen:
             raise FlowError(422, "Choose at least one job")
+        # Only the form on the panel can be continued. An older one for these jobs that never got as far as send
+        # would refuse a new try, so it is closed.
+        ledger = SubmitLedger(self.rt.settings.state_dir / "submits")
         with self.rt.pool.connection() as c:
+            for row in c.execute("SELECT task_id FROM applications WHERE job_id = ANY(%s) AND status = ANY(%s)",
+                                 ([j["id"] for j in chosen], list(UNFINISHED))).fetchall():
+                repo.set_status(c, row["task_id"], "submitted_unconfirmed" if ledger.pressed_for(row["task_id"]) else "withdrawn")
             for row in c.execute("SELECT COALESCE(apply_url, url) AS url FROM jobs WHERE id = ANY(%s)",
                                  ([j["id"] for j in chosen],)).fetchall():
                 if host := urlsplit(row["url"]).hostname:
@@ -404,9 +418,20 @@ class Autopilot:
             self._show(task["interrupt"])
             return
         if task["status"] == "error":
-            return self._finish("failed", task["error"] or "Something went wrong.")
+            log.warning("application %s stopped: %s", self.state["task_id"], task["error"])
+            return self._finish("failed", self._give_up(self.state["task_id"], str(task["error"] or "")))
         status = (task["result"] or {}).get("status") or task["status"]
         self._finish("done", FINISHED.get(status, f"Finished: {status}"))
+
+    def _give_up(self, task_id: str, why: str = "") -> str:
+        """Close an application that stopped with an error, so that the job can be tried again; what to tell the user."""
+        sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(task_id)
+        with self.rt.pool.connection() as c:
+            repo.set_status(c, task_id, "submitted_unconfirmed" if sent else "failed")
+        if sent:
+            return "I pressed send once and then the browser stopped answering. Check your mail or the company's page before trying again"
+        technical = not why or re.search(r"\w+_\w+|###|Error:|Traceback|\bexception\b", why)
+        return "The agent's browser stopped answering in the middle. Nothing was sent. You can fill this one again" if technical else why
 
     def _type_drafts(self, waiting: dict[str, Any]) -> bool:
         """Keep the drafts written from the resume; True when they are all that was asked.
@@ -440,6 +465,29 @@ class Autopilot:
         # A Take control that arrived as the run reached this point still stands.
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
+        if asks and [q.get("key") for q in waiting["questions"]] == ["human_check"]:
+            self._watching = asyncio.get_running_loop().create_task(self._go_on_after_check(waiting))
+
+    async def _go_on_after_check(self, waiting: dict[str, Any]) -> None:
+        """The user does the site's human check in the agent's browser. Once it is gone, go on without another click."""
+        from app.discovery.adapters import GenericAdapter  # noqa: PLC0415
+
+        while True:
+            await asyncio.sleep(CHECK_LOOK_SECONDS)
+            if self.busy or self.state.get("interrupt") is not waiting or self.state["phase"] != "ask" or self.state.get("control"):
+                return
+            if (gw := self._gateway()) is None:
+                return
+            try:
+                check = GenericAdapter().detect_blocker(await gw.snapshot())
+            except Exception as exc:  # the page is changing, or the user is in the middle of it
+                log.info("couldn't look at the human check: %s", exc)
+                continue
+            finally:
+                activity.rest()
+            if (check is None or check.kind != "challenge") and self.state.get("interrupt") is waiting and not self.busy:
+                self.reply(answers={})
+                return
 
     def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
               approve: bool | None = None, edits: dict[str, str] | None = None,
