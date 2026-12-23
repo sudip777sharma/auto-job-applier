@@ -124,6 +124,25 @@ def test_the_list_is_kept_for_the_next_start(env, feed):
         assert c.get("/api/auto/state").json()["phase"] == "found"
 
 
+def test_a_list_that_is_done_with_is_not_shown_again_at_the_next_start(env, feed):
+    """24 December: after a restart the app said "None fits you right now", because all 12 jobs on the old list were done."""
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.mcp.pages.update({JOBS[0].url: form(JOBS[0])})
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        for j in s["found"]["jobs"]:
+            if j["company"] != "Acme":
+                c.post("/api/auto/skip", json={"job": j["id"]})
+        c.post("/api/auto/fill", json={"jobs": [next(j["id"] for j in s["found"]["jobs"] if j["company"] == "Acme")]})
+        assert wait_phase(c, "review", "failed", "done")["phase"] == "review"
+        c.post("/api/auto/reply", json={"approve": False})
+        assert wait_phase(c, "done", "failed")["found"]["jobs"] == []
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        s = c.get("/api/auto/state").json()
+        assert s["phase"] == "idle" and "None fits" not in s["message"], "so the app looks again by itself"
+
+
 # ----------------------------------------------------------------- a human check is the user's
 
 
@@ -190,6 +209,99 @@ def test_the_work_goes_on_by_itself_when_the_human_check_is_done(env, feed, monk
         s = wait_phase(c, "review")
         assert s["job"]["company"] == "Beta" and s["results"][0]["sent"] is True, s["results"]
         assert _sends(c) == 1
+
+
+def _send_first(c, page, *, others=()):
+    """Fill Acme's form (and the others after it) up to the press that sends; ``page`` is what Acme's site shows."""
+    c.mcp.pages.update({JOBS[0].url: page, **{j.url: form(j) for j in others}})
+    c.post("/api/auto/find")
+    s = wait_phase(c, "found")
+    ids = {j["company"]: j["id"] for j in s["found"]["jobs"]}
+    c.post("/api/auto/fill", json={"jobs": [ids["Acme"], *(ids[j.company] for j in others)]})
+    assert wait_phase(c, "review", "failed", "done")["phase"] == "review"
+    c.post("/api/auto/reply", json={"approve": True})
+    return wait_phase(c, "ask", "review", "failed", "done")
+
+
+def _until_job(c, company):
+    end = time.time() + 20
+    while time.time() < end and (c.get("/api/auto/state").json()["job"] or {}).get("company") != company:
+        time.sleep(0.05)
+    return wait_phase(c, "review", "ask", "failed", "done")
+
+
+def test_a_code_the_site_mails_keeps_the_form_until_it_arrived(env, feed, monkeypatch):
+    """24 December, Capco: the site asked for the code from the user's mail. The app waited 40 seconds and opened the next
+    job while the user was typing it, so the application was lost."""
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+
+        def asks_for_a_code(p):
+            p.texts = [*p.texts, "Security code", "A verification code was sent to test@example.com. Enter the 8-character code to confirm you're a human."]
+            p.elements.insert(-1, El("textbox", "Security code", "e30"))
+
+        page.elements[-1].on_click = asks_for_a_code
+        s = _send_first(c, page, others=[JOBS[1]])
+        [q] = s["interrupt"]["questions"]
+        assert s["phase"] == "ask" and q["key"] == "site_code" and "mailed you a code" in q["reason"], (s["phase"], s["message"])
+        assert s["steps"][-1]["text"] == "Waiting for the code from your mail" and "memory" in q and q["memory"] is None
+        time.sleep(1.0)
+        assert c.get("/api/auto/state").json()["job"]["company"] == "Acme", "it stays on this form for as long as the user needs"
+        assert not [a for n, a in c.mcp.calls if n == "browser_fill_form" and "e30" in json.dumps(a)], "the app never types the code"
+        page.texts, page.elements = ["Thank you for applying. Your application has been received."], []  # typed and sent by the user
+        s = _until_job(c, "Beta")
+        assert s["job"]["company"] == "Beta" and s["results"][0]["sent"] is True, s["results"]
+        assert _sends(c) == 1, "the app pressed send once"
+
+
+def test_skipping_while_the_site_waits_for_the_code_says_it_was_not_sent(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+        page.elements[-1].on_click = lambda p: p.texts.append("We sent a security code to your email. Enter the code to submit.")
+        assert _send_first(c, page)["interrupt"]["questions"][0]["key"] == "site_code"
+        c.post("/api/auto/skip", json={})
+        s = wait_phase(c, "done", "failed")
+        assert "wasn't sent" in s["message"] and s["results"][0]["sent"] is False
+        assert _pick(c), "it is listed again, so it can be sent properly"
+
+
+@pytest.mark.parametrize("answer, sent, status", [("Yes", True, "submitted"), ("No", False, "failed")])
+def test_when_the_site_says_nothing_the_user_is_asked_before_the_next_job(env, feed, monkeypatch, answer, sent, status):
+    from app.workflow import application_graph
+
+    monkeypatch.setattr(application_graph, "SEND_LOOKS", 3)
+    monkeypatch.setattr(application_graph, "SEND_PAUSE", 0.01)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+        page.elements[-1].on_click = lambda p: p.texts.append("Oops! Something went wrong on our side.")
+        s = _send_first(c, page, others=[JOBS[1]])
+        [q] = s["interrupt"]["questions"]
+        assert s["phase"] == "ask" and q["key"] == "after_send" and "Something went wrong on our side" in q["reason"], s["message"]
+        assert q["options"] == ["Yes", "No"] and q["memory"] is None
+        c.post("/api/auto/reply", json={"answers": {q["ref"]: answer}})
+        s = _until_job(c, "Beta")
+        assert s["results"][0]["sent"] is sent, s["results"]
+        assert env[3].execute("SELECT status FROM applications ORDER BY id LIMIT 1").fetchone()["status"] == status
+        assert _sends(c) == 1
+
+
+@pytest.mark.parametrize("said", ["There was an error verifying your application. Please try again.",
+                                  "We couldn't submit your application. Your application submission was flagged as possible spam."])
+def test_a_site_that_refuses_the_app_s_browser_is_said_as_that(env, feed, said):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = form(JOBS[0])
+        page.elements[-1].on_click = lambda p: p.texts.append(said)
+        s = _send_first(c, page, others=[JOBS[1]])
+        s = _until_job(c, "Beta")
+        assert s["results"][0]["sent"] is False and "doesn't take applications from the app's browser" in s["results"][0]["message"], s["results"]
+        assert env[3].execute("SELECT status FROM applications ORDER BY id LIMIT 1").fetchone()["status"] == "failed"
 
 
 def test_a_form_the_site_refuses_is_shown_again_with_the_reason(env, feed):
@@ -346,6 +458,7 @@ def test_two_forms_stopped_by_the_app_end_the_round_and_the_rest_stays_listed(en
         assert "browser_" not in s["message"] and "Nothing was sent" in s["message"]
         assert [(r["company"], r["sent"], r["fault"]) for r in s["results"]] == [("Acme", False, True), ("Beta", False, True)]
         assert len(tried) == 4, "two tries for each of the two forms, none for the third"
+        assert {j["id"] for j in s["found"]["jobs"]} == set(jobs.values()), "a fault of the app takes no job off the list"
         c.post("/api/auto/find")
         again = wait_phase(c, "found", "failed", "done")
         assert set(jobs.values()) == {j["id"] for j in again["found"]["jobs"]}, "all three can be filled later"

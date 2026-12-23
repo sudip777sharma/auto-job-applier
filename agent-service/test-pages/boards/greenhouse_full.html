@@ -38,6 +38,11 @@ const LISTS = { country: ["Afghanistan +93", "India +91", "British Indian Ocean 
   veteran: ["Yes, I am a veteran", "No, I am not a veteran", "I don't wish to answer"] };
 const CITIES = { bangalore: ["Bangalore, Karnataka, India", "Bangalore, Tamil Nadu, India", "Bangalore (East), Karnataka, India", "Bangalore (South), Karnataka, India"],
   bengaluru: ["Bengaluru, Karnataka, India"], pune: ["Pune, Maharashtra, India", "Pune Cantonment, Maharashtra, India"] };
+LISTS.prefer = ["Hyderabad", "Bengaluru", "Pune", "Others"]; LISTS.boot = ["0-3yrs", "3yrs+"];
+const how = new URLSearchParams(location.search);
+// ?ask=1: two of the questions Capco's form added on 24 Dec 2026. ?code=1: the site mails a code after send, as Greenhouse does when its bot check isn't sure.
+if (how.get("ask")) document.querySelector("#submit").insertAdjacentHTML("beforebegin", `<div class="f select" data-id="prefer" data-label="What is your preferred location?" data-required="1"></div>
+  <div class="f select" data-id="boot" data-label="How many years of experience you have in Micro-services/ Spring Boot?" data-required="1"></div>`);
 window.got = {};
 for (const box of document.querySelectorAll(".select")) {
   const { id, label, required, search, multi } = box.dataset;
@@ -66,5 +71,11 @@ document.querySelector("#resume").onchange = (e) => { const name = e.target.file
   setTimeout(() => { got.resume = name; document.querySelector("#file").textContent = name; }, 900); };
 window.presses = 0;
 document.querySelector("#submit").onclick = () => { window.presses++; window.sent = { ...got, consent: document.querySelector("#consent").checked, knows: document.querySelector("#knows").value };
-  if (!got.notice || !document.querySelector("#consent").checked) return; document.body.innerHTML = "<h1>Thank you for applying</h1>"; };
+  if (!got.notice || !document.querySelector("#consent").checked) return;
+  if (how.get("code") && !document.querySelector("#security-input-0")) {
+    document.querySelector("#submit").insertAdjacentHTML("beforebegin", `<fieldset id="email-verification"><legend>Security code</legend><p>A verification code was sent to demo@example.com. To submit your application,
+      enter the 8-character code to confirm you're a human.</p><div>${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<input type="text" maxlength="1" id="security-input-${i}" aria-label="Security code character ${i + 1}">`).join("")}</div></fieldset>`);
+    return; }
+  if (how.get("code") && [...document.querySelectorAll("[id^=security-input]")].map((x) => x.value).join("") !== "K7Q2M9XA") return;
+  document.body.innerHTML = "<h1>Thank you for applying</h1><p>Your application has been received.</p>"; };
 </script></body></html>

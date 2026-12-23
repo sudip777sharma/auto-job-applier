@@ -1380,7 +1380,7 @@ null
 "Yes",
 "No"
 ],
-null
+"employed_now"
 ],
 [
 "What is current/ last payroll company name?",
@@ -1417,7 +1417,7 @@ null
 "What is your Current CTC (Fixed and Var)?",
 "Capco",
 [],
-null
+"current_ctc"
 ],
 [
 "If you are serving notice, please mention official last working day.",

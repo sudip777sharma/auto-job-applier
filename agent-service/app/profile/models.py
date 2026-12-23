@@ -89,14 +89,21 @@ _BARE_HOST = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/
 _NUMERIC = {"total_experience_years": (0, 60), "notice_period_days": (0, 365), "graduation_year": (1950, 2100)}
 
 
+_NO_NAMES = frozenset({"linkedin", "github", "none", "nil", "null", "yes", "not-applicable", "profile", "link", "url", "same", "nope", "resume"})
+_PROFILE_PAGES = {"linkedin_url": "https://www.linkedin.com/in/", "github_url": "https://github.com/"}
+
+
 def with_scheme(key: "FactKey", value: object) -> object:
     """``linkedin.com/in/name`` is a web address the user typed without ``https://``: add it.
 
     Only a bare host (with an optional path) gets the scheme; anything else is left for
     ``shape_problem`` to refuse, so "my linkedin" or "ftp://x" are still not web addresses.
+    A LinkedIn or GitHub name typed by itself ("sudip777") becomes the address of that profile.
     """
     if key.value.endswith("_url") and isinstance(value, str):
         text = value.strip()
+        if (home := _PROFILE_PAGES.get(key.value)) and re.fullmatch(r"@?[A-Za-z0-9][A-Za-z0-9-]{1,98}[A-Za-z0-9]", text) and text.lower() not in _NO_NAMES:
+            return home + text.lstrip("@")
         if text.startswith("//"):
             text = text[2:]
         if "://" not in text and _BARE_HOST.match(text):

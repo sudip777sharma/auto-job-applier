@@ -198,7 +198,7 @@ _STATUS_FROM_WORKFLOW = {
     # Waiting for the user, not failed: a Next the agent wouldn't press, a send the barrier stopped,
     # a page that didn't load, the user taking control. And work in progress after those.
     "next_refused": "waiting_user", "send_blocked": "waiting_user", "page_not_loaded": "waiting_user",
-    "closed": "failed", "human_check": "waiting_user", "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
+    "closed": "failed", "human_check": "waiting_user", "site_code": "waiting_user", "site_unclear": "waiting_user", "refused_by_site": "failed", "not_sent": "failed", "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
 }
 TRACKER_STATUSES = frozenset({
     "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",

@@ -245,10 +245,25 @@ def _moving(f: FormField, profile: CandidateProfile) -> CandidateFact | None:
     return None if named else said
 
 
+def _best_places(fact: CandidateFact, f: FormField, job: JobContext) -> CandidateFact:
+    """The user's cities for this job: the one the job is in comes first, and alone where the form takes a single answer in words."""
+    if not isinstance(fact.value, list):
+        return fact
+    here = [x for x in fact.value if mentions(job.place, x) or any(same_place(n, x) for n in places_in(f.label))]
+    first = here[:1] if here and not f.is_choice else [*here, *(x for x in fact.value if x not in here)]
+    if f.role in {"combobox", "listbox"} and not f.options:
+        first = first[:1] if not here else here[:1]  # typed into the box if its list has to be searched
+    return fact.model_copy(update={"value": first})
+
+
 def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile, *, code_beside: bool = False,
                  job: JobContext = JobContext()) -> Decision:
     assert c.key is not None
     fact = _moving(f, profile) if c.key is FactKey.WILLING_TO_RELOCATE else _fact_for(c.key, profile)
+    every = fact
+    if fact is not None and c.key is FactKey.PREFERRED_LOCATIONS:
+        fact = _best_places(fact, f, job)
+        every = _best_places(fact.model_copy(update={"value": every.value}), FormField(**{**{k: getattr(f, k) for k in f.__slots__}, "role": "combobox", "options": ("",)}), job)
     if fact is None:
         status = profile.get(c.key)
         why = "no verified value" if status is None else f"value is {status.status.value}, not verified"
@@ -280,7 +295,7 @@ def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile, *, 
             return Decision(f, c, Outcome.NEEDS_USER, f"numeric field but value is {text!r}")
         value = text
 
-    action = FillAction(f.ref, f.label, field_type, value, c.key, fact.source, choose=_chooser(fact, profile))
+    action = FillAction(f.ref, f.label, field_type, value, c.key, fact.source, choose=_chooser(every, profile))
     current = (f.value or f.display) if field_type != "checkbox" else ("true" if f.checked is True else "false")
     if _values_equal(current, value):
         return Decision(f, c, Outcome.ALREADY_CORRECT, "field already holds the verified value", action)
@@ -341,6 +356,9 @@ def _decide_from_job(f: FormField, c: Classification, profile: CandidateProfile,
                 return ask
             been = any(_same_company(job.company, e) for e in job.employers)
             return ask if been else _says("No", f, c, "not among the companies on your resume")
+        case Ask.EMPLOYED:
+            company = profile.fillable(FactKey.CURRENT_COMPANY)
+            return _says("Yes", f, c, f"you work at {company.value}") if company else ask
         case Ask.BASED_IN:
             if city is None:
                 return ask

@@ -248,6 +248,9 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
         <span className="soft">{sentence(q.reason)}</span></div>)}{foot}</div>;
 
   const q = screen[0];
+  if (q.key === "site_code")  // typed on the site's own page, by the user; the app goes on by itself when the site says it arrived
+    return <div className="ask">{head}<label className="what">{name(q)}</label><p>{q.reason}.</p>
+      <div className="row"><button className="other" disabled={busy} onClick={next}>It's done, look now</button></div></div>;
   if (q.outcome === "user_only" || q.outcome === "upload")
     return <div className="ask">{head}<label className="what">{name(q)}</label>
       <p>{q.outcome === "upload" ? q.reason : `${again}${q.reason}. Take control to do it in the agent's browser, then press Resume, or do it there and press Continue.`}</p>{foot}</div>;

@@ -49,6 +49,14 @@ FINISHED = {
     "duplicate": "You already have an application for this job.",
     "stuck": "I couldn't finish this form. Open Details to see where it stopped.",
     "closed": "That job is closed. Nothing was filled in.",
+    "refused_by_site": "This site doesn't take applications from the app's browser, so this one wasn't sent.",
+    "not_sent": "You said it didn't go through. It stays on your list, so you can try it again.",
+}
+# Skipped after send was pressed: what that means for this application, by what the site was waiting for.
+SKIPPED_AFTER_SEND = {
+    "site_code": "Skipped. It wasn't sent, because the site was still waiting for the code from your mail.",
+    "human_check": "Skipped. It wasn't sent, because the site's check wasn't done.",
+    "after_send": "Skipped. Send was pressed once and the site didn't say it arrived. Look for a mail from them before trying again.",
 }
 
 
@@ -114,7 +122,8 @@ class Autopilot:
         self.run_id, self.state = latest if latest else (None, idle())
         if self.state["phase"] not in {"working", "ask", "review"}:
             self.run_id, self.state = None, idle()  # yesterday's result isn't news after a restart
-            if (found := self.store.last_found()) and time.time() - found["at"] < LOOK_AGAIN_SECONDS and \
+            # The last list is shown again only while there is something on it. Otherwise the app looks again (look_at_start).
+            if (found := self.store.last_found()) and found.get("jobs") and time.time() - found["at"] < LOOK_AGAIN_SECONDS and \
                     found.get("boards") == len(feeds.known_boards()):  # an update can bring more companies
                 self.state.update(phase="found", found=found, message=self._found_line(found))
         self.state = {**idle(), **self.state}
@@ -314,8 +323,15 @@ class Autopilot:
         """A fault stopped two forms in a row. The rest is left as it is, so it can be filled once this is fixed."""
         left = len(self.state["queue"])
         self.state.update(results=[*self.state["results"], self._result()], filling=None, queue=[])
+        self._drop_handled()
         self._finish("failed", "A fault in the app, not at the companies, stopped two forms in a row. Nothing was sent for them. "
                      + (f"I haven't touched the other {left}. " if left else "") + "Close the app and start it again, then fill them once more")
+
+    def _drop_handled(self) -> None:
+        """Take this round's jobs off the list, except those that only a fault of the app stopped."""
+        over = {r["id"] for r in self.state["results"] if not r.get("fault")}
+        if found := self.state.get("found"):
+            self.state["found"] = {**found, "jobs": [j for j in found["jobs"] if j["id"] not in over]}
 
     def _next_job(self) -> dict[str, Any] | None:
         """Note how the job that just ended went, and make the next one current. None when all are done."""
@@ -325,9 +341,7 @@ class Autopilot:
         if not s["queue"]:
             sent = sum(r["sent"] for r in results)
             s.update(filling=None, results=results)
-            left = [j for j in (s.get("found") or {}).get("jobs") or [] if j["id"] not in {r["id"] for r in results}]
-            if s.get("found"):
-                s["found"] = {**s["found"], "jobs": left}
+            self._drop_handled()
             if len(results) > 1:
                 self._finish("done", f"All {len(results)} are done: {sent} sent, {len(results) - sent} not sent")
             else:
@@ -353,9 +367,11 @@ class Autopilot:
         """Leave the form that is waiting. Nothing is sent; the next chosen job starts."""
         if self.busy or self.state["phase"] not in WAITING:
             raise FlowError(409, "No form is waiting for you")
+        asked = [q.get("key") for q in (self.state.get("interrupt") or {}).get("questions") or []]
+        sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(self.state["task_id"])
         with self.rt.pool.connection() as c:
-            repo.set_status(c, self.state["task_id"], "withdrawn")
-        self._finish("done", "Skipped. Nothing was sent.")
+            repo.set_status(c, self.state["task_id"], "submitted_unconfirmed" if sent and asked == ["after_send"] else "withdrawn")
+        self._finish("done", SKIPPED_AFTER_SEND.get(asked[0], FINISHED["submitted_unconfirmed"]) if sent and len(asked) == 1 else "Skipped. Nothing was sent.")
         if self.state.get("filling"):
             self._launch(asyncio.sleep(0))
 
@@ -504,16 +520,21 @@ class Autopilot:
                          for q in waiting.get("questions") or [] if q["ref"] not in drafts]
             waiting = {**waiting, "questions": questions}
         activity.rest()
-        self._step("Waiting for your answers" if asks else "Waiting for your approval")
+        keys = [q.get("key") for q in waiting.get("questions") or []]
+        self._step("Waiting for the code from your mail" if keys == ["site_code"] else "Waiting for your answers" if asks else "Waiting for your approval")
         # A Take control that arrived as the run reached this point still stands.
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
-        if asks and [q.get("key") for q in waiting["questions"]] == ["human_check"]:
-            self._watching = asyncio.get_running_loop().create_task(self._go_on_after_check(waiting))
+        if asks and len(keys) == 1 and keys[0] in {"human_check", "site_code", "after_send"}:
+            self._watching = asyncio.get_running_loop().create_task(self._go_on_after_check(waiting, keys[0]))
 
-    async def _go_on_after_check(self, waiting: dict[str, Any]) -> None:
-        """The user does the site's human check in the agent's browser. Once it is gone, go on without another click."""
+    async def _go_on_after_check(self, waiting: dict[str, Any], key: str) -> None:
+        """The user does the site's human check, or types the code it mailed, in the agent's browser. Once the check is
+        gone, or the site says that the application arrived, go on without another click."""
         from app.discovery.adapters import GenericAdapter  # noqa: PLC0415
+        from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
+
+        form = self.state.get("url") or ""
 
         while True:
             await asyncio.sleep(CHECK_LOOK_SECONDS)
@@ -522,13 +543,15 @@ class Autopilot:
             if (gw := self._gateway()) is None:
                 return
             try:
-                check = GenericAdapter().detect_blocker(await gw.snapshot())
+                page = await gw.snapshot()
             except Exception as exc:  # the page is changing, or the user is in the middle of it
-                log.info("couldn't look at the human check: %s", exc)
+                log.info("couldn't look at what the site is waiting for: %s", exc)
                 continue
             finally:
                 activity.rest()
-            if (check is None or check.kind != "challenge") and self.state.get("interrupt") is waiting and not self.busy:
+            check = GenericAdapter().detect_blocker(page)
+            over = says_it_arrived(page, form) or (key == "human_check" and (check is None or check.kind != "challenge"))
+            if over and self.state.get("interrupt") is waiting and not self.busy:
                 self.reply(answers={})
                 return
 

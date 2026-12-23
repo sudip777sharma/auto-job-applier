@@ -59,6 +59,8 @@ def _field(question: dict[str, Any]) -> FormField:
 def memory_for(question: dict[str, Any]) -> Memory | None:
     """Where an answer to this question can be kept; None when it must never be stored."""
     label = question.get("label") or ""
+    if question.get("key") in {"after_send", "site_code", "human_check"}:
+        return None  # about this one application, not about the user
     if question.get("outcome") in NEVER_KEPT or question.get("kind") in {"credential", "declaration"} or not label.strip():
         return None
     if question.get("outcome") == "user_only" and question.get("kind") != "personal":

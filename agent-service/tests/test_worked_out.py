@@ -1,0 +1,148 @@
+"""What the app works out by itself instead of asking: years from the resume's dates, the right city of a list, and more.
+
+From the night of 24 December 2026, when Capco's form asked the user twelve questions and he said seven of them should
+have been known."""
+
+from datetime import date
+
+import pytest
+
+from app.autopilot.memory import memory_for, remember
+from app.browser.snapshot import FormField
+from app.forms.planner import JobContext, Outcome, build_plan
+from app.forms.topics import Ask, subject
+from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactStatus, with_scheme
+from app.profile.store import ProfileItem, save_item
+from app.profile.years import years_answer
+from app.storage.repository import load_profile
+
+TODAY = date(2026, 12, 24)
+WORK = [
+    {"kind": "experience", "title": "Engineer", "organization": "Initech", "start_date": "2024-08-01", "is_current": True,
+     "description": "- Developed RESTful APIs using Java, Spring Boot and MySQL across microservices.\n- Built a React dashboard on AWS Lambda.", "skills": ["Java", "Spring Boot", "MySQL"]},
+    {"kind": "project", "title": "Interviewer", "start_date": "2023-08-01", "end_date": "2024-07-31", "description": "- Full-stack platform: React in front, Node.js and Flask behind.", "skills": ["React", "Node.js", "Flask"]},
+    {"kind": "project", "title": "An agent", "description": "Python and LLMs", "skills": ["Python"]},
+]
+
+
+def years(question, options=(), total=3.4, **k):
+    got = years_answer(WORK, question, options, total=total, today=TODAY, **k)
+    return got[0] if got else None
+
+
+@pytest.mark.parametrize("question, options, expected", [
+    ("How many years of experience as Full stack developer?", (), "3.4"),
+    ("How many years of experience you have in Java development?", (), "2.4"),
+    ("How many years of experience you have in Micro-services/ Spring Boot?", ("0-3yrs", "3yrs+"), "0-3yrs"),
+    ("How many years of experience you have in front end development?", ("0-1yr", "1-2yrs", "2yrs+"), "2yrs+"),
+    ("How many years of professional experience do you have with React?", (), "2.4"),          # the project isn't paid work
+    ("Do you have 2+ years of experience in Java?", ("Yes", "No"), "Yes"),
+    ("Do you have at least 5 years of experience with Java?", ("Yes", "No"), None),            # a No is only the user's to say
+    ("How many years of Kafka experience do you have?", (), None),                             # not in any dated entry
+    ("Years of experience in Python", (), None),                                               # only in a project without dates
+    ("How many years of experience do you have leading teams?", (), None),
+    ("Total years of experience", (), None),                                                   # a saved fact, not this
+    ("How many years of relevant experience do you have?", (), None),
+    ("Rate your Java experience", ("Basic", "Advanced"), None),
+    ("Do you have experience in Java?", ("Yes", "No"), None),
+])
+def test_years_come_from_the_dates_in_the_resume(question, options, expected):
+    assert years(question, options) == expected
+
+
+def test_years_never_go_over_what_the_user_says_in_total_and_overlaps_count_once():
+    assert years("How many years of React experience do you have?", total=3) == "3"
+    assert years("How many years of React experience do you have?", total=2.4) == "2.4", "a total without the project leaves it out"
+    twice = [*WORK, {**WORK[0], "organization": "Umbrella", "start_date": "2025-01-01", "end_date": "2025-12-31", "is_current": False}]
+    assert years_answer(twice, "Years of Java experience", total=None, today=TODAY)[0] == "2.4"
+    assert years("How many years of Java experience?", whole=True) == "2", "a number box takes whole years"
+    assert "Initech since August 2024" in years_answer(WORK, "Years of Java experience", total=3.4, today=TODAY)[1]
+
+
+def test_questions_the_first_real_forms_asked_again():
+    assert subject("What is your Current CTC (Fixed and Var)?") is FactKey.CURRENT_CTC
+    assert subject("What is your current fixed CTC?") is None, "only a part of it is another question"
+    for q in ("Are you currently working?", "Are you currently employed?", "Currently working?"):
+        assert subject(q) is Ask.EMPLOYED, q
+    for q in ("Are you currently working at Acme?", "Are you currently working in Java?", "Are you currently employed by a competitor?"):
+        assert subject(q, company="Acme") is not Ask.EMPLOYED, q
+
+
+@pytest.mark.parametrize("typed, kept", [("sudip777", "https://www.linkedin.com/in/sudip777"), ("www.linkedin.com/in/x-y", "https://www.linkedin.com/in/x-y"),
+                                         ("https://www.linkedin.com/in/x", "https://www.linkedin.com/in/x"), ("my linkedin", "my linkedin"), ("-", "-")])
+def test_a_bare_linkedin_name_becomes_its_address(typed, kept):
+    assert with_scheme(FactKey.LINKEDIN_URL, typed) == kept
+
+
+def _profile(**facts):
+    return CandidateProfile.from_facts([CandidateFact(key=FactKey(k), value=v, status=FactStatus.VERIFIED, source="user:synthetic") for k, v in facts.items()])
+
+
+def _field(label, role="combobox", options=()):
+    return FormField("e1", role, label, None, None, None, False, True, False, options=options)
+
+
+CITIES = ["Bangalore", "Pune", "Hyderabad"]
+
+
+@pytest.mark.parametrize("place, offered, picked", [
+    ("India - Pune", ("Bengaluru", "Pune", "Gurugram"), "Pune"),       # the job is there
+    ("Bengaluru, India", ("Hyderabad", "Bengaluru", "Other"), "Bengaluru"),
+    ("India", ("Pune", "Hyderabad"), "Pune"),                          # the user's own order
+    ("India - Chennai", ("Chennai", "Mumbai"), None),
+])
+def test_one_city_of_the_user_s_list_goes_into_a_list_that_takes_one(place, offered, picked):
+    me, job = _profile(preferred_locations=CITIES), JobContext(company="Acme", place=place)
+    known = build_plan([_field("What is your preferred location?", options=offered)], me, None, job).decisions[0]
+    assert (known.action.value if known.action else None) == picked
+    # The same list before it was opened: one city is typed if it has to be searched, and all of them may be chosen from it.
+    unread = build_plan([_field("What is your preferred location?")], me, None, job).decisions[0]
+    assert "," not in unread.action.value and unread.action.choose(offered) == picked
+
+
+def test_a_city_given_for_one_form_does_not_replace_the_list(pg):
+    from app.storage.repository import save_fact
+
+    save_fact(pg, CandidateFact(key=FactKey.PREFERRED_LOCATIONS, value=CITIES, status=FactStatus.VERIFIED, source="user:synthetic"))
+    q = {"ref": "e1", "label": "Location Preference", "role": "combobox", "options": ["Bengaluru", "Other"], "outcome": "verification_failed", "saved": "Bangalore, Pune, Hyderabad"}
+    assert memory_for(q).kind == "answer"
+    remember(pg, [q], {"e1": "Bengaluru"}, {"e1"}, "Acme")
+    assert load_profile(pg).get(FactKey.PREFERRED_LOCATIONS).value == CITIES
+
+
+async def test_the_form_gets_the_years_and_the_review_says_where_from(pg, tmp_path):
+    from tests.test_remembering import FIRST, form, run
+
+    for key, value in (("full_name", "Asha Rao"), ("total_experience_years", 3.4), ("current_company", "Initech"), ("preferred_locations", CITIES), ("current_ctc", "7 LPA")):
+        repo_save(pg, key, value)
+    for item in WORK:
+        save_item(pg, ProfileItem(**item, status=FactStatus.VERIFIED, source="user:synthetic"))
+    page = form(FIRST, ("How many years of experience as Full stack developer?", ()), ("How many years of experience you have in Micro-services/ Spring Boot?", ("0-3yrs", "3yrs+")),
+                ("Are you currently working?", ("Yes", "No")), ("What is your Current CTC (Fixed and Var)?", ()), ("What is your preferred location?", ("Hyderabad", "Bengaluru", "Pune")))
+    _, _, review = await run(pg, tmp_path, page, "Acme", "y1")
+    assert review["kind"] == "approve_submit", [q["label"] for q in review.get("questions", [])]
+    shown = {f["label"]: f for f in review["filled"]}
+    full, boot = shown["How many years of experience as Full stack developer?"], shown["How many years of experience you have in Micro-services/ Spring Boot?"]
+    assert full["value"] in {"3.4", "3.3"} and "Worked out from your resume: Initech since August 2024; Interviewer, August 2023 to July 2024" == full["check"]
+    assert boot["value"] == "0-3yrs" and boot["check"] and shown["Are you currently working?"]["value"] == "Yes"
+    assert shown["What is your Current CTC (Fixed and Var)?"]["value"] == "7 LPA" and shown["What is your preferred location?"]["value"] == "Bengaluru", "the job is there"
+
+
+def repo_save(pg, key, value):
+    from app.storage.repository import save_fact
+
+    save_fact(pg, CandidateFact(key=FactKey(key), value=value, status=FactStatus.VERIFIED, source="user:synthetic"))
+    pg.commit()
+
+
+def test_a_phone_country_that_shows_only_its_code_is_no_change_of_the_user_s():
+    """24 December, Celonis: after Take control the app took "+91" for the user's own choice and couldn't find it in the list."""
+    from app.workflow.application_graph import _users_changes
+
+    def box(shown):
+        return {"e1": FormField("e1", "combobox", "Country", shown, None, None, False, True, False)}
+
+    state = {"filled": [{"key": "k", "value": "India +91"}]}
+    assert _users_changes(state, box("+91"), {"e1": "k"}, {}) == {}
+    assert _users_changes(state, box("+1"), {"e1": "k"}, {}) == {"k": "+1"}
+    assert _users_changes(state, box("Nepal +977"), {"e1": "k"}, {}) == {"k": "Nepal +977"}

@@ -27,6 +27,7 @@ class Ask(StrEnum):
     PLACE_OK = "place_ok"  # "The work location is Hyderabad. Would you be comfortable working?"
     PAY = "current_and_expected_pay"
     PAY_NOTICE = "pay_and_notice"
+    EMPLOYED = "employed_now"  # "Are you currently working?", when the user's present company is known
 
 
 def plain(text: str) -> str:
@@ -92,7 +93,7 @@ def same_stance(value: str, options) -> str | None:
 _PAY = r"(?:ctc|c t c|salary|salaries|compensation|remuneration|cost to company|pay|package)"
 _WANTED = r"(?:expect\w*|desired?|require(?:d|ment|ments)?|ask(?:ing)?|looking for|preferred)"
 _NOW = r"(?:current(?:ly)?|present|existing|last(?: drawn)?|most recent|drawing)"
-_ONE_PART = (re.compile(r"\b(?:fixed|base|basic)\b"), re.compile(r"\b(?:variable|bonus|incentives?|stocks?|equity|rsus?|esops?|joining)\b"))
+_ONE_PART = (re.compile(r"\b(?:fixed|base|basic)\b"), re.compile(r"\b(?:variable|var|bonus|incentives?|stocks?|equity|rsus?|esops?|joining)\b"))
 _COMPANY_WORD = r"(?:company|companies|employer|organi[sz]ation|firm)"
 _CONDITIONAL = re.compile(r"^if (?:you (?:answered|selected|chose|said|have)|so|yes|no|other|not|any|applicable|the answer|your answer)\b")
 _ELSEWHERE = re.compile(r"\b(?:united states|u\.?s\.?a?|american?|united kingdom|u\.?k|canada|canadian|europe\w*|eu|australia|singapore|germany|ireland|netherlands|"
@@ -132,6 +133,8 @@ _IN_SOMETHING = re.compile(r"\b(?:experience|exp|experinece)\b.*?\b(?:in|with|on
                            r"\b(?:years?|yrs?) of (?!experience|exp\b|total|overall|work|professional|full time|industry|software|relevant|your)(\w.*)\bexperience\b")
 _SERVING = re.compile(r"\bserving\b.*\bnotice\b|\bnotice\b.*\bserving\b|\bserving np\b")
 _LAST_DAY = re.compile(r"\blast working (?:day|date)\b|\blwd\b")
+_WORKS_NOW = re.compile(r"^(?:are you |is the candidate )?(?:currently |presently |still )?(?:working|employed)(?: currently| now| at present| at the moment| anywhere| with any company| in (?:a|any) (?:company|organi[sz]ation))*$|"
+                        r"^(?:are you )?currently (?:a )?(?:working professional|in a job)$")
 _JOINS = re.compile(r"\bhow (?:soon|early|quickly) (?:can |could |will )?you (?:can |could |be able to )?(?:join|start)\b|\bwhen (?:can|could|would) you (?:be able to )?(?:join|start)\b|"
                     r"\b(?:available|availability) to (?:join|start)\b|\b(?:earliest|preferred|possible|expected)(?: possible)? (?:start|joining)(?:ing)? date\b|\bjoining time\b")
 
@@ -279,6 +282,8 @@ def subject(label: str, *, company: str = "", techs: bool = False) -> FactKey | 
         return key
     if key := _notice(t, whole):
         return key
+    if _WORKS_NOW.search(t):
+        return Ask.EMPLOYED
     if _CONDITIONAL.search(t) or (_OFFICIAL.search(t) and not re.search(r"\bname\b", t)):
         return None  # "If you answered yes, ...": what stands above it decides
     if key := _name(t, whole):

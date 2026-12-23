@@ -72,12 +72,14 @@ from app.forms.classifier import FieldKind, agreement, classify, normalize_label
 from app.forms.engine import fill_known_fields, fill_these, read_options, usable_fields
 from app.forms.inventory import UploadControl, hints_from_inventory, resume_controls, upload_controls, with_markers
 from app.forms.planner import FillAction, Hint, JobContext, Outcome, build_plan, section_owner, twins
+from app.forms.topics import stance
 from app.llm.client import LlmClient
 from app.llm.pick_choice import named_skills, pick_choice
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
 from app.profile.models import PERSONAL_KEYS, SENSITIVE_KEYS, CandidateProfile, FactKey, with_scheme
 from app.profile.recall import Recalled, recall
-from app.profile.store import find_approved_answer, has_approved_answer
+from app.profile.store import find_approved_answer, has_approved_answer, list_items
+from app.profile.years import years_answer
 from app.rag.embed import Embedder
 from app.rag.store import retrieve
 from app.skills import registry as skills
@@ -91,6 +93,14 @@ _CONFIRMATION = re.compile(r"\b(thank(s| you) for (applying|your (application|in
                            r"(received|got) your application|submission (was )?successful|successfully (applied|submitted))\b", re.I)
 _CONFIRMED_PAGE = re.compile(r"/(thanks|thank[-_]you|confirmation|submitted|success)/?$", re.I)
 SEND_LOOKS, SEND_PAUSE = 20, 1.0  # a site can take a while to answer, and its human check opens a moment after the click
+# After send, some sites mail a code to make sure the address is the applicant's (Greenhouse, when its bot check isn't sure).
+_CODE_ASKED = re.compile(r"\b(?:security|verification|confirmation|one[- ]time|\d+[- ](?:digit|character)) (?:code|passcode)\b|\benter (?:the|your) code\b|"
+                         r"\bcode (?:was |has been |we )?(?:just )?(?:sent|e?-?mailed)\b", re.I)
+# What a site says when it won't take an application from a browser that says it is automated: Lever, then Ashby.
+_NOT_FROM_HERE = re.compile(r"\berror verifying your application\b|\bflagged as (?:possible |potential )?spam\b|\b(?:automated|suspicious) (?:activity|submission|application)s?\b|"
+                            r"\b(?:couldn.t|could not|unable to) verify (?:that )?you(?:.re| are) (?:a )?human\b", re.I)
+AFTER_SEND = frozenset({"human_check", "site_code", "site_unclear"})  # send was pressed once, and the user is asked to finish it
+OVER_AFTER_SEND = frozenset({"submitted", "submitted_unconfirmed", "refused_by_site", "not_sent"})
 
 MAX_FILL_ROUNDS = 4
 # Where the user does what only they may do. The harness puts the "Agent browser" badge on every page there.
@@ -98,6 +108,7 @@ AGENT_WINDOW = ("the separate Chrome window this app opened for applying (not yo
                 "every page in it shows 'Agent browser' at the bottom-left")
 SUGGESTED = "your answer on an earlier form, for another company; check it is true for this one"
 AGREED = "user:agreed_on_review"
+FROM_DATES = "dates: your jobs and dated projects"  # not "picked:", so it is worked out anew next time instead of remembered
 MAX_STEPS = 10  # "Next" pages in one multi-step form
 _SEVERAL = re.compile(r"\ball that apply\b|\bselect all\b|\bcheck all\b|\bchoose all\b", re.I)
 _NEXT = re.compile(r"^(next|next step|continue|save (and|&) continue|save (and|&) next|proceed)\b", re.I)
@@ -185,6 +196,8 @@ class ApplicationState(TypedDict, total=False):
     page_heading: str | None
     review_digest: str | None
     review_nonce: str | None
+    sent_from: str  # the page's text just before send was pressed, to see what is new after it
+    site_said: str  # what the site's page said after send, when it wasn't clear or was a refusal
     handoff: dict[str, Any] | None
     after_control: bool  # the user just gave the agent's browser back: keep what they changed
     current_step: str  # path|heading of the page being filled; a learned skill is tied to it
@@ -366,8 +379,10 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
             continue  # stays on the page as the user left it, never relayed through us
         shown = (f.value or f.display or "").strip()
         key = keys.get(ref)
-        if (key and shown and not _values_same(typed_before.get(key), shown) and not _values_same(answers.get(key), shown)
-                and not _values_same((planned or {}).get(ref), shown)):  # the agent's own, from a step cut short
+        own = (typed_before.get(key), answers.get(key), (planned or {}).get(ref))  # the last: from a step cut short
+        # A phone's country list shows only "+91" once "India +91" was chosen: that is no change of the user's.
+        part = f.role in {"combobox", "listbox"} and any(o and set(re.findall(r"[+\w]+", shown.lower())) <= set(re.findall(r"[+\w]+", str(o).lower())) for o in own)
+        if key and shown and not part and not any(_values_same(o, shown) for o in own):
             taken[key] = shown
     return taken
 
@@ -382,6 +397,25 @@ def _did_not_load(after_next: bool) -> Question:
                     reason=(f"{what}. Take control: in {AGENT_WINDOW}, go back or reload the page, or open the step "
                             "you want, then press Continue. I'll read the page again and carry on from there."),
                     proposed=None)
+
+
+def says_it_arrived(snap: PageSnapshot, before: str) -> bool:
+    """Does the page say that the application was received? ``before``: the address of the form."""
+    return bool(_CONFIRMATION.search(snap.text_content()) or
+                (_path_of(snap.url) != _path_of(before) and _CONFIRMED_PAGE.search(urlsplit(snap.url or "").path)))
+
+
+def _after_send(state: "ApplicationState") -> Question:
+    """What only the user can do once send was pressed: the site's human check, the code it mailed, or saying if it arrived."""
+    if state.get("status") == "site_code":
+        return Question(ref="", key="site_code", label="Type the code from your mail", role="", options=[], outcome="user_only", kind="credential", proposed=None,
+                        reason=f"{state.get('company') or 'The site'} mailed you a code. Type it on the page in {AGENT_WINDOW} and press Submit there. "
+                               "I stay on this form and go on by myself when the site says it arrived")
+    if state.get("status") == "site_unclear":
+        said = state.get("site_said") or ""
+        return Question(ref="after_send", key="after_send", label="Did this application go through?", role="radiogroup", options=["Yes", "No"], outcome="needs_user", proposed=None,
+                        reason="I pressed send once, and the site didn't say that it arrived. " + (f"The page now says: \"{said}\"" if said else "The page looks the same as before"), tell=True)
+    return _human_check(after_submit=True)
 
 
 def _human_check(after_submit: bool = False) -> Question:
@@ -649,7 +683,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     return True
         return False
 
+    def _was_sent(state: ApplicationState) -> bool:
+        """Send was pressed for the form the user last approved."""
+        return bool(state.get("review_nonce")) and gateway.ledger.attempted(state["task_id"], state["review_nonce"])
+
     async def fill_known(state: ApplicationState) -> ApplicationState:
+        if state.get("after_control") and _was_sent(state):
+            # The user took the browser after send (for the code the site mailed, or its check) and gave it back.
+            return {**await _what_now(state), "after_control": False}
         try:
             snap = await gateway.snapshot_when_ready()
         except PageDidNotLoad:
@@ -797,6 +838,15 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         suggested: dict[str, tuple[str, str]] = {}
         remembered: set[str] = set()
         checks: dict[str, str] = {}
+        dated = [i.model_dump(mode="json") for i in list_items(svc.conn, usable_only=True)] if svc.conn is not None else []
+        said_total = profile.fillable(FactKey.TOTAL_EXPERIENCE_YEARS)
+        total = float(said_total.value) if said_total and isinstance(said_total.value, (int, float)) else None
+
+        async def _years(question: str, offered: list[str], role: str) -> tuple[str, str] | None:
+            """"How many years of Java?" from the dates in the user's profile, and which entries say so."""
+            worked = years_answer(dated, question, offered, total=total, whole=role == "spinbutton")
+            return (worked[0], f"Worked out from your resume: {worked[1]}") if worked else None
+
         if svc.conn is not None:
             for d in plan.decisions:
                 group = groups.get(d.field.ref)
@@ -808,7 +858,12 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     continue
                 found = await asyncio.to_thread(recall, svc.conn, svc.embedder, asked_as, job.company)
                 if found is None:
-                    if d.field.role == "textbox" and (names := await asyncio.to_thread(named_skills, svc.conn, asked_as, skills_known)):
+                    if d.field.role in {"textbox", "spinbutton", "combobox", "listbox"} and (worked := await _years(asked_as, list(d.field.options), d.field.role)):
+                        remembered.add(ref)
+                        checks[key] = worked[1]
+                        extra.append(FillAction(ref, d.field.label, _field_type(d.field.role), worked[0], None, FROM_DATES,
+                                                choose=(lambda names, q=asked_as: next(iter(years_answer(dated, q, names, total=total) or ()), None))))
+                    elif d.field.role == "textbox" and (names := await asyncio.to_thread(named_skills, svc.conn, asked_as, skills_known)):
                         remembered.add(ref)
                         checks[key] = "From the skills on your resume"
                         extra.append(FillAction(ref, d.field.label, "textbox", names, None, "picked: the skills on your resume"))
@@ -985,15 +1040,17 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             f = fields[ref]
             questions.append(Question(ref=ref, key=keys.get(ref, ""), label=f.label, role=f.role, options=[],
                                       outcome="needs_user", reason=why, proposed=None, tell=True))
+        kinds = {d.field.ref: d.classification.key for d in plan.decisions}
         for m in report.mismatches:
             group = groups.get(m.action.ref)
+            known = profile.fillable(key) if (key := kinds.get(m.action.ref)) else None
             offered = group.options if group else list(m.options)
             questions.append(Question(ref=group.ref if group else m.action.ref,
                                       key=group.key if group else keys.get(m.action.ref, ""), label=m.action.shown[0],
                                       role="radiogroup" if group else m.action.field_type, options=offered,
                                       outcome="verification_failed", reason=m.reason,
                                       proposed=m.action.shown[1] if not offered or m.action.shown[1] in offered else None,
-                                      saved=m.action.shown[1] if m.action.key is not None else None))
+                                      saved=str(known.value) if known else m.action.shown[1] if m.action.key is not None else None))
         if upload_problem:
             questions.append(Question(ref=controls[0].ref if controls else "", label="Resume", role="button", options=[],
                                       outcome="upload", reason=upload_problem, proposed=state.get("resume_label")))
@@ -1051,6 +1108,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                         picked[q["ref"]] = ([one], f"approved_answer:{found.id}", _why_recalled(found, q["label"], job.company))
                         continue
                     q.update(proposed=one, reason=_alike(found))
+                elif not q.get("kind") and (worked := await _years(q["label"], offered, "combobox")):
+                    picked[q["ref"]] = ([worked[0]], FROM_DATES, worked[1])
                 elif not q.get("kind"):
                     chosen = await asyncio.to_thread(pick_choice, svc.conn, svc.llm, svc.embedder, q["label"], offered, skills=skills_known,
                                                      several=bool(_SEVERAL.search(q["label"])))
@@ -1263,9 +1322,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         }
         return persist(state, update)
 
-    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "next_step", "stuck", "fill_known"]:
+    def route(state: ApplicationState) -> Literal["ask_user", "prepare_review", "next_step", "stuck", "fill_known", "after_check", "__end__"]:
         if state.get("status") == "skill_ran":
             return "fill_known"  # read the page the skill left
+        if state.get("status") in AFTER_SEND and _was_sent(state):
+            return "after_check"
+        if state.get("status") in OVER_AFTER_SEND:
+            return END
         skill = state.get("learned_skill")
         if state.get("questions") or (skill and not skill.get("decided")):
             return "stuck" if state.get("rounds", 0) >= MAX_FILL_ROUNDS else "ask_user"
@@ -1384,7 +1447,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 events.append({"kind": "skill_forgotten", "skill": skill["name"]})
             skill = None
         handoff = state.get("handoff")
-        if handoff and svc.llm is not None and svc.conn is not None:
+        if handoff and svc.llm is not None and svc.conn is not None and not _was_sent(state):  # a code or a site's check is nothing to learn
             # What the user did while they had control. Typed text, passwords and codes were never recorded
             # (the harness keeps only that a box was typed in); a submit is never part of a skill.
             actions = actions_between(parse_console(await gateway.console()), int(handoff.get("started_ms", 0)),
@@ -1527,6 +1590,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                                                            "check the employer's site or mail before trying again")})
         approval = Approval(task_id=task_id, page_url=state.get("page_url"), target_ref=state["submit_ref"],
                             digest=state.get("review_digest") or "", nonce=nonce)
+        state = {**state, "sent_from": (await gateway.snapshot()).text_content()[:30000]}
         try:
             await gateway.submit(state["submit_ref"], state.get("submit_label") or "Submit", approval)
         except PageChangedSinceReview as exc:
@@ -1537,20 +1601,31 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             return persist(state, {"status": "submitted_unconfirmed",
                                    "events": _event(state, "submit_attempt_found",
                                                     reason="a submit click was already attempted for this approval")})
+        return {"sent_from": state["sent_from"], **await _what_now(state)}
+
+    async def _what_now(state: ApplicationState) -> ApplicationState:
+        """After send, or after the user did something on the page: what the site says, and what follows from it.
+        Send is never pressed again for this approval, and a form that may still need the user is never left."""
         said, after, why = await _site_answer(state)
-        if said == "human_check":
-            # The site wants a human check before it takes the application. The send button is not pressed again.
-            return persist(state, {"status": "human_check", "events": _event(state, "human_check", after_submit=True)})
+        if said in {"human_check", "code", "unclear"}:
+            status = {"human_check": "human_check", "code": "site_code", "unclear": "site_unclear"}[said]
+            await gateway.bring_to_front()
+            return persist(state, {"status": status, "site_said": why, "events": _event(state, status, after_submit=True, page=why)})
+        if said == "not_from_here":
+            return persist(state, {"status": "refused_by_site", "site_said": why, "events": _event(state, "refused_by_site", page=why)})
         if said == "refused":
             # The form is still there and says what is wrong, so nothing was sent. Fill, and ask for a new approval.
             return persist(state, {"status": "changed_since_review", "notes": [f"The site didn't take the form yet: {why}"],
                                    "events": _event(state, "site_refused_form", reason=why)})
-        return _sent(state, after, said == "confirmed")
+        return _sent(state, after, True)
 
     async def _site_answer(state: ApplicationState) -> tuple[str, PageSnapshot, str]:
-        """What the site says after send: confirmed, human_check, refused (with what is wrong) or nothing clear."""
+        """What the site says after send: confirmed, human_check, code (it mailed one), not_from_here (it doesn't take the
+        app's browser), refused (with what is wrong) or unclear; and the words that are new on the page."""
         before = state.get("page_url") or state["url"]
         after = PageSnapshot(url=before, title="", roots=[], raw="")
+        known = {" ".join(x.split()) for x in state.get("sent_from", "").splitlines()}
+        new = ""
         for look in range(SEND_LOOKS):
             if look:
                 activity.say("Waiting for the site's answer")
@@ -1560,14 +1635,20 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             except PageDidNotLoad:
                 continue
             moved = _path_of(after.url) != _path_of(before)
-            if _CONFIRMATION.search(after.text_content()) or (moved and _CONFIRMED_PAGE.search(urlsplit(after.url or "").path)):
-                return "confirmed", after, ""
+            lines = [y for x in after.text_content().splitlines() if (y := " ".join(x.split())) and y not in known and re.search(r"[^\W\d_]{2}", y)]
+            new = " / ".join(dict.fromkeys(lines))[:300]
+            if says_it_arrived(after, before):
+                return "confirmed", after, new
+            if m := _NOT_FROM_HERE.search(" ".join(lines)):
+                return "not_from_here", after, next((x for x in lines if m.group(0).lower() in x.lower()), new)[:300]
             if (check := GenericAdapter().detect_blocker(after)) and check.kind == "challenge":
                 return "human_check", after, ""
+            if _CODE_ASKED.search(" ".join(lines)):
+                return "code", after, new
             wrong = [f.label or f.group or "a box" for f in after.form_fields() if f.invalid]
             if look >= 2 and wrong and not moved:
                 return "refused", after, ", ".join(dict.fromkeys(_plain_label(w) for w in wrong))[:200]
-        return "unclear", after, ""
+        return "unclear", after, new
 
     def _sent(state: ApplicationState, after: PageSnapshot, confirmed: bool) -> ApplicationState:
         status = "submitted" if confirmed else "submitted_unconfirmed"
@@ -1585,19 +1666,19 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         return persist(state, {"status": status, "events": _event(state, status, page_url=after.url)})
 
     async def after_check(state: ApplicationState) -> ApplicationState:
-        """The user does the site's human check that came up after sending; then see what the page says."""
-        interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_human_check(after_submit=True)],
-                   "can_take_control": True, "notes": state.get("notes", [])})
-        said, after, why = await _site_answer(state)
-        if said == "human_check":
-            return {"status": "human_check"}
-        if said == "refused":
-            return persist(state, {"status": "changed_since_review", "notes": [f"The site didn't take the form yet: {why}"],
-                                   "events": _event(state, "site_refused_form", reason=why)})
-        return _sent(state, after, said == "confirmed")
+        """Send was pressed once. The user does what only they can (the site's human check, the code it mailed) or says
+        whether it went through; then see what the page says."""
+        reply = interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_after_send(state)],
+                           "can_take_control": True, "notes": state.get("notes", [])}) or {}
+        answer = stance(str((reply.get("answers") or {}).get("after_send") or "")) if state.get("status") == "site_unclear" else None
+        if answer == "yes":
+            return _sent(state, await gateway.snapshot(), True)
+        if answer == "no":
+            return persist(state, {"status": "not_sent", "events": _event(state, "not_sent", page=state.get("site_said", ""))})
+        return await _what_now(state)
 
     def after_submit(state: ApplicationState) -> Literal["fill_known", "after_check", "__end__"]:
-        if state.get("status") == "human_check":
+        if state.get("status") in AFTER_SEND:
             return "after_check"
         return "fill_known" if state.get("status") == "changed_since_review" else END
 
@@ -1622,8 +1703,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_conditional_edges("open_page", unless_paused(after_open),
                             {"fill_known": "fill_known", "duplicate": "duplicate", "paused": "paused", END: END})
     g.add_conditional_edges("fill_known", unless_paused(route),
-                            {"ask_user": "ask_user", "prepare_review": "prepare_review", "next_step": "next_step",
-                             "stuck": "stuck", "fill_known": "fill_known", "paused": "paused"})
+                            {"ask_user": "ask_user", "prepare_review": "prepare_review", "next_step": "next_step", "after_check": "after_check",
+                             "stuck": "stuck", "fill_known": "fill_known", "paused": "paused", END: END})
     g.add_conditional_edges("next_step", unless_paused(after_next),
                             {"fill_known": "fill_known", "ask_user": "ask_user", END: END, "paused": "paused"})
     g.add_edge("ask_user", "learn")

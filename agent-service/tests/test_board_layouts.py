@@ -241,6 +241,43 @@ async def test_the_form_that_asked_twelve_questions_asks_one_and_agrees_with_the
     assert shown["What is your current compensation"]["value"] == "6.5 LPA" and shown["I identify my gender as:"]["check"]
 
 
+CAPCO = dict(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="6.5 LPA", expected_ctc="10 LPA", gender="Male", transgender="No", veteran="No",
+             ethnicity="South Asian (Bangladeshi / Indian / Nepali / Pakistani)", knows_someone_there="No", preferred_locations=["Bangalore", "Pune", "Hyderabad"])
+
+
+@pytest.mark.integration
+async def test_the_site_mails_a_code_and_the_form_is_kept_until_the_user_typed_it(boards):
+    """24 Dec 2026, Capco: the app opened the next job while the user was typing the code. Then Sigmoid: he took control,
+    typed it and gave the browser back, and the app looked for a submit button on the thank-you page."""
+    type_it = """() => { [...'K7Q2M9XA'].forEach((c, i) => { document.querySelector('#security-input-' + i).value = c }); document.querySelector('#submit').click(); return 1 }"""
+
+    async def send(go, client, ask):
+        out = await go({"approve": True, "nonce": ask["nonce"]})
+        assert "__interrupt__" in out, out.get("status")
+        [q] = out["__interrupt__"][0].value["questions"]
+        assert q["key"] == "site_code" and "mailed you a code" in q["reason"], q
+        out = await go({"answers": {}})  # pressed too early: the site still wants it, so the form stays
+        assert out["__interrupt__"][0].value["questions"][0]["key"] == "site_code"
+        boxes = await client.call("browser_evaluate", {"function": "() => 'TYPED' + [...document.querySelectorAll('[id^=security-input]')].map(x => x.value).join('') + 'END'"})
+        assert "TYPEDEND" in boxes, "the app never types into the code boxes"
+        await client.call("browser_evaluate", {"function": type_it})  # the user, on the site's page
+        out = await go({"answers": {}})
+        return out["status"], [e["kind"] for e in out["events"]]
+
+    seen = {}
+    status, events = await _run(boards, "greenhouse_full.html?code=1", someone(**CAPCO), then=send, asked=seen)
+    assert status == "submitted" and events.count("site_code") >= 1
+
+
+@pytest.mark.integration
+async def test_one_of_the_user_s_cities_goes_into_a_short_list(boards):
+    """Capco's "What is your preferred location?": all three cities were typed into it, nothing matched, and it asked again and again."""
+    seen = {}
+    ANSWERS["How many years of experience you have in Micro-services/ Spring Boot?"] = "0-3yrs"
+    ask, _, page = await _run(boards, "greenhouse_full.html?ask=1", someone(**CAPCO), asked=seen)
+    assert "What is your preferred location?" not in seen and page["got"]["prefer"] == "Bengaluru", (seen.keys(), page["got"])
+
+
 @pytest.mark.integration
 async def test_a_required_box_that_stays_empty_is_asked_about(boards):
     ask, seen, page = await _run(boards, "greenhouse.html", someone(current_city="Atlantis"))

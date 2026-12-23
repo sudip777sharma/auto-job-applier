@@ -179,12 +179,15 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
         exact = [n for n in options if normalize_label(_name(n)) == wanted]
         if len(exact) == 1:
             return exact
+        if re.fullmatch(r"\+\d{1,4}", wanted) or re.fullmatch(r"\+\d{1,4}", action.value.strip()):  # a dial code by itself: "India +91"
+            return [n for n in options if action.value.strip() in _tokens(_name(n))]
         names = tuple(dict.fromkeys(x for x in map(_name, options) if x))
         if choose and names and (one := choose(names)):
             return [n for n in options if _name(n) == one][:1]
         return exact or [n for n in options if normalize_label(_name(n)).startswith(wanted)]
 
-    place = action.key in PLACES or is_place(action.value)
+    # A search through every city shows a list only for what is typed. "What is your preferred location?" is a short list.
+    place = action.key is not FactKey.PREFERRED_LOCATIONS and (action.key in PLACES or is_place(action.value))
     try:
         await gateway.click(action.ref, action.label or "dropdown")
         options = [] if place else await _open_options(gateway, wait=OPTION_READ_SECONDS)
@@ -218,8 +221,12 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
     if len(hits) != 1:
         try:  # leave the box as we found it rather than with half-typed text, and look at the whole list
             await type_in("")
-            await gateway.click(action.ref, action.label or "dropdown")
-            everything = await _open_options(gateway, wait=OPTION_READ_SECONDS)
+            everything = await _open_options(gateway, wait=0)  # emptying the box opens some lists, and a click would close them
+            for _ in range(2):
+                if everything:
+                    break
+                await gateway.click(action.ref, action.label or "dropdown")
+                everything = await _open_options(gateway, wait=OPTION_READ_SECONDS / 2)
             names = tuple(dict.fromkeys(x for x in map(_name, everything) if x))
             hits = pick(everything)
             if len(hits) != 1:
