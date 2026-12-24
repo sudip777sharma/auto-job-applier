@@ -71,7 +71,13 @@ class FlowError(Exception):
 
 
 CHECK_LOOK_SECONDS = 3.0
+LATE_SECONDS = 900.0  # after a skip, how long the page is still looked at for an application that arrives anyway
 CHROME_ASKS_SECONDS = 25.0  # a page opened in the user's Chrome asks for its form well within this, if the extension is there
+
+
+def _round_over(results: list[dict[str, Any]]) -> str:
+    sent = sum(bool(r["sent"]) for r in results)
+    return f"All {len(results)} are done: {sent} sent, {len(results) - sent} not sent"
 
 
 class RunStore:
@@ -119,6 +125,7 @@ class Autopilot:
         self.store = RunStore(runtime)
         self._work: asyncio.Task | None = None
         self._watching: asyncio.Task | None = None  # kept so it isn't dropped half way
+        self._late: asyncio.Task | None = None
         self._island_seen = 0.0
         latest = self.store.latest()
         self.run_id, self.state = latest if latest else (None, idle())
@@ -341,11 +348,10 @@ class Autopilot:
         now = s["filling"]
         results = [*s["results"], self._result()]
         if not s["queue"]:
-            sent = sum(r["sent"] for r in results)
             s.update(filling=None, results=results)
             self._drop_handled()
             if len(results) > 1:
-                self._finish("done", f"All {len(results)} are done: {sent} sent, {len(results) - sent} not sent")
+                self._finish("done", _round_over(results))
             else:
                 self._save()
             return None
@@ -374,9 +380,43 @@ class Autopilot:
         sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(self.state["task_id"])
         with self.rt.pool.connection() as c:
             repo.set_status(c, self.state["task_id"], "submitted_unconfirmed" if sent and asked == ["after_send"] else "withdrawn")
+        task, form, job = self.state["task_id"], self.state.get("url") or "", (self.state.get("filling") or {}).get("id")
         self._finish("done", SKIPPED_AFTER_SEND.get(asked[0], FINISHED["submitted_unconfirmed"]) if sent and len(asked) == 1 else "Skipped. Nothing was sent.")
+        if sent and asked != ["own_chrome"]:
+            self._late = asyncio.get_running_loop().create_task(self._arrived_after_all(task, form, job))
         if self.state.get("filling"):
             self._launch(asyncio.sleep(0))
+
+    async def _arrived_after_all(self, task_id: str, form: str, job_id: int | None) -> None:
+        """The user skipped a form whose send was pressed, and then typed the code in the page all the same: the tracker
+        and the count say so. Looks only while that page is open and the app does nothing else."""
+        from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
+
+        end = time.time() + LATE_SECONDS
+        while time.time() < end:
+            await asyncio.sleep(CHECK_LOOK_SECONDS)
+            if self.busy or self.state["phase"] in WAITING or (gw := self._gateway()) is None:
+                return
+            try:
+                page = await gw.snapshot()
+            except Exception as exc:  # the page is changing, or the user is in the middle of it
+                log.info("couldn't look at the page of the skipped form: %s", exc)
+                continue
+            finally:
+                activity.rest()
+            if urlsplit(page.url).hostname != urlsplit(form).hostname:
+                return
+            if not says_it_arrived(page, form):
+                continue
+            with self.rt.pool.connection() as c:
+                repo.set_status(c, task_id, "submitted")
+                repo.append_event(c, task_id, "arrived_after_skip", {"page": page.url})
+            if self.busy:
+                return
+            results = [{**r, "sent": True, "message": FINISHED["submitted"]} if job_id is not None and r["id"] == job_id else r for r in self.state.get("results") or []]
+            self.state.update(results=results, message=_round_over(results) if len(results) > 1 else FINISHED["submitted"])
+            self._save()
+            return
 
     # ------------------------------------------------------------ flow
 

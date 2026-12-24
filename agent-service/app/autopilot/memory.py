@@ -133,8 +133,10 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
     return out
 
 
-# Values the app chose or wrote, which the user then read on the review and sent: as good as the user's own words.
-_LEARNED = ("picked:", "generated:confirmed")
+# What the model chose or wrote, which the user then read on the review and sent: as good as the user's own words. What a
+# rule picked from the resume ("picked:") is not kept: it costs nothing to pick again, and a rule that was wrong once would
+# otherwise stay wrong for good (Node.js as the main language of a Java developer, on HackerRank's form).
+_LEARNED = ("picked by the model:", "generated:confirmed")
 
 
 def learn_from_sent(conn: psycopg.Connection, filled: list[dict[str, Any]], company: str = "") -> int:

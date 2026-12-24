@@ -48,6 +48,7 @@ class _Choice(BaseModel):
 class Picked:
     values: list[str]
     because: str
+    by_model: bool = False  # chosen by the model, so worth keeping; what a rule picks is worked out anew each time
 
 
 def about_work(question: str) -> bool:
@@ -163,4 +164,4 @@ def pick_choice(conn: psycopg.Connection, llm: LlmClient | None, embedder: Embed
     if not (1 <= said.choice <= len(options) and 1 <= said.line <= len(lines) + bool(skills)):
         return None
     because = lines[said.line - 1]["text"] if said.line <= len(lines) else "the skills on your resume"
-    return Picked([options[said.choice - 1]], because[:160])
+    return Picked([options[said.choice - 1]], because[:160], by_model=True)

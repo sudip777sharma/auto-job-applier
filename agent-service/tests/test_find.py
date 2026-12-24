@@ -288,6 +288,51 @@ def test_skipping_while_the_site_waits_for_the_code_says_it_was_not_sent(env, fe
         assert _pick(c), "it is listed again, so it can be sent properly"
 
 
+def _wants_a_code():
+    page = form(JOBS[0])
+    page.elements[-1].on_click = lambda p: p.texts.append("We sent a security code to your email. Enter the code to submit.")
+    return page
+
+
+def test_a_code_typed_after_the_skip_still_counts(env, feed, monkeypatch):
+    """24 December, Coinbase: he skipped the last form, typed the code in the page all the same, and Coinbase confirmed it.
+    The app said "9 sent" and kept the application as withdrawn."""
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        page = _wants_a_code()
+        assert _send_first(c, page)["interrupt"]["questions"][0]["key"] == "site_code"
+        c.post("/api/auto/skip", json={})
+        assert "wasn't sent" in wait_phase(c, "done", "failed")["message"]
+        page.texts, page.elements = ["Thank you for applying. Your application has been received."], []
+        end = time.time() + 10
+        while time.time() < end and "wasn't sent" in (s := c.get("/api/auto/state").json())["message"]:
+            time.sleep(0.05)
+        assert s["results"][0]["sent"] is True and s["message"] == service.FINISHED["submitted"], (s["message"], s["results"])
+        assert [r["status"] for r in env[3].execute("SELECT status FROM applications").fetchall()] == ["submitted"]
+        c.post("/api/auto/find")
+        assert "Acme" not in [j["company"] for j in wait_phase(c, "found", "failed", "done")["found"]["jobs"]], "it isn't offered again"
+
+
+def test_after_a_skip_the_next_job_s_page_says_nothing_about_the_last_one(env, feed, monkeypatch):
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        assert _send_first(c, _wants_a_code(), others=[JOBS[1]])["interrupt"]["questions"][0]["key"] == "site_code"
+        c.post("/api/auto/skip", json={})
+        assert _until_job(c, "Beta")["results"][0]["sent"] is False
+        c.post("/api/auto/reply", json={"approve": True})  # the second one is sent, and arrives
+        c.mcp.page.texts, c.mcp.page.elements = ["Thank you for applying."], []
+        s = wait_phase(c, "done", "failed", "ask")
+        time.sleep(0.5)
+        s = c.get("/api/auto/state").json()
+        assert [r["sent"] for r in s["results"]][:1] == [False] and [r["status"] for r in env[3].execute("SELECT status FROM applications ORDER BY id").fetchall()][0] == "withdrawn"
+
+
 @pytest.mark.parametrize("answer, sent, status", [("Yes", True, "submitted"), ("No", False, "failed")])
 def test_when_the_site_says_nothing_the_user_is_asked_before_the_next_job(env, feed, monkeypatch, answer, sent, status):
     from app.workflow import application_graph

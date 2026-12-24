@@ -287,11 +287,13 @@ def test_this_form_s_way_of_saying_it_does_not_replace_what_is_saved(pg):
 
 
 def test_what_the_app_worked_out_and_the_user_sent_is_known_next_time(pg):
-    filled = [{"label": "Rate your Java", "value": "Advanced", "source": "picked: Built APIs in Java", "role": "combobox", "options": ["Basic", "Advanced"]},
+    filled = [{"label": "Rate your Java", "value": "Advanced", "source": "picked by the model: Built APIs in Java", "role": "combobox", "options": ["Basic", "Advanced"]},
+              {"label": "Which primary language are you most proficient in?", "value": "Node.js", "source": "picked: on your resume", "role": "combobox", "options": ["Java", "Node.js"]},
               {"label": "Full Name", "value": "Asha Rao", "source": "user:t"},
               {"label": "Why do you want to join us?", "value": "Because", "source": "generated:confirmed"}]
     assert learn_from_sent(pg, filled, "Acme") == 1
     assert find_approved_answer(pg, "Rate your Java")["answer"] == "Advanced"
+    assert find_approved_answer(pg, "Which primary language are you most proficient in?") is None, "a rule picks anew each time, so its mistake doesn't stay"
 
 
 # ------------------------------------------------------------------ picked by the resume

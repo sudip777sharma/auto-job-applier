@@ -1161,7 +1161,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     chosen = await asyncio.to_thread(pick_choice, svc.conn, svc.llm, svc.embedder, q["label"], offered, skills=skills_known,
                                                      several=bool(_SEVERAL.search(q["label"])), items=dated)
                     if chosen:
-                        picked[q["ref"]] = (chosen.values, f"picked: {chosen.because}", f"I picked this from your resume: {chosen.because}")
+                        picked[q["ref"]] = (chosen.values, f"{'picked by the model' if chosen.by_model else 'picked'}: {chosen.because}", f"I picked this from your resume: {chosen.because}")
                         continue
             left.append(q)
         if picked:
