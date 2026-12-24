@@ -313,7 +313,12 @@
       const nth = count.get(el.tagName + el.name) || 0; count.set(el.tagName + el.name, nth + 1);
       if (/captcha/i.test(el.name + el.id) || /cc-|one-time-code/.test(el.autocomplete || "")) continue;
       const box = { n: el.name, i: el.id, k: nth || undefined, l: questionOf(el), v: el.value };
-      if (t === "checkbox" || t === "radio") { if (el.checked) boxes.push({ ...box, t: t === "radio" ? "radio" : "check", x: labelOf(el) }); }
+      const frame = el.getAttribute("role") === "combobox" && el.closest('[class*="__control"], [class*="-control"]'); // react-select shows its choice beside the box
+      if (frame) {
+        const said = [...frame.querySelectorAll('[class*="single-value"], [class*="singleValue"], [class*="multi-value__label"]')].map((x) => text(x.innerText, 200)).filter(Boolean);
+        if (said.length) boxes.push({ ...box, t: "pick", v: said });
+      }
+      else if (t === "checkbox" || t === "radio") { if (el.checked) boxes.push({ ...box, t: t === "radio" ? "radio" : "check", x: labelOf(el) }); }
       else if (!el.value) continue;
       else if (el.tagName === "SELECT") boxes.push({ ...box, t: "select", x: text(el.selectedOptions[0]?.text) });
       else boxes.push({ ...box, t: el.tagName === "TEXTAREA" ? "area" : el.id === "location-input" && root.querySelector("#selected-location") ? "city" : "text" });

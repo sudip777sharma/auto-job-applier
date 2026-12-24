@@ -70,7 +70,7 @@ def _level(degree: str) -> Callable[[tuple[str, ...]], str | None]:
 
 
 def education_answer(items: Sequence[Mapping[str, Any]], question: str) -> Known | None:
-    """"University" -> "Veer Surendra Sai University of Technology", or None when the question or the entry isn't clear."""
+    """"University" -> "Example University of Technology", or None when the question or the entry isn't clear."""
     asked = one_thing(question)
     studied = [i for i in items if i.get("kind") == "education"]
     if asked is None or not studied:

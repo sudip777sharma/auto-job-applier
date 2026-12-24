@@ -281,7 +281,7 @@ const type = async (w, el, value) => {
     { ref: "own_chrome", key: "own_chrome", label: "Finish it in your own Chrome", role: "note", options: [], outcome: "needs_user", reason, proposed: null }] } });
   const folder = "C:\\Users\\me\\job-applier\\chrome-extension";
   const t = world([there({ ready: false, folder, stage: "setup" }), there({ ready: true, folder, stage: "opening" }), there({ ready: true, folder, stage: "filled", filled: 13, missing: ["Current location"] }),
-    there({ ready: true, folder, stage: "refused", said: "There was an error verifying your application. Please try again.", filled: 13 }), { ...base, phase: "done", message: "Sent to Acme" }]);
+    there({ ready: true, folder, or_here: true, stage: "refused", said: "There was an error verifying your application. Please try again.", filled: 13 }), { ...base, phase: "done", message: "Sent to Acme" }]);
   await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
   const head = () => t.w.document.querySelector("header, .head, .pill")?.textContent ?? "";
   check("own Chrome: says what to do and why", ["Set up your Chrome", "takes no application", "chrome://extensions", "Developer mode", "Load unpacked", folder, "never presses Submit"].every((x) => text(t.w).includes(x)), text(t.w));
@@ -290,9 +290,11 @@ const type = async (w, el, value) => {
   check("own Chrome: goes on by itself when the helper is there", text(t.w).includes("Opening your Chrome") && !text(t.w).includes("Load unpacked"), text(t.w));
   t.advance(); await tick(t.w);
   check("own Chrome: says what is in and what is missing", ["Press Submit in Chrome", "13 answers", "Fill these yourself there: Current location"].every((x) => text(t.w).includes(x)), text(t.w));
+  check("own Chrome: no way from the app where the site refuses that", !button(t.w, "Send it from the app instead"), text(t.w));
   await click(t.w, "Open it again");
   check("own Chrome: opens the page again", t.sent.at(-1)?.url === "/api/auto/own" && t.sent.at(-1)?.body.action === "open", JSON.stringify(t.sent));
   check("own Chrome: the site's own words when it refuses", ["Try once more", "There was an error verifying your application"].every((x) => text(t.w).includes(x)), text(t.w));
+  check("own Chrome: where both ways are open, the other one is offered", !!button(t.w, "Send it from the app instead"), text(t.w));
   await click(t.w, "It went through");
   check("own Chrome: the user can say that it arrived", t.sent.at(-1)?.body.action === "sent" && text(t.w).includes("Sent to Acme"), text(t.w));
 }

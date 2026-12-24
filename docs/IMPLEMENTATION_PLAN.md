@@ -1,5 +1,7 @@
 # Implementation plan and status
 
+> Kept as history: the first plan, from 22 December 2026. How it is built now is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 Legend: **built** = implemented and covered by automated tests in the cloud; **built, unverified live** = same, but depends on a local service or real site not available in the cloud; **partial**; **not started**.
 
 | # | Milestone | State |

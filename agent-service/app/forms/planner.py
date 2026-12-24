@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from app.browser.snapshot import FormField
-from app.forms.choices import YES_NO_KEYS, heard_option, lakhs, match_option, real_options, same_stance
+from app.forms.choices import heard_option, lakhs, match_option, real_options, same_stance
 from app.forms.classifier import Classification, FieldKind, classify, normalize_label
 from app.forms.topics import Ask, names_another_country, plain, stance
 from app.matching.places import country_of, mentions, pick_city, places_in, same_place, state_of
@@ -205,6 +205,8 @@ def _fact_for(key: FactKey, profile: CandidateProfile) -> CandidateFact | None:
         return CandidateFact(key=key, value=value, status=source.status, source=f"derived:{source.source}")
     if key is FactKey.STATE and (city := profile.fillable(FactKey.CURRENT_CITY)) and (state := state_of(str(city.value))):
         return CandidateFact(key=key, value=state, status=city.status, source=f"your city: {city.source}")
+    if key is FactKey.COUNTRY and (city := profile.fillable(FactKey.CURRENT_CITY)) and (country := country_of(str(city.value))):
+        return CandidateFact(key=key, value=country, status=city.status, source=f"your city: {city.source}")
     return None
 
 

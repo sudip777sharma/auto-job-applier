@@ -1,5 +1,7 @@
 # Progress log
 
+> Kept as history, up to 23 December 2026. Where things stand now is in [PRODUCT_STATUS.md](PRODUCT_STATUS.md).
+
 ## 2026-12-22 (Claude, cloud session; branch `claude/deterministic-form-engine`)
 
 Baseline: smoke scripts only, no tests.

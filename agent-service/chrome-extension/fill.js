@@ -4,7 +4,8 @@
 // captcha, a password or a code, and never ticks a statement the user has to agree to: those are listed for the user.
 (async () => {
   if (window.top !== window) return;
-  if (!/\/(apply|application|thanks|confirmation)\/?$/.test(location.pathname)) return; // a job's form and its thank-you page only
+  // A job's form and its thank-you page only. On Greenhouse the form is on the job's own page.
+  if (!/\/(apply|application|thanks|confirmation)\/?$|\/jobs\/\d+|\/embed\/job_app/.test(location.pathname)) return;
 
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const until = async (test, ms, step = 150) => {
@@ -42,6 +43,40 @@
     return same.length === 1 ? same[0] : null;
   };
 
+  // A list made by the page itself (Greenhouse's are the library react-select): a box to search in, inside a frame that shows
+  // what was chosen. Its choices exist only while it is open. The arrow key opens it, also when this window isn't in front.
+  const frameOf = (el) => el.closest('[class*="__control"],[class*="-control"]');
+  const chosen = (el) => [...(frameOf(el)?.querySelectorAll('[class*="single-value"],[class*="singleValue"],[class*="multi-value__label"]') || [])].map((x) => plain(x.textContent));
+  const key = (el, name) => el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  const listOf = (el) => document.getElementById(el.getAttribute("aria-controls") || "") || frameOf(el)?.parentElement?.querySelector("[role=listbox]") || null;
+  const pick = async (el, wanted) => {
+    if (!frameOf(el)) return false;
+    for (const one of wanted) {
+      if (chosen(el).includes(plain(one))) continue;
+      const find = () => [...(listOf(el)?.querySelectorAll("[role=option]") || [])].find((o) => plain(o.textContent) === plain(one));
+      let hit = null;
+      for (const typed of ["", one, one.split(",")[0]]) { // the whole list first; one that asks a server needs the words
+        if (typed) put(el, typed, ["input"]);
+        else if (!listOf(el)) key(el, "ArrowDown");
+        hit = await until(find, typed ? 5000 : 700, 80);
+        if (hit) break;
+      }
+      if (!hit) { put(el, "", ["input"]); key(el, "Escape"); return false; }
+      hit.click();
+      await until(() => chosen(el).includes(plain(one)), 1500, 50);
+    }
+    if (listOf(el)) key(el, "Escape"); // "Select all that apply" stays open
+    return wanted.every((one) => chosen(el).includes(plain(one)));
+  };
+
+  // A page that its server has drawn already takes nothing until its own script runs. Its lists tell when: they open then.
+  const awake = async () => {
+    const el = [...document.querySelectorAll("input[role=combobox]")].find(frameOf);
+    if (!el) return;
+    await until(() => { if (!listOf(el)) key(el, "ArrowDown"); return listOf(el); }, 20000, 250);
+    key(el, "Escape");
+  };
+
   // A city that has to be chosen from what the site suggests (Lever).
   const city = async (el, wanted) => {
     const list = () => [...document.querySelectorAll(".dropdown-location")].filter(shown);
@@ -60,7 +95,7 @@
     return !!(await until(() => plain(el.value).startsWith(first) && !list().length, 1500));
   };
 
-  const holds = (box, el) => (box.t === "check" || box.t === "radio" ? el.checked : box.t === "city" ? plain(el.value).startsWith(plain(box.v.split(",")[0])) : el.value === box.v);
+  const holds = (box, el) => (box.t === "pick" ? box.v.every((x) => chosen(el).includes(plain(x))) : box.t === "check" || box.t === "radio" ? el.checked : box.t === "city" ? plain(el.value).startsWith(plain(box.v.split(",")[0])) : el.value === box.v);
 
   const fillOne = async (box) => {
     const el = find(box);
@@ -68,6 +103,7 @@
     if (holds(box, el)) return true;
     if (box.t === "check" || box.t === "radio") el.click();
     else if (box.t === "city") return city(el, box.v);
+    else if (box.t === "pick") return pick(el, box.v);
     else if (box.t === "select") {
       const option = [...el.options].find((o) => o.value === box.v) || [...el.options].find((o) => plain(o.text) === plain(box.x));
       if (!option) return false;
@@ -80,21 +116,50 @@
   // ------------------------------------------------------------------ the resume
 
   const attach = async (resume) => {
-    const files = [...document.querySelectorAll("input[type=file]")];
     const about = (el) => [el.name, el.id, labelOf(el), el.closest("[role=group],fieldset,li")?.innerText || ""].join(" ");
-    const el = files.find((x) => /\b(resume|cv)\b/i.test(about(x).replace(/[_-]/g, " "))) || (files.length === 1 ? files[0] : null);
-    if (!el) return false;
-    if (el.files?.[0]?.name === resume.name) return true;
+    const box = () => {
+      const files = [...document.querySelectorAll("input[type=file]")];
+      return files.find((x) => /\b(resume|cv)\b/i.test(about(x).replace(/[_-]/g, " "))) || (files.length === 1 ? files[0] : null);
+    };
+    const there = () => plain(text()).includes(plain(resume.name)); // the page says that it has the file, maybe in capitals
+    if (there()) return true;
     const bytes = Uint8Array.from(atob(resume.data), (c) => c.charCodeAt(0));
-    const carrier = new DataTransfer();
-    carrier.items.add(new File([bytes], resume.name, { type: resume.type }));
-    el.files = carrier.files;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    // Lever reads the resume and writes what it finds into the boxes, so the boxes come after that.
+    let el = null, kept = false;
+    for (let go = 0; go < 6 && !there() && !kept; go++) { // a page's uploader can be ready later than its form, and then takes nothing
+      if (!(el = box())) break;
+      const area = el.closest("[role=group],fieldset,li") || el.parentElement, before = area.innerHTML;
+      const carrier = new DataTransfer();
+      carrier.items.add(new File([bytes], resume.name, { type: resume.type }));
+      el.files = carrier.files;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(there, 1300);
+      if (there() || (el.isConnected && area.innerHTML === before)) continue;
+      const holds = () => el.isConnected && el.files?.[0]?.name === resume.name;
+      await until(there, holds() ? 2500 : 20000); // it is on its way up, or it stays in its box as on any plain form
+      kept = holds();
+    }
     const reading = () => shown(document.querySelector(".resume-upload-working"));
-    if (await until(reading, 1200)) await until(() => !reading(), 20000);
-    return el.files?.[0]?.name === resume.name;
+    if (document.querySelector(".resume-upload-working") && await until(reading, 1200)) await until(() => !reading(), 20000);
+    return there() || el?.isConnected && el.files?.[0]?.name === resume.name;
+  };
+
+  // What the user corrected or filled in here, so that the next form has it. Never a password, a code, a file or a tick.
+  const changes = (form) => {
+    const out = [];
+    for (const el of document.querySelectorAll("input, select, textarea")) {
+      if (["file", "hidden", "submit", "button", "reset", "image", "password", "checkbox"].includes(el.type) || el.disabled || !(shown(el) || frameOf(el))) continue;
+      if (el.type === "radio" && !el.checked) continue;
+      const box = form.boxes.find((b) => find(b) === el);
+      const area = el.closest("li, fieldset, [role=group], [role=radiogroup]");
+      const label = (box?.l || (el.type === "radio" ? "" : labelOf(el)) || area?.querySelector("legend, [class*=label], label")?.innerText || "").replace(/[*\u2731]/g, "").trim();
+      if (!label || /captcha|one-time-code|cc-|\bcode\b|password|\botp\b/i.test([label, el.name, el.id, el.autocomplete].join(" "))) continue;
+      const parts = frameOf(el) ? [...frameOf(el).querySelectorAll('[class*="single-value"],[class*="singleValue"],[class*="multi-value__label"]')].map((x) => x.textContent.trim()) : null;
+      const now = parts ? parts.join(", ") : el.type === "radio" ? labelOf(el) : el.tagName === "SELECT" ? el.selectedOptions[0]?.text || "" : el.value;
+      if (!now.trim() || (box && plain(box.x || [].concat(box.v).join(", ")) === plain(now))) continue;
+      out.push({ l: label.slice(0, 400), v: now.trim().slice(0, 2000) });
+    }
+    return out.slice(0, 40);
   };
 
   // ------------------------------------------------------------------ what the user sees
@@ -137,7 +202,10 @@
 
   const fill = async (form, asked) => {
     show({ tone: "work", title: "Filling this form", lines: ["Don't type yet. It takes a few seconds."] });
-    const resume = form.resume ? await attach(form.resume) : true;
+    await awake();
+    // Lever reads the resume and writes what it finds into the boxes, so there the boxes come after it. Elsewhere it goes up meanwhile.
+    const sending = form.resume ? attach(form.resume) : Promise.resolve(true);
+    if (document.querySelector(".resume-upload-working")) await sending;
     const open = new Set(form.boxes);
     for (let round = 0; round < 3 && open.size; round++) {
       for (const box of [...open]) if (await fillOne(box)) open.delete(box);
@@ -145,16 +213,20 @@
       // A page can write over a box a moment later. What isn't there any more is put in again.
       for (const box of form.boxes) { const el = find(box); if (el && !open.has(box) && !holds(box, el)) open.add(box); }
     }
-    const left = [...open].map((b) => ({ label: b.l || b.n, el: find(b), why: b.t === "check" || b.t === "radio" ? "" : `Should say: ${b.x || b.v}` }));
+    const resume = await sending;
+    const left = [...open].map((b) => ({ label: b.l || b.n, el: find(b), why: b.t === "check" || b.t === "radio" ? "" : `Should say: ${b.x || [].concat(b.v).join(", ")}` }));
     if (!resume) left.unshift({ label: "Your resume", why: "Attach it yourself", el: null });
     const look = (form.look || []).map((x) => ({ label: x.l, why: x.why, el: form.boxes.map((b) => (plain(b.l) === plain(x.l) || (x.n && b.n === x.n) ? find(b) : null)).find(Boolean) || null }));
     const yours = (form.yours || []).map((label) => ({ label, el: [...document.querySelectorAll("input[type=checkbox]")].find((el) => plain(labelOf(el)) === plain(label)) || null }));
     show({
       tone: left.length ? "bad" : "you", title: left.length ? "Some boxes are yours to fill" : "Check it, then press Submit",
-      lines: [...(asked ? [`The site said: ${asked}`] : []), `${form.boxes.length - open.size} answers${form.resume && resume ? " and your resume" : ""} went in. Nothing is sent until you press Submit on this page.`],
+      lines: [...(asked ? [`The site said: ${asked}`] : []), `${form.boxes.length - open.size} answers${form.resume && resume ? " and your resume" : ""} went in. Nothing is sent until you press Submit on this page.`, "I remember what you change here for the next form."],
       groups: [{ name: "I couldn't fill these", items: left }, { name: "Look at these first", items: look }, { name: "Tick these yourself if you agree", items: yours }],
       again: () => void fill(form, ""),
     });
+    // On Greenhouse the form is below the job's text: bring it into view, unless the user is reading somewhere already.
+    const top = form.boxes.map(find).find((el) => el && shown(el));
+    if (top && window.scrollY < 80 && top.getBoundingClientRect().top > window.innerHeight * 0.8) (top.closest("form") || top).scrollIntoView({ block: "start" });
     await say("said", { filled: form.boxes.length - open.size, missing: left.map((x) => x.label) });
   };
 
@@ -175,7 +247,13 @@
 
   // After the user pressed Submit: a page that answers without loading anew is read for what it says.
   let pressed = 0;
-  document.addEventListener("click", (e) => { const b = e.target.closest?.("button,input[type=submit],[role=button]"); if (e.isTrusted && b && /submit|apply|send/i.test(b.innerText || b.value || "")) pressed = Date.now(); }, true);
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest?.("button,input[type=submit],[role=button]");
+    if (!e.isTrusted || !b || !/submit|apply|send/i.test(b.innerText || b.value || "")) return;
+    pressed = Date.now();
+    const changed = changes(form); // now, because the page may be gone in a moment
+    if (changed.length) void say("said", { changed });
+  }, true);
   document.addEventListener("submit", () => { pressed = Date.now(); }, true);
   for (let before = text(); ;) {
     await wait(1000);

@@ -33,6 +33,7 @@ from app.core import activity
 from app.discovery import boards as feeds
 from app.discovery.finder import UNFINISHED, find_jobs
 from app.storage import repository as repo
+from app.workflow.application_graph import FROM_HERE, arrived, refused_there, says_it_arrived
 
 log = logging.getLogger(__name__)
 
@@ -522,8 +523,6 @@ class Autopilot:
     async def _arrived_after_all(self, desk: Desk, task_id: str, form: str, job_id: int | None) -> None:
         """The user skipped a form whose send was pressed, and then typed the code in the page all the same: the tracker
         and the count say so. Looks only while that page is open and nothing else happens at that desk."""
-        from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
-
         end = time.time() + LATE_SECONDS
         while time.time() < end:
             await asyncio.sleep(CHECK_LOOK_SECONDS)
@@ -718,8 +717,6 @@ class Autopilot:
         """The user does the site's human check, or types the code it mailed, in the agent's browser. Once the check is
         gone, or the site says that the application arrived, go on without another click."""
         from app.discovery.adapters import GenericAdapter  # noqa: PLC0415
-        from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
-
         form = self.state.get("url") or ""
         sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(self.state["task_id"])
 
@@ -747,7 +744,7 @@ class Autopilot:
     # ------------------------------------------------------------ the user's own Chrome
 
     def _own(self, **now: Any) -> None:
-        self.state["own"] = {"ready": self.rt.own.ready, "folder": str(self.rt.own.folder), **now}
+        self.state["own"] = {"ready": self.rt.own.ready, "folder": str(self.rt.own.folder), "or_here": not self.rt.own.only_there((self.rt.own.form or {}).get("url")), **now}
         self._save()
 
     def _to_your_chrome(self, *, open_it: bool) -> None:
@@ -756,7 +753,7 @@ class Autopilot:
         if not own.ready:
             return self._own(stage="setup")
         if not open_it:
-            before = {k: v for k, v in (self.state.get("own") or {}).items() if k not in {"ready", "folder"}}
+            before = {k: v for k, v in (self.state.get("own") or {}).items() if k not in {"ready", "folder", "or_here"}}
             if before.get("stage") in {"filled", "pressed", "refused"}:
                 return self._own(**before)  # the app was started again; the page in the user's Chrome is still there
         self._own(stage="opening")
@@ -780,6 +777,8 @@ class Autopilot:
             raise FlowError(409, "No form is waiting in your Chrome")
         if action == "sent":
             self.reply(answers={"own_chrome": "yes"})
+        elif action == "here":  # shown for the user's approval in the island, and sent from the agent's browser
+            self.reply(answers={"own_chrome": FROM_HERE})
         else:
             self._to_your_chrome(open_it=True)
 
@@ -804,8 +803,6 @@ class Autopilot:
             return done
         if own.at_form(url) and own.old(version):
             return {"form": None, "reload": True}  # it says hello when it is back, and the page is opened again
-        from app.workflow.application_graph import refused_there  # noqa: PLC0415
-
         own.seen_text = text
         form, said = own.hand_over(url), refused_there(text)
         if form and said:
@@ -813,16 +810,19 @@ class Autopilot:
             self._own(stage="refused", said=said, filled=before.get("filled"), missing=before.get("missing") or [])
         return {"form": form, "said": said}
 
-    def chrome_said(self, url: str, text: str, *, filled: int | None, missing: list[str], pressed: bool) -> dict[str, Any]:
+    def chrome_said(self, url: str, text: str, *, filled: int | None, missing: list[str], pressed: bool, changed: list[tuple[str, str]] = ()) -> dict[str, Any]:
         own = self.rt.own
         if not self._in_your_chrome() or not own.is_for(url):
+            return {}
+        if changed:
+            self._learn({"filled": [{"ref": f"there{i}", "label": label} for i, (label, _) in enumerate(changed)]},
+                        {f"there{i}": value for i, (_, value) in enumerate(changed)}, (self.state.get("job") or {}).get("company") or "")
+            self._save()
             return {}
         known = {" ".join(x.split()) for x in own.seen_text.splitlines()}
         text = "\n".join(x for x in text.splitlines() if " ".join(x.split()) not in known) if pressed else ""
         if done := self._arrived_there(url, text):
             return done
-        from app.workflow.application_graph import refused_there  # noqa: PLC0415
-
         before = self.state.get("own") or {}
         if said := refused_there(text):
             self._own(stage="refused", said=said, filled=before.get("filled"), missing=before.get("missing") or [])
@@ -833,8 +833,6 @@ class Autopilot:
         return {}
 
     def _arrived_there(self, url: str, text: str) -> dict[str, Any] | None:
-        from app.workflow.application_graph import arrived  # noqa: PLC0415
-
         if not arrived(text, url, (self.rt.own.form or {}).get("url") or ""):
             return None
         company = (self.state.get("job") or {}).get("company") or ""
@@ -857,7 +855,7 @@ class Autopilot:
             edits = {ref: v.strip() for ref, v in (edits or {}).items() if v.strip()}
             if edits:  # typed in again and reviewed again; what was wrong once shouldn't be wrong on the next form
                 payload, text = {"answers": edits}, "Typing in your changes"
-                self._learn_changes(waiting, edits, company)
+                self._learn(waiting, edits, company)
             elif approve is None:
                 raise FlowError(422, "Choose submit or cancel")
             else:
@@ -888,13 +886,13 @@ class Autopilot:
 
         self._launch(work())
 
-    def _learn_changes(self, waiting: dict[str, Any], edits: dict[str, str], company: str) -> None:
-        """A value the user corrected on the review replaces what was remembered for it."""
+    def _learn(self, waiting: dict[str, Any], edits: dict[str, str], company: str) -> None:
+        """A value the user corrected, on the review or on the page in their own Chrome, replaces what was remembered for it."""
         questions = [{"ref": f["ref"], "label": f["label"], "role": f.get("role") or "textbox", "options": f.get("options") or [], "outcome": "needs_user"}
                      for f in waiting.get("filled") or [] if f["ref"] in edits]
         keep = {q["ref"] for q in questions if (m := memory_for(q)) and m.default}
         with self.rt.pool.connection() as c:
-            self.state["saved"] += remember(c, questions, edits, keep, company)
+            self.state["saved"] = list(dict.fromkeys([*self.state["saved"], *remember(c, questions, edits, keep, company)]))
         self._ahead_knows_more()
 
     # ------------------------------------------------------------ the user takes control

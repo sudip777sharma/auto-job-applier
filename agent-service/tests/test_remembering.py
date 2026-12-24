@@ -61,7 +61,7 @@ def decide(label, profile, options=(), job=JobContext(), role=None):
     return build_plan([field(label, options, role)], profile, None, job).decisions[0]
 
 
-JOB = JobContext(company="Smartsheet", place="Bengaluru, India", found_by_app=True, employers=("Infosys",))
+JOB = JobContext(company="Acme", place="Bengaluru, India", found_by_app=True, employers=("Initech",))
 
 # ------------------------------------------------------------------ what a question is about
 
@@ -83,7 +83,7 @@ def test_the_questions_of_real_forms_are_sorted_as_they_were_by_hand():
     ("What is your official notice period? If serving kindly mention the last working day?", FactKey.NOTICE_PERIOD_DAYS),
     ("Which is your current Location?", FactKey.CURRENT_CITY),
     ("How many years of experience?", FactKey.TOTAL_EXPERIENCE_YEARS),
-    ("Do you know anyone who works at Smartsheet?", FactKey.KNOWS_SOMEONE),
+    ("Do you know anyone who works at Acme?", FactKey.KNOWS_SOMEONE),
 ])
 def test_what_the_user_was_asked_again_that_night_is_known(label, key):
     assert classify(field(label)).key is key
@@ -101,17 +101,17 @@ def test_a_question_that_only_looks_alike_is_not_answered_from_the_profile(label
 # ------------------------------------------------------------------ filling from what is saved
 
 
-def test_the_smartsheet_form_that_asked_twelve_questions():
+def test_the_acme_form_that_asked_twelve_questions():
     """24 Dec 2026, 02:25. With gender said once, eleven of the twelve no longer stop the user."""
-    me = facts(current_ctc="6.5 LPA", expected_ctc="10 LPA", current_city="Bangalore", country="India", gender="Male", transgender="No",
+    me = facts(current_ctc="8.4 LPA", expected_ctc="14 LPA", current_city="Bangalore", country="India", gender="Male", transgender="No",
                ethnicity="South Asian (Bangladeshi / Bhutanese / Indian / Nepali / Pakistani / Sri Lankan)", veteran="No", knows_someone_there="No")
     dont = "I don't wish to answer"
     form = [
-        ("Do you know anyone who works at Smartsheet?", (), "No"),
-        ("How did you hear about us?", ("Employee Referral", "Google", "LinkedIn", "Other Job Board", "Smartsheet Careers Site", "Other"), "Smartsheet Careers Site"),
+        ("Do you know anyone who works at Acme?", (), "No"),
+        ("How did you hear about us?", ("Employee Referral", "Google", "LinkedIn", "Other Job Board", "Acme Careers Site", "Other"), "Acme Careers Site"),
         ("Which is your current Location?", (), "Bangalore"),
-        ("What is your current compensation", (), "6.5 LPA"),
-        ("What is your expected compensation?", (), "10 LPA"),
+        ("What is your current compensation", (), "8.4 LPA"),
+        ("What is your expected compensation?", (), "14 LPA"),
         ("I identify my gender as:", ("Male", "Female", "Non-binary (inclusive of bigender)", dont), "Male"),
         ("I identify as transgender:", ("No", "Yes", dont), "No"),
         ("I identify my race / ethnicity as (select all that apply):", ("Alaska Native / American Indian / Native American", "East Asian (Chinese / Korean)",
@@ -123,7 +123,7 @@ def test_the_smartsheet_form_that_asked_twelve_questions():
         d = decide(label, me, options, JOB)
         assert d.outcome is Outcome.FILL and d.action.value == want, (label, d.outcome, d.reason)
     for label, options in (("Applicant Privacy Notice", ("I acknowledge receipt of the Applicant Privacy Notice.",)),
-                           ("By checking this box, I consent to Smartsheet collecting my responses", ())):
+                           ("By checking this box, I consent to Acme collecting my responses", ())):
         f = field(label, options, None if options else "checkbox")
         assert classify(f).kind is FieldKind.DECLARATION and agreement(f) in {"true", *options}
 
@@ -170,11 +170,11 @@ def test_the_choice_that_says_the_same(key, value, options, want):
 
 
 @pytest.mark.parametrize("label, role, want", [
-    ("Current CTC (In Lakhs - INR)", "textbox", "6.5"), ("What is your current fixed annual CTC (in INR)?", "textbox", "650000"),
-    ("Current CTC?", "textbox", "6.5 LPA"), ("Current CTC", "spinbutton", None),                 # a bare number could mean either
+    ("Current CTC (In Lakhs - INR)", "textbox", "8.4"), ("What is your current fixed annual CTC (in INR)?", "textbox", "840000"),
+    ("Current CTC?", "textbox", "8.4 LPA"), ("Current CTC", "spinbutton", None),                 # a bare number could mean either
 ])
 def test_pay_in_the_unit_the_form_asks_for(label, role, want):
-    d = decide(label, facts(current_ctc="6.5 LPA"), role=role)
+    d = decide(label, facts(current_ctc="8.4 LPA"), role=role)
     assert (d.action.value if d.action else None) == want
 
 
@@ -188,8 +188,8 @@ def test_permission_to_work_counts_for_the_country_it_was_said_about():
 
 
 @pytest.mark.parametrize("label, options, want", [
-    ("Have you ever been employed by Smartsheet?", ("Yes", "No"), "No"),
-    ("Have you previously worked for Smartsheet or its affiliates?", ("Former Employee", "Former Intern", "N/A"), "N/A"),
+    ("Have you ever been employed by Acme?", ("Yes", "No"), "No"),
+    ("Have you previously worked for Acme or its affiliates?", ("Former Employee", "Former Intern", "N/A"), "N/A"),
     ("Are you currently based in Pune?", (), "No"), ("Are you currently residing in Bangalore?", (), "Yes"),
     ("The work location is Hyderabad. Would you be comfortable working?", ("Yes", "No"), "Yes"),
     ("Are you open to relocation to Pune? (Yes/No)", ("Yes", "No"), "Yes"), ("Are you willing to relocate to Chennai?", ("Yes", "No"), None),
@@ -204,7 +204,7 @@ def test_what_follows_from_the_job_and_the_profile(label, options, want):
 
 
 def test_an_employer_on_the_resume_is_not_denied():
-    assert decide("Have you ever worked at Infosys?", facts(), ("Yes", "No"), JobContext(company="Infosys", employers=("Infosys Limited",))).outcome is Outcome.NEEDS_USER
+    assert decide("Have you ever worked at Initech?", facts(), ("Yes", "No"), JobContext(company="Initech", employers=("Initech Limited",))).outcome is Outcome.NEEDS_USER
 
 
 def test_where_the_job_was_found():
@@ -266,8 +266,8 @@ def test_recall_by_words_then_by_meaning(pg):
 @pytest.mark.parametrize("key, typed, stored", [
     (FactKey.NOTICE_PERIOD_DAYS, "2 months", 60), (FactKey.NOTICE_PERIOD_DAYS, "60", 60), (FactKey.NOTICE_PERIOD_DAYS, "Two months", 60),
     (FactKey.NOTICE_PERIOD_DAYS, "My notice period is 60 days.", 60), (FactKey.NOTICE_PERIOD_DAYS, "sixty days notice", 60), (FactKey.NOTICE_PERIOD_DAYS, "a month", 30),
-    (FactKey.NOTICE_PERIOD_DAYS, "60 days (negotiable)", 60), (FactKey.NOTICE_PERIOD_DAYS, "Immediate", 0), (FactKey.NOTICE_PERIOD_DAYS, "30 to 60 days", None), (FactKey.CURRENT_CTC, "6.5", "6.5 LPA"),
-    (FactKey.CURRENT_CTC, "650000", "6.5 LPA"), (FactKey.VETERAN, "No, I am not a veteran", "No"), (FactKey.GENDER, "Male", "Male"),
+    (FactKey.NOTICE_PERIOD_DAYS, "60 days (negotiable)", 60), (FactKey.NOTICE_PERIOD_DAYS, "Immediate", 0), (FactKey.NOTICE_PERIOD_DAYS, "30 to 60 days", None), (FactKey.CURRENT_CTC, "8.4", "8.4 LPA"),
+    (FactKey.CURRENT_CTC, "840000", "8.4 LPA"), (FactKey.VETERAN, "No, I am not a veteran", "No"), (FactKey.GENDER, "Male", "Male"),
     (FactKey.VETERAN, "I don't wish to answer", "I don't wish to answer"),
 ])
 def test_an_answer_is_kept_so_that_other_forms_can_use_it(key, typed, stored):
@@ -283,7 +283,7 @@ def test_a_personal_answer_is_kept_once_said_and_a_consent_never(pg):
 
 
 def test_this_form_s_way_of_saying_it_does_not_replace_what_is_saved(pg):
-    q = {"ref": "e1", "label": "Current CTC", "role": "combobox", "options": ["11 LPA", "12 LPA"], "outcome": "needs_user", "saved": "6.5 LPA"}
+    q = {"ref": "e1", "label": "Current CTC", "role": "combobox", "options": ["11 LPA", "12 LPA"], "outcome": "needs_user", "saved": "8.4 LPA"}
     remember(pg, [q], {"e1": "11 LPA"}, {"e1"}, "Acme")
     assert repo.load_profile(pg).fillable(FactKey.CURRENT_CTC) is None and find_approved_answer(pg, "Current CTC")["answer"] == "11 LPA"
 
@@ -367,7 +367,7 @@ async def test_asked_on_the_first_form_and_filled_on_the_second(pg, tmp_path):
     _, _, ask = await run(pg, tmp_path, first, "Acme", "t1")
     labels = [q["label"] for q in ask["questions"]]
     assert labels == ["Current CTC", "I identify my gender as:", "How many years have you worked with Java?", "Have you ever been employed by Acme?"]
-    said = dict(zip([q["ref"] for q in ask["questions"]], ["6.5", "Female", "2", "No"]))
+    said = dict(zip([q["ref"] for q in ask["questions"]], ["8.4", "Female", "2", "No"]))
     remember(pg, ask["questions"], said, set(said), "Acme")
 
     second = form(SECOND, ("What is your current compensation (Fixed+Variable) ?", ()), ("Gender", ("Man", "Woman", "Decline to self-identify")),
@@ -375,7 +375,7 @@ async def test_asked_on_the_first_form_and_filled_on_the_second(pg, tmp_path):
     graph, cfg, review = await run(pg, tmp_path, second, "Other", "t2")
     assert review["kind"] == "approve_submit", review.get("questions")
     shown = {f["label"]: f for f in review["filled"]}
-    assert shown["What is your current compensation (Fixed+Variable) ?"]["value"] == "6.5 LPA" and shown["Gender"]["value"] == "Woman"
+    assert shown["What is your current compensation (Fixed+Variable) ?"]["value"] == "8.4 LPA" and shown["Gender"]["value"] == "Woman"
     assert shown["How many years of Java experience do you have?"]["value"] == "2" and shown["How did you hear about us?"]["value"] == "Other Careers Site"
     assert shown["Gender"]["check"] and shown["Gender"]["options"] == ["Man", "Woman", "Decline to self-identify"]  # stands out, and can be changed
     # A change on the review goes on the form and is reviewed again.

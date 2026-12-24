@@ -231,7 +231,7 @@ def _until_job(c, company):
 
 
 def test_a_code_the_site_mails_keeps_the_form_until_it_arrived(env, feed, monkeypatch):
-    """24 December, Capco: the site asked for the code from the user's mail. The app waited 40 seconds and opened the next
+    """The site asked for the code from the user's mail. The app waited 40 seconds and opened the next
     job while the user was typing it, so the application was lost."""
     from app.autopilot import service
 
@@ -259,7 +259,7 @@ def test_a_code_the_site_mails_keeps_the_form_until_it_arrived(env, feed, monkey
 
 
 def test_the_app_sees_that_it_arrived_also_while_the_user_has_control(env, feed, monkeypatch):
-    """24 December, MongoDB: he pressed Take control to type the code, as he was told to. He shouldn't have to give it back."""
+    """He pressed Take control to type the code, as he was told to. He shouldn't have to give it back."""
     from app.autopilot import service
 
     monkeypatch.setattr(service, "CHECK_LOOK_SECONDS", 0.1)
@@ -295,7 +295,7 @@ def _wants_a_code():
 
 
 def test_a_code_typed_after_the_skip_still_counts(env, feed, monkeypatch):
-    """24 December, Coinbase: he skipped the last form, typed the code in the page all the same, and Coinbase confirmed it.
+    """He skipped the last form, typed the code in the page all the same, and the company confirmed it.
     The app said "9 sent" and kept the application as withdrawn."""
     from app.autopilot import service
 

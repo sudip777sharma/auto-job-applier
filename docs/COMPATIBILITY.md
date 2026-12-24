@@ -1,5 +1,7 @@
 # Compatibility matrix
 
+> Kept as history, from 22 December 2026, before the first real forms. What works on which site is in [PRODUCT_STATUS.md](PRODUCT_STATUS.md).
+
 "Tested" below means automated tests on synthetic pages in the cloud session of 2026-12-22. **No row has been run against the live site yet.** The live columns are for the first acceptance run on the laptop.
 
 | Site or flow | What the code does | Tested | Live status |

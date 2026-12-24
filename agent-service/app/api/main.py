@@ -93,7 +93,12 @@ class AutoReplyIn(BaseModel):
 
 
 class AutoOwnIn(BaseModel):
-    action: Literal["open", "sent"]  # open the form in the user's Chrome again; the user says that it went through
+    action: Literal["open", "sent", "here"]  # open the form in the user's Chrome again; the user says that it went through; send it from the agent's browser
+
+
+class ChangedIn(BaseModel):
+    l: str = Field(min_length=1, max_length=400)  # noqa: E741  (the box's label)
+    v: str = Field(min_length=1, max_length=2000)
 
 
 class ChromeIn(BaseModel):
@@ -105,6 +110,7 @@ class ChromeIn(BaseModel):
     filled: int | None = None
     missing: list[str] = Field(default_factory=list, max_length=100)
     pressed: bool = False
+    changed: list[ChangedIn] = Field(default_factory=list, max_length=40)  # what the user corrected or filled in there
 
 
 class AutoControlIn(BaseModel):
@@ -673,7 +679,8 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     @app.post("/api/chrome/said")
     async def chrome_said(body: ChromeIn) -> dict[str, Any]:
-        return pilot().chrome_said(body.url, body.text, filled=body.filled, missing=body.missing, pressed=body.pressed)
+        return pilot().chrome_said(body.url, body.text, filled=body.filled, missing=body.missing, pressed=body.pressed,
+                                   changed=[(c.l, c.v) for c in body.changed])
 
     # ------------------------------------------------------------------ UI
 

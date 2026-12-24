@@ -1,8 +1,8 @@
 """Forms that the user finishes in their own Chrome.
 
-Lever takes no application from a browser that says it is automated, and this app doesn't hide that its browser is. For
-such a site the app works out the answers and fills the form in its own browser as always, but never presses send
-there. It hands the finished form to a small extension (chrome-extension/) in the user's Chrome, which puts the same
+Lever takes no application from a browser that says it is automated, and this app doesn't hide that its browser is.
+Greenhouse takes it, and then mostly mails a code. For such a site the app works out the answers and fills the form in its
+own browser as always, but never presses send there. It hands the finished form to a small extension (chrome-extension/) in the user's Chrome, which puts the same
 values into the same page. The user looks at it, does the site's check if there is one, and presses Submit.
 
 The extension only gets a form for the page it belongs to, and only with the key that the app wrote into its copy of
@@ -33,6 +33,9 @@ SOURCE = Path(__file__).resolve().parents[2] / "chrome-extension"
 FILES = ("manifest.json", "worker.js", "fill.js")
 # Sites whose applications end in the user's Chrome from the start.
 HOSTS = frozenset({"jobs.lever.co", "jobs.eu.lever.co"})
+# Sites that take one from the agent's browser too, but then mostly mail a code to type in, or show a picture check. The user's
+# own Chrome is the shorter way there once the extension is in it; without it they are sent from the agent's browser.
+SHORTER = frozenset({"job-boards.greenhouse.io", "job-boards.eu.greenhouse.io", "boards.greenhouse.io"})
 _ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{5,}")
 RESUME_LIMIT = 8_000_000
 
@@ -79,7 +82,7 @@ class OwnChrome:
     """The form that waits for the user's Chrome, and what the extension there has said."""
 
     def __init__(self, state_dir: Path, folder: Path, *, port: int, hosts: frozenset[str] = HOSTS, opener: Callable[[str], None] = open_in_chrome) -> None:
-        self.folder, self.hosts, self.port = folder, hosts, port
+        self.folder, self.hosts, self.shorter, self.port = folder, hosts, SHORTER, port
         self._opener = opener
         self._dir = state_dir / "own-chrome"
         self._dir.mkdir(parents=True, exist_ok=True)
@@ -150,6 +153,11 @@ class OwnChrome:
 
     def takes(self, url: str | None) -> bool:
         """Does an application on this page end in the user's Chrome?"""
+        host = (urlsplit(url or "").hostname or "").lower()
+        return host in self.hosts or (self.ready and host in self.shorter)
+
+    def only_there(self, url: str | None) -> bool:
+        """Can it be sent nowhere else?"""
         return (urlsplit(url or "").hostname or "").lower() in self.hosts
 
     def offer(self, form: dict[str, Any]) -> None:

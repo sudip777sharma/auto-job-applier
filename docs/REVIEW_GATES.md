@@ -1,5 +1,7 @@
 # Review gates
 
+> Kept as history: the reviewer's checks of the first versions. They still run with every check, see [TEST_STRATEGY.md](TEST_STRATEGY.md).
+
 Owner: the reviewer. The implementing agent reads this file and does not edit it.
 Reviewed: commit `da550a9`, branch `fix/review-gates`, 22 December 2026. (Earlier reviews: `617fc38`, `da0a959`.)
 

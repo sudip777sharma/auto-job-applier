@@ -19,7 +19,7 @@ export interface AutoState {
   next?: { title: string; company: string; ready: boolean } | null; // the next chosen job, filled in the agent's other browser meanwhile
 }
 // A form that ends in the user's own Chrome (agent-service/chrome-extension): whether the extension is there, and how far it is.
-export interface Own { ready: boolean; folder: string; stage: "setup" | "opening" | "filled" | "pressed" | "refused"; filled?: number; missing?: string[]; said?: string }
+export interface Own { ready: boolean; folder: string; or_here?: boolean; stage: "setup" | "opening" | "filled" | "pressed" | "refused"; filled?: number; missing?: string[]; said?: string }
 export interface FoundJob { id: number; title: string; company: string; location: string; url: string; score: number; have: string[];
   missing: string[]; years: string }
 export interface Found { at: number; jobs: FoundJob[]; looked_at: number; boards: number; failed: number; tailor?: boolean }

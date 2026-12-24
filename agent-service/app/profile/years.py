@@ -1,6 +1,6 @@
 """How long the user has worked with something, added up from the dated entries of their own profile.
 
-"How many years of Java?" is answered by the jobs that name Java, not by a model and not by asking: Infosys since
+"How many years of Java?" is answered by the jobs that name Java, not by a model and not by asking: Initech since
 August 2024 is 2.4 years. Months that two entries share count once, an entry without dates counts for nothing, and
 the total the user gave is never exceeded. Dated projects of the user's own count only when the user's total does
 include them, and never for a question about paid or professional work.

@@ -63,7 +63,7 @@ from app.browser.steps import step_of
 from app.llm.resume_answers import ACHIEVEMENTS, experience_answer, motivation_answer, question_kind
 from app.browser.snapshot import FIELD_ROLES, FormField, PageSnapshot, field_keys
 from app.core.errors import (AgentError, ApprovalRequired, PageChangedSinceReview, PageDidNotLoad, PausedByUser,
-                             SubmitAlreadyAttempted)
+                             SubmitAlreadyAttempted, ToolCallFailed)
 from app.core import activity
 from app.discovery.adapters import GenericAdapter
 from app.discovery.boards import FEEDS
@@ -104,6 +104,7 @@ _NOT_FROM_HERE = re.compile(r"\berror verifying your application\b|\bflagged as 
                             r"\b(?:couldn.t|could not|unable to) verify (?:that )?you(?:.re| are) (?:a )?human\b", re.I)
 AFTER_SEND = frozenset({"human_check", "site_code", "site_unclear"})  # send was pressed once, and the user is asked to finish it
 OVER_AFTER_SEND = frozenset({"submitted", "submitted_unconfirmed", "refused_by_site", "not_sent"})
+FROM_HERE = "from here"  # the user's answer to that: send it from the agent's browser instead
 IN_YOUR_CHROME = "own_chrome"  # the form waits in the user's own Chrome, where the user presses Submit
 
 MAX_FILL_ROUNDS = 4
@@ -205,6 +206,7 @@ class ApplicationState(TypedDict, total=False):
     sent_from: str  # the page's text just before send was pressed, to see what is new after it
     site_said: str  # what the site's page said after send, when it wasn't clear or was a refusal
     own_boxes: list[dict[str, Any]]  # the finished form by the names of its boxes, for the user's own Chrome
+    from_here: bool  # the user wants this one sent from the agent's browser
     handoff: dict[str, Any] | None
     after_control: bool  # the user just gave the agent's browser back: keep what they changed
     current_step: str  # path|heading of the page being filled; a learned skill is tied to it
@@ -394,7 +396,9 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
     return taken
 
 
-ATTACH_TRIES, ATTACH_LOOKS, ATTACH_LOOK_EVERY, ATTACH_PAUSE = 2, 11, 0.3, 1.5
+ATTACH_TRIES, ATTACH_PAUSE = 6, 0.6
+_UPLOAD_FAILED = re.compile(r"\b(?:error|failed|cannot|can't|couldn't|could not|undefined|try again)\b", re.I)
+ATTACH_LOOK_EVERY, ATTACH_LOOKS, ATTACH_LOOKS_ON_THE_WAY = 0.3, 4, 40  # a page that showed nothing new after these took nothing; else it is on its way
 
 
 def _did_not_load(after_next: bool) -> Question:
@@ -681,32 +685,48 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     async def _attach(ctrl: UploadControl, outgoing: Path, events: list[dict]) -> bool:
         """Attach the resume and see that the page shows it. A page can offer its Attach button before its own
-        uploader has loaded (Greenhouse: "Cannot read properties of undefined"), so what fails is tried once more."""
+        script or uploader has loaded (Greenhouse: "Cannot read properties of undefined"), so what fails is tried again."""
+        async def there() -> tuple[bool, list[UploadControl], str]:
+            shown = await gateway.snapshot()
+            now, words = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory)), shown.text_content()
+            # Many forms replace the box with the file's name once a file is attached.
+            return any(outgoing.name in c.chosen for c in now) or outgoing.name in words, now, words
+
         for attempt in range(ATTACH_TRIES):
+            done, controls, words = await there()
+            if done:
+                return True
             if attempt:
-                await gateway.settle(ATTACH_PAUSE)
-                snap = await gateway.snapshot()
-                again = resume_controls(upload_controls(snap, parse_console(await gateway.console()).inventory))
-                if len(again) != 1:
+                if len(controls) != 1:
                     return False  # the box is gone or no longer clear: the user is asked
-                ctrl = again[0]
+                ctrl = controls[0]
                 events.append({"kind": "upload_again", "label": ctrl.label})
+            # The page's button first. The box behind it is mostly invisible, and pressing that takes five seconds to fail.
+            refs = ctrl.openers if ctrl.openers and attempt < ATTACH_TRIES - 1 else (*ctrl.openers, ctrl.ref)
             clicked = False
-            for ref in (*ctrl.openers, ctrl.ref):
+            for ref in refs:
                 try:
                     await gateway.upload(ref, ctrl.label, outgoing)
                     clicked = True
                     break
                 except ToolCallFailed as exc:  # an invisible input, or a button that opened no chooser
                     events.append({"kind": "upload_click_failed", "label": ctrl.label, "detail": str(exc)[:160]})
-            for look in range(ATTACH_LOOKS if clicked else 1):
+            looks = ATTACH_LOOKS if clicked else 0
+            for look in range(1 + ATTACH_LOOKS_ON_THE_WAY):
+                if look > looks:
+                    break
                 if look:
                     await gateway.settle(ATTACH_LOOK_EVERY)
-                shown = await gateway.snapshot()
-                after = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory))
-                # Many forms replace the box with the file's name once a file is attached.
-                if any(outgoing.name in c.chosen for c in after) or outgoing.name in shown.text_content():
+                done, controls, now = await there()
+                if done:
                     return True
+                new = "\n".join(x for x in now.splitlines() if x not in words)
+                if _UPLOAD_FAILED.search(new):
+                    break
+                if clicked and (new or not controls):
+                    looks = ATTACH_LOOKS_ON_THE_WAY  # it says something new, and no error: the file is on its way
+            if attempt < ATTACH_TRIES - 1:
+                await gateway.settle(ATTACH_PAUSE)
         return False
 
     def _was_sent(state: ApplicationState) -> bool:
@@ -1535,7 +1555,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
 
     def before_review(state: ApplicationState) -> Literal["review", "hand_over"]:
         """The user checks a form where it is sent: on the island, or in their own Chrome when the site only takes it there."""
-        return "hand_over" if svc.own is not None and svc.own.takes(state.get("page_url") or state["url"]) and state.get("own_boxes") else "review"
+        return "hand_over" if svc.own is not None and svc.own.takes(state.get("page_url") or state["url"]) and state.get("own_boxes") and not state.get("from_here") else "review"
 
     def hand_over(state: ApplicationState) -> ApplicationState:
         """Give the finished form to the user's own Chrome. Nothing is sent here: the user presses Submit there."""
@@ -1552,9 +1572,13 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     def in_your_chrome(state: ApplicationState) -> ApplicationState:
         """Until the page there says that it arrived (the extension reads it), or the user says so. A skip ends the run."""
         reply = interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_after_send(state)], "can_take_control": False, "notes": state.get("notes", [])}) or {}
-        if stance(str((reply.get("answers") or {}).get(IN_YOUR_CHROME) or "")) != "yes":
-            return persist(state, {"status": IN_YOUR_CHROME})
+        said = str((reply.get("answers") or {}).get(IN_YOUR_CHROME) or "")
         assert svc.own is not None
+        if said == FROM_HERE and not svc.own.only_there(state.get("page_url") or state["url"]):
+            svc.own.forget()
+            return persist(state, {"status": "awaiting_approval", "from_here": True})
+        if stance(said) != "yes":
+            return persist(state, {"status": IN_YOUR_CHROME})
         svc.own.forget()
         return _sent(state, PageSnapshot(url=state.get("page_url") or state["url"], title="", roots=[], raw=""), True)
 
@@ -1790,7 +1814,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_edge("learn", "fill_known")
     g.add_conditional_edges("prepare_review", unless_paused(before_review), {"review": "review", "hand_over": "hand_over", "paused": "paused"})
     g.add_edge("hand_over", "in_your_chrome")
-    g.add_conditional_edges("in_your_chrome", lambda s: END if s.get("status") in OVER_AFTER_SEND else "in_your_chrome", {"in_your_chrome": "in_your_chrome", END: END})
+    g.add_conditional_edges("in_your_chrome", lambda s: END if s.get("status") in OVER_AFTER_SEND else "review" if s.get("from_here") else "in_your_chrome",
+                            {"in_your_chrome": "in_your_chrome", "review": "review", END: END})
     g.add_conditional_edges("review", after_review, {"agree": "agree", "submit": "submit", "cancelled": "cancelled", "learn": "learn"})
     g.add_conditional_edges("agree", unless_paused(after_agree), {"submit": "submit", "fill_known": "fill_known", "paused": "paused"})
     g.add_conditional_edges("submit", unless_paused(after_submit),

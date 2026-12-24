@@ -72,6 +72,21 @@ class InventoryControl:
         return False  # [role=button] on a div: its script could do anything
 
 
+def _box(raw: object) -> dict | None:
+    """One filled box of the copied form (see ``copyForm`` in the harness), in the few kinds the extension knows."""
+    if not isinstance(raw, dict) or raw.get("t") not in {"text", "area", "select", "check", "radio", "city", "pick"}:
+        return None
+    box: dict = {k: str(raw[k])[:400] for k in ("n", "i", "l", "t", "x") if raw.get(k) not in (None, "")}
+    if isinstance(raw.get("k"), int):
+        box["k"] = raw["k"]
+    if raw["t"] == "pick":  # what a list shows as chosen, one or several
+        box["v"] = [str(x)[:400] for x in raw.get("v") or [] if x][:40] if isinstance(raw.get("v"), list) else []
+        return box if box["v"] else None
+    if raw.get("v") in (None, ""):
+        return box if raw["t"] in {"check", "radio"} else None  # ticked is all there is to say about those
+    return {**box, "v": str(raw["v"])[:20000]}
+
+
 def parse_console(text: str) -> HarnessEvents:
     out = HarnessEvents()
     for line in text.splitlines():
@@ -85,9 +100,7 @@ def parse_console(text: str) -> HarnessEvents:
         if not isinstance(data, dict):
             continue
         if m.group(1) == "FORM" and isinstance(data.get("boxes"), list):
-            out.form = {"path": str(data.get("path", ""))[:300], "t": data.get("t"), "boxes": [
-                {k: (int(b[k]) if k == "k" else str(b[k])[:20000 if k == "v" else 400]) for k in ("n", "i", "k", "l", "v", "t", "x") if b.get(k) not in (None, "")}
-                for b in data["boxes"][:200] if isinstance(b, dict) and b.get("t") in {"text", "area", "select", "check", "radio", "city"}]}
+            out.form = {"path": str(data.get("path", ""))[:300], "t": data.get("t"), "boxes": [b for raw in data["boxes"][:200] if (b := _box(raw))]}
         elif m.group(1) == "FIELDS" and isinstance(data.get("fields"), list):
             fields = []
             for f in data["fields"][:200]:

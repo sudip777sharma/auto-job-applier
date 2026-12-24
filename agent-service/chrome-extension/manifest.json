@@ -4,10 +4,12 @@
   "version": "1.0",
   "description": "Puts an application that the Auto Job Applier on this computer prepared into the company's form. You check it and press Submit.",
   "host_permissions": ["http://127.0.0.1/*"],
-  "background": { "service_worker": "worker.js" },
+  "background": {
+    "service_worker": "worker.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*"],
+      "matches": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*", "https://job-boards.greenhouse.io/*", "https://job-boards.eu.greenhouse.io/*", "https://boards.greenhouse.io/*"],
       "js": ["fill.js"],
       "run_at": "document_idle"
     }

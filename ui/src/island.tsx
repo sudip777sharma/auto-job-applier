@@ -285,6 +285,7 @@ function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send:
   const [copied, setCopied] = useState("");
   const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => setCopied(text), () => setCopied(""));
   const Copy = ({ text }: { text: string }) => <button className="link" onClick={() => copy(text)}>{copied === text ? "Copied" : "Copy"}</button>;
+  const here = own.or_here && <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "here" })}>Send it from the app instead</button>;
   if (!own.ready)
     return <div className="ask">
       <p>{reason}.</p>
@@ -295,6 +296,7 @@ function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send:
         <li>Press <b>Load unpacked</b> and choose this folder: <code>{own.folder}</code> <Copy text={own.folder} /></li>
       </ol>
       <p className="soft">I notice it by myself and open the form. It only fills what I give it, and it never presses Submit.</p>
+      {here && <div className="row">{here}</div>}
     </div>;
   return <div className="ask">
     {own.stage === "opening" && <p>I'm opening the form in your own Chrome and filling it there.</p>}
@@ -305,6 +307,7 @@ function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send:
     <div className="row">
       <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "open" })}>Open it again</button>
       <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "sent" })}>It went through</button>
+      {here}
     </div>
   </div>;
 }

@@ -135,7 +135,7 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
 
 # What the model chose or wrote, which the user then read on the review and sent: as good as the user's own words. What a
 # rule picked from the resume ("picked:") is not kept: it costs nothing to pick again, and a rule that was wrong once would
-# otherwise stay wrong for good (Node.js as the main language of a Java developer, on HackerRank's form).
+# otherwise stay wrong for good (Node.js as the main language of a Java developer).
 _LEARNED = ("picked by the model:", "generated:confirmed")
 
 

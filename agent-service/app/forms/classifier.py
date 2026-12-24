@@ -106,7 +106,7 @@ _FREE_TEXT = re.compile(
 )
 
 
-# Whole statements to agree with, offered as Yes and No: "I understand that Coinbase may use AI tools ...".
+# Whole statements to agree with, offered as Yes and No: "I understand that Acme may use AI tools ...".
 _STATEMENT = re.compile(r"^(?:by (?:submitting|clicking|checking|selecting)\b.*\b)?i (?:agree|accept|consent|acknowledge|understand|confirm|certify|have read|read and|hereby)\b")
 # Rules for whole sentences are kept away from the text of a policy.
 _LONGEST_QUESTION = 420
@@ -132,7 +132,7 @@ def classify(field: FormField, *, label_override: str | None = None, company: st
         if _DECLARATION.search(candidate):
             return Classification(FieldKind.DECLARATION, reason="declaration or consent")
         personal = personal_topic(raw if candidate is label and raw else candidate)
-        # What a question explains in brackets isn't what it asks: Okta's "personal relationships" spell out "(including sexual ...)".
+        # What a question explains in brackets isn't what it asks: "personal relationships" spell out "(including sexual ...)".
         asks = normalize_label(without_hints(raw)) if candidate is label and raw else candidate
         if personal or _PROTECTED.search(asks or candidate):
             return Classification(FieldKind.PROTECTED_ATTRIBUTE, key=personal, reason="a personal question")

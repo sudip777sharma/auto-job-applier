@@ -40,10 +40,10 @@ const CITIES = { bangalore: ["Bangalore, Karnataka, India", "Bangalore, Tamil Na
   bengaluru: ["Bengaluru, Karnataka, India"], pune: ["Pune, Maharashtra, India", "Pune Cantonment, Maharashtra, India"] };
 LISTS.prefer = ["Hyderabad", "Bengaluru", "Pune", "Others"]; LISTS.boot = ["0-3yrs", "3yrs+"];
 const how = new URLSearchParams(location.search);
-// ?ask=1: two of the questions Capco's form added on 24 Dec 2026. ?code=1: the site mails a code after send, as Greenhouse does when its bot check isn't sure.
+// ?ask=1: two questions as a real form asked them. ?code=1: the site mails a code after send, as Greenhouse does when its bot check isn't sure.
 if (how.get("ask")) document.querySelector("#submit").insertAdjacentHTML("beforebegin", `<div class="f select" data-id="prefer" data-label="What is your preferred location?" data-required="1"></div>
   <div class="f select" data-id="boot" data-label="How many years of experience you have in Micro-services/ Spring Boot?" data-required="1"></div>`);
-// ?work=1: the job and school boxes of Coinbase's form, as they are there: no heading, and the same names for both kinds of dates.
+// ?work=1: job and school boxes as they are on a real form: no heading, and the same names for both kinds of dates.
 // The list of schools is searched on a server, which takes half a second and keeps the old choices on show meanwhile.
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const SCHOOLS = ["0 - Other", ...Array.from({ length: 99 }, (_, i) => `Aa College ${i}`), "Example Institute of Technology", "University of Pune"];

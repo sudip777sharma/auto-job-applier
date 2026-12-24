@@ -210,18 +210,112 @@ def test_the_extension_presses_nothing_and_asks_for_little():
     assert (own_chrome.SOURCE / "key.js").exists() is False, "the key is only written on the user's computer"
 
 
+# ------------------------------------------------------------------ Greenhouse: there when it is the shorter way
+
+
+GH = "https://job-boards.greenhouse.io"
+
+
+@pytest.fixture
+def greenhouse(monkeypatch):
+    from app.discovery import boards
+
+    jobs = [OpenJob("greenhouse", c.lower(), n, f"{GH}/{c.lower()}/jobs/{n}", "Backend Engineer", c, "Pune, India", TEXT, facts=job_facts(TEXT, title="Backend Engineer", company=c, location="Pune, India"))
+            for c, n in (("Acme", "8165441"), ("Beta", "8165442"))]
+    monkeypatch.setattr(boards, "known_boards", lambda: [Board("greenhouse", "acme"), Board("greenhouse", "beta")])
+    monkeypatch.setattr(boards, "search", lambda found, **k: Search(jobs=list(jobs), looked_at=20, boards=2, failed=[]))
+    return jobs
+
+
+def test_greenhouse_is_sent_from_the_app_until_the_helper_is_there(env, greenhouse):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        chrome = Chrome(c)
+        s = start(c, *map(page, greenhouse), chosen=2)
+        assert s["phase"] == "review" and not chrome.opened, "without the helper nothing changes"
+        c.post("/api/auto/skip", json={})
+        _until_job(c, "Beta")
+        c.post("/api/auto/skip", json={})
+        wait_phase(c, "done")
+        chrome.says("hello")
+        c.post("/api/auto/find")
+        env[3].execute("UPDATE applications SET status = 'failed'")
+        env[3].commit()
+        s = start(c, *map(page, greenhouse))
+        assert s["phase"] == "ask" and s["own"]["or_here"] is True and chrome.opened == [greenhouse[0].url] and _sends(c) == 0
+        got = chrome.says("form", url=f"{greenhouse[0].url}?utm=1").json()
+        assert got["form"]["boxes"] and chrome.says("form", url=greenhouse[1].url).json()["form"] is None
+        assert chrome.says("said", url=f"{greenhouse[0].url}/confirmation", pressed=True, text="Thank you for applying").json()["arrived"] is True
+        assert "Submitted" in wait_phase(c, "done", "failed")["message"] and status(env) == "submitted" and _sends(c) == 0
+
+
+def test_the_user_can_send_it_from_the_app_after_all(env, greenhouse):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        chrome = Chrome(c)
+        chrome.says("hello")
+        form = page(greenhouse[0])
+        form.elements[-1].on_click = lambda p: p.texts.append("Thank you for applying")
+        assert start(c, form)["phase"] == "ask"
+        assert c.post("/api/auto/own", json={"action": "here"}).status_code == 200
+        s = wait_phase(c, "review", "failed", "done")
+        assert s["phase"] == "review" and s["interrupt"]["kind"] == "approve_submit" and _sends(c) == 0, "the user still approves it first"
+        assert chrome.says("form", url=greenhouse[0].url).json()["form"] is None, "it isn't offered in Chrome any more"
+        c.post("/api/auto/reply", json={"approve": True})
+        assert "Submitted" in wait_phase(c, "done", "failed", "ask")["message"] and _sends(c) == 1
+
+
+def test_lever_can_only_be_sent_from_the_user_s_chrome(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        chrome = Chrome(c)
+        chrome.says("hello")
+        s = start(c, page(JOBS[0]))
+        assert s["phase"] == "ask" and s["own"]["or_here"] is False
+        c.post("/api/auto/own", json={"action": "here"})
+        s = wait_phase(c, "ask", "review", "failed", "done")
+        assert s["phase"] == "ask" and s["interrupt"]["questions"][0]["key"] == "own_chrome" and _sends(c) == 0
+
+
+def test_what_the_user_changes_there_is_remembered(env, feed):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        chrome = Chrome(c)
+        chrome.says("hello")
+        start(c, page(JOBS[0]))
+        changed = [{"l": "Notice period", "v": "45 days"}, {"l": "Are you open to night shifts?", "v": "No"}, {"l": "Password", "v": "secret1"}]
+        assert chrome.says("said", url=HERE.replace(ID, OTHER), changed=changed).json() == {} and not c.get("/api/memory").json()["answers"], "only for the form that waits"
+        chrome.says("said", url=HERE, changed=changed)
+        chrome.says("said", url=HERE, changed=changed)  # pressed a second time after a refusal
+        known = c.get("/api/memory").json()
+        assert next(f["value"] for f in known["facts"] if f["key"] == "notice_period_days") == "45" and [a["answer"] for a in known["answers"]] == ["No"]
+        saved = c.get("/api/auto/state").json()["saved"]
+        assert "Password" not in saved and len(saved) == len(set(saved)) and c.get("/api/auto/state").json()["phase"] == "ask"
+
+
+def test_what_a_list_shows_is_copied_and_nothing_else_gets_in():
+    from app.browser.observer import parse_console
+
+    boxes = [{"t": "pick", "i": "country", "n": "", "l": "Country", "v": ["India +91"]}, {"t": "pick", "i": "q", "l": "Languages", "v": ["Java", "Kotlin", ""]}, {"t": "pick", "i": "empty", "v": []},
+             {"t": "pick", "i": "odd", "v": "text"}, {"t": "text", "i": "phone", "l": "Phone", "v": "9", "k": 2}, {"t": "script", "v": "x"}, "junk", {"t": "text", "i": "blank", "v": ""}, {"t": "check", "n": "agree", "v": ""}]
+    got = parse_console("[INFO] [AJA-FORM] " + json.dumps({"path": "/acme/jobs/1", "boxes": boxes, "t": 1}) + " @ x").form["boxes"]
+    assert [(b.get("i") or b["n"], b.get("v")) for b in got] == [("country", ["India +91"]), ("q", ["Java", "Kotlin"]), ("phone", "9"), ("agree", None)] and got[2]["k"] == 2
+
+
 # ------------------------------------------------------------------ the whole way, with two real browsers
 
 
 class Site:
     """A company's page on Lever, served here: the form, its thank-you page, and a first answer that refuses."""
 
-    def __init__(self, refuse=0):
+    def __init__(self, refuse=0, built=None):
+        """``built``: the folder with the Greenhouse-like page; without it, the Lever-like one."""
         import http.server
         import threading
 
         boards = Path(__file__).parent.parent / "test-pages" / "boards"
         form = re.sub(r"<script>.*</script>", "<script src='/lever_own.js'></script>", (boards / "lever.html").read_text(encoding="utf-8"), flags=re.S).replace('action="/sent"', "")
+        form = form.replace("</style>", ".visible-resume-upload{text-transform:uppercase}</style>")  # as on the real one: the file's name shows in capitals
         self.posts, self.refuse = [], refuse
         site = self
 
@@ -237,6 +331,10 @@ class Site:
                 self.wfile.write(body.encode("utf-8"))
 
             def do_GET(self):
+                if built:
+                    if self.path == "/form.js":
+                        return self._send((built / "form.js").read_text(encoding="utf-8"), "text/javascript")
+                    return self._send((built / "form.html").read_text(encoding="utf-8") if self.path == "/acme/jobs/8165441" else "", code=200 if self.path.startswith("/acme/jobs/8165441") else 404)
                 if self.path == "/lever_own.js":
                     return self._send((boards / "lever_own.js").read_text(encoding="utf-8"), "text/javascript")
                 if self.path == f"/acme/{ID}/thanks":
@@ -245,6 +343,8 @@ class Site:
 
             def do_POST(self):
                 site.posts.append(self.rfile.read(int(self.headers["content-length"])).decode("latin1"))
+                if built:
+                    return self._send("{}", "application/json")
                 if site.refuse:
                     site.refuse -= 1
                     return self._send(form.replace("<form", "<p>There was an error verifying your application. Please try again.</p><form", 1))
@@ -252,14 +352,15 @@ class Site:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.server.server_port}/acme/{ID}/apply"
+        self.url = f"http://127.0.0.1:{self.server.server_port}/acme/" + ("jobs/8165441" if built else f"{ID}/apply")
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("refuse", [0, 1])
-def test_the_whole_way_with_two_browsers(pg, tmp_path, refuse):
+@pytest.mark.parametrize("kind, refuse", [("lever", 0), ("lever", 1), ("greenhouse", 0)])
+def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
     """The app fills the form in its own browser and never presses Submit; the extension fills the same form in the user's Chrome;
-    the user presses Submit there; the app sees that it arrived. The second time the site refuses once, as Hevo Data's did."""
+    the user presses Submit there; the app sees that it arrived. Lever's: once taken, and once refused first, as real ones were.
+    Greenhouse's: drawn by the server and brought to life later, with the real react-select."""
     import os
     import shutil
     import socket
@@ -285,20 +386,33 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, refuse):
     if not core or "--executable-path" not in args:
         pytest.skip("needs playwright-core and a Chromium: AJA_TEST_PLAYWRIGHT, AJA_TEST_MCP_ARGS")
     chromium = args[args.index("--executable-path") + 1]
+    built = None
+    if kind == "greenhouse":
+        modules = os.environ.get("AJA_TEST_REACT")
+        if not modules:
+            pytest.skip("needs react, react-dom, react-select and esbuild: AJA_TEST_REACT")
+        built = tmp_path / "page"
+        built.mkdir()
+        subprocess.run(["node", str(own_chrome.SOURCE / "test" / "page.cjs"), modules, str(Path(__file__).parent.parent / "test-pages" / "boards" / "greenhouse_react.jsx"), str(built)], check=True)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    site = Site(refuse)
+    site = Site(refuse, built)
     schema = pg.execute("SELECT current_schema() AS s").fetchone()["s"]
     dsn = f"{PG_DSN}?options=-csearch_path%3D{schema},public"
     settings = get_settings().model_copy(update={"state_dir": tmp_path / "state", "database_url": dsn, "api_port": port, "chrome_extension_dir": tmp_path / "ext", "fill_real_sites": True,
                                                  "ui_dist": tmp_path / "no-ui", "upload_root": Path(os.environ.get("AJA_TEST_UPLOAD_ROOT") or get_settings().upload_root)})
     facts = {FactKey.FULL_NAME: "Asha Rao", FactKey.EMAIL: "asha@example.com", FactKey.PHONE: "9000000001", FactKey.CURRENT_CITY: "Bangalore", FactKey.CURRENT_COMPANY: "Initech",
-             FactKey.LINKEDIN_URL: "https://www.linkedin.com/in/asha", FactKey.CURRENT_CTC: "6.5 LPA", FactKey.NOTICE_PERIOD_DAYS: 60, FactKey.TOTAL_EXPERIENCE_YEARS: 2.4, FactKey.SKILLS: ["Java", "Spring Boot"]}
+             FactKey.LINKEDIN_URL: "https://www.linkedin.com/in/asha", FactKey.CURRENT_CTC: "8.4 LPA", FactKey.NOTICE_PERIOD_DAYS: 60, FactKey.TOTAL_EXPERIENCE_YEARS: 2.4, FactKey.SKILLS: ["Java", "Spring Boot"],
+             FactKey.OVER_18: "Yes", FactKey.GENDER: "Female"}
     for key, value in facts.items():
         save_fact(pg, CandidateFact(key=key, value=value, status=FactStatus.VERIFIED, source="user:synthetic"))
     set_preference(pg, "preferred_locations", ["Bangalore"])
-    job = upsert_job(pg, source="lever:acme", source_job_id=ID, url=site.url.removesuffix("/apply"), company="Acme", title="SDE I", location="Bengaluru", description=TEXT)
+    from datetime import date
+
+    from app.profile.store import ProfileItem, save_item
+    save_item(pg, ProfileItem(kind="experience", title="Software Engineer", organization="Initech", start_date=date(2024, 8, 12), is_current=True, skills=["Java"], status=FactStatus.VERIFIED, source="user:synthetic"))
+    job = upsert_job(pg, source=f"{kind}:acme", source_job_id=ID, url=site.url.removesuffix("/apply"), company="Acme", title="SDE I", location="Bengaluru", description=TEXT)
     pg.execute("UPDATE jobs SET apply_url = %s WHERE id = %s", (site.url, job))
     pg.commit()
 
@@ -322,8 +436,9 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, refuse):
         manifest = json.loads((folder / "manifest.json").read_text())
         manifest["content_scripts"][0]["matches"].append("http://127.0.0.1/*")  # the test's page isn't on lever.co
         (folder / "manifest.json").write_text(json.dumps(manifest))
+        typed = {"greenhouse": {"#start-date-year-0": "2023", "#question_4": "https://www.linkedin.com/in/asha-new"}, "lever": {'[name="cards[a][field0]"]': "9 LPA"}}[kind]  # the user corrects something there
         own._opener = lambda url: users.append(subprocess.Popen(["node", str(own_chrome.SOURCE / "test" / "user.cjs"), core, chromium, str(folder), str(tmp_path / f"chrome-{len(users)}"), url,
-                                                                 os.environ.get("AJA_TEST_PICTURE", "")], stdout=subprocess.PIPE, text=True))
+                                                                 os.environ.get("AJA_TEST_PICTURE", "")], stdout=subprocess.PIPE, text=True, env={**os.environ, "USER_TYPES": json.dumps(typed)}))
         own.heard()
         pdf = write_pdf(tmp_path / "Asha Rao Resume.pdf", RESUME_LINES)
         assert c.post("/api/documents", files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")}, data={"kind": "resume", "title": "Resume"}).status_code == 200
@@ -346,14 +461,25 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, refuse):
             time.sleep(0.25)
         there = json.loads(users[0].communicate(timeout=30)[0]) if users else {}
         assert s["phase"] == "done", (s["phase"], s["message"], stages, asked, there)
-        assert "error" not in there and there["end"].endswith("/thanks") and len(there["rounds"]) == 1 + refuse, there
-        for seen in there["rounds"]:
+        assert "error" not in there and there["end"].endswith(("/thanks", "/confirmation")) and len(there["rounds"]) == 1 + refuse, there
+        if kind == "greenhouse":
+            seen, post = there["rounds"][0], json.loads(site.posts[0])
+            want = {"first_name": "Asha", "last_name": "Rao", "email": "asha@example.com", "phone": "9000000001", "country": "India +91", "candidate-location": "Bangalore, Karnataka, India", "company-name-0": "Initech",
+                    "title-0": "Software Engineer", "start-date-month-0": "August", "start-date-year-0": "2024", "question_1": "60 days", "question_2": "Java", "question_3": "Yes",
+                    "question_4": "https://www.linkedin.com/in/asha", "gender": "Female"}
+            assert {k: seen.get(k) for k in want} == want
+            assert "consent" not in seen and post["consent"] is True and post["trusted"] is True, "the statement and the press are the user's"
+            assert post["question_2"] == ["Java"] and post["candidate-location"] == want["candidate-location"] and post["resume"].endswith(".pdf"), post
+        for seen in there["rounds"] if kind == "lever" else ():
             assert (seen["name"], seen["email"], seen["phone"], seen["org"], seen["urls[LinkedIn]"]) == ("Asha Rao", "asha@example.com", "9000000001", "Initech", "https://www.linkedin.com/in/asha"), "not what the site read from the resume"
             assert seen["location"].startswith("Bengaluru") and json.loads(seen["selectedLocation"])["name"].startswith("Bengaluru")
-            assert "6.5" in seen["cards[a][field0]"] and "60" in seen["cards[a][field1]"] and seen["cards[a][field3]"] == "2" and seen["resume"].endswith(".pdf")
+            assert "8.4" in seen["cards[a][field0]"] and "60" in seen["cards[a][field1]"] and seen["cards[a][field3]"] == "2" and seen["resume"].endswith(".pdf")
             assert "cards[b][field0]" not in seen, "a statement is the user's to tick"
-        assert len(site.posts) == 1 + refuse and all('name="cards[a][field3]"' in p and "%PDF" in p for p in site.posts), "one application for each press of the user"
+        assert len(site.posts) == 1 + refuse, "one application for each press of the user"
+        assert kind == "greenhouse" or all('name="cards[a][field3]"' in p and "%PDF" in p for p in site.posts)
         assert ("refused" in stages) == bool(refuse) and stages[0] == "opening"
+        known = {f["key"]: f["value"] for f in c.get("/api/memory").json()["facts"]}
+        assert (known["linkedin_url"], known["current_ctc"]) == (("https://www.linkedin.com/in/asha-new", "8.4 LPA") if kind == "greenhouse" else ("https://www.linkedin.com/in/asha", "9 LPA")), known
         assert pg.execute("SELECT status FROM applications").fetchone()["status"] == "submitted"
         print(json.dumps({"app": round(time.time() - started, 1), "there": there["seconds"], "asked": asked, "stages": stages}))
     finally:

@@ -1,29 +1,48 @@
 # Auto Job Applier
 
-Local-first job search and application assistant: finds and ranks jobs, fills application forms from your verified profile, writes evidence-backed answers, uploads the right resume, and hands control to you for sign-ins, checks, declarations and the final submit.
+Finds software jobs that fit you, fills the application forms with what it knows about you, asks only what it can't know, and sends nothing without your press. It runs on your own computer: the app, the database, the models and the browsers.
+
+- How it works and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- What works today: [docs/PRODUCT_STATUS.md](docs/PRODUCT_STATUS.md), and what doesn't: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)
 
 ## Start (Windows)
 
-1. Copy `agent-service/.env.example` to `agent-service/.env` and set `AJA_DATABASE_URL`.
-2. `ollama pull qwen3:4b` (and optionally `ollama pull all-minilm` for semantic search).
-3. Double-click `start.bat` (or `python -m app.launcher` inside `agent-service`).
+You need PostgreSQL, Node.js, Git, Python 3.13 and [Ollama](https://ollama.com).
 
-The launcher checks PostgreSQL, Ollama, Playwright MCP and Mirage, starts MCP with the dedicated profile and the harness script if it isn't running (its output goes to `data/private/logs/browser.log`), builds the UI when its sources changed, serves the practice job on 127.0.0.1:8766, and opens http://127.0.0.1:8000. `python -m app.launcher --check` only prints the health table.
+1. `ollama pull qwen3:4b` and `ollama pull all-minilm`
+2. Copy `agent-service/.env.example` to `agent-service/.env` and set `AJA_DATABASE_URL`.
+3. Double-click `start.bat`, or run `python -m app.launcher` in `agent-service`.
 
-It also opens the floating island: a small window at the top centre of the screen that stays on top while the agent works in its own browser. It shows one line while working, opens by itself when it needs an answer, when the form is ready to check, or when a run ends, and has Take control and Resume. Set `AJA_ISLAND=0` to keep the panel in the browser page only; if the island can't start, the browser page has the same panel. The practice job (for tests) is under Details.
+A small window, the island, opens at the top of the screen. Press **Find jobs for me**, choose from the list, and press **Fill these**.
 
-The Home tab runs everything from one button: read the job, score it, pick the resume, fill the form, draft answers from the resume, then ask only for what is missing and wait for your approval. "Run the practice job" does it on a made-up job on this computer. Real job sites are read and scored but not filled unless `AJA_FILL_REAL_SITES=1`. Mirage is optional: `pip install -r agent-service/requirements-vision.txt`. What works where is in `docs/PRODUCT_STATUS.md`.
+`python -m app.launcher --check` only says what is running and what is missing.
 
-If your own MCP server is already on port 8931 without the harness, stop it first so the launcher can start one with `--init-script`.
+## The helper in your own Chrome
 
-## First real-site run
+Some sites take no application from an automated browser. For those, the app hands you the finished form in your own Chrome. The island shows how, the first time it is needed:
 
-1. **Status** tab: everything required shows ok.
-2. **Profile**: add your facts (mark them verified), projects and preferences. **Documents**: upload your resumes.
-3. **Domains**: approve naukri.com (or the site you'll use).
-4. **Jobs**: search Naukri, or paste a job URL. Sign in yourself in the agent browser if asked, then search again.
-5. Pick a job, **Apply…**, optionally paste the application form URL.
-6. **Application**: answer what it asks; use **Take control** for anything it can't do, then **Hand back**.
-7. Check the review, then **Submit** or **Cancel**. The **Tracker** keeps the history.
+1. Open `chrome://extensions` in Chrome.
+2. Turn on **Developer mode**.
+3. Press **Load unpacked** and choose the folder that the island names.
 
-What has and hasn't been verified is in `docs/COMPATIBILITY.md` and `docs/KNOWN_ISSUES.md`.
+## Settings
+
+Set these in `agent-service/.env` or as environment variables.
+
+| Setting | Meaning |
+|---|---|
+| `AJA_FILL_REAL_SITES=1` | also fill a real site that you started with a link; jobs from the list are filled anyway |
+| `AJA_SECOND_BROWSER=0` | one browser window: fill the forms one after another |
+| `AJA_ISLAND=0` | no island, the panel stays in the browser page |
+| `AJA_FIND_JOBS_AT_START=0` | don't look for jobs at the start |
+| `AJA_READ_PUBLIC_PAGES=0` | don't read your GitHub and portfolio site |
+
+## Tests
+
+```
+cd agent-service
+python -m pytest                  # no browser needed; AJA_TEST_DATABASE_URL for the parts with a database
+python -m pytest -m integration   # real Chromium, see docs/TEST_STRATEGY.md
+```
+
+Test data is made up. No test touches a company's site or sends an application.

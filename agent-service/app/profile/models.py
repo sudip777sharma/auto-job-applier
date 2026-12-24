@@ -98,7 +98,7 @@ def with_scheme(key: "FactKey", value: object) -> object:
 
     Only a bare host (with an optional path) gets the scheme; anything else is left for
     ``shape_problem`` to refuse, so "my linkedin" or "ftp://x" are still not web addresses.
-    A LinkedIn or GitHub name typed by itself ("sudip777") becomes the address of that profile.
+    A LinkedIn or GitHub name typed by itself ("asha-rao") becomes the address of that profile.
     """
     if key.value.endswith("_url") and isinstance(value, str):
         text = value.strip()

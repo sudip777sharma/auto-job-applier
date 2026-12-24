@@ -23,13 +23,13 @@ def test_every_fact_has_a_name_people_use():
 
 def test_changing_keeps_what_it_said_before_and_forgetting_keeps_nothing(pg):
     say(pg, "current_ctc", "6 LPA")
-    say(pg, "current_ctc", "6.5 LPA")
+    say(pg, "current_ctc", "8.4 LPA")
     approve_answer(pg, "are you open to night shifts", "No", [], options=["Yes", "No"], company="Acme")
     answer = find_approved_answer(pg, "Are you open to night shifts?")
     assert change_answer(pg, answer["id"], "Yes")
     known = everything(pg)
     [pay] = known["facts"]
-    assert (pay["name"], pay["value"], [b["value"] for b in pay["before"]], pay["where"]) == ("Current pay", "6.5 LPA", ["6 LPA"], "You said it on a form")
+    assert (pay["name"], pay["value"], [b["value"] for b in pay["before"]], pay["where"]) == ("Current pay", "8.4 LPA", ["6 LPA"], "You said it on a form")
     [shifts] = known["answers"]
     assert (shifts["answer"], [b["value"] for b in shifts["before"]], shifts["company"]) == ("Yes", ["No"], "Acme")
     assert forget_answer(pg, shifts["id"]) and not everything(pg)["answers"]

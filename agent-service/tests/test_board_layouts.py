@@ -220,7 +220,7 @@ async def test_a_greenhouse_form_gets_its_city(boards, city):
 @pytest.mark.integration
 async def test_the_form_that_asked_twelve_questions_asks_one_and_agrees_with_the_press_that_sends(boards):
     """24 Dec 2026, the user in front of twelve questions: "I gave him for the one job. It should have remembered it." """
-    me = someone(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="6.5 LPA", expected_ctc="10 LPA", gender="Male", transgender="No", veteran="No",
+    me = someone(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="8.4 LPA", expected_ctc="14 LPA", gender="Male", transgender="No", veteran="No",
                  ethnicity="South Asian (Bangladeshi / Indian / Nepali / Pakistani)", knows_someone_there="No")
 
     async def send(go, client, ask):
@@ -238,16 +238,16 @@ async def test_the_form_that_asked_twelve_questions_asks_one_and_agrees_with_the
     assert sent["gender"] == ["Male"] and sent["trans"] == ["No"] and sent["veteran"] == ["No, I am not a veteran"] and sent["race"] == ["South Asian (Bangladeshi / Indian / Nepali / Pakistani)"]
     assert sent["knows"] == "No"
     shown = {f["label"].strip("* "): f for f in ask["filled"]}
-    assert shown["What is your current compensation"]["value"] == "6.5 LPA" and shown["I identify my gender as:"]["check"]
+    assert shown["What is your current compensation"]["value"] == "8.4 LPA" and shown["I identify my gender as:"]["check"]
 
 
-CAPCO = dict(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="6.5 LPA", expected_ctc="10 LPA", gender="Male", transgender="No", veteran="No",
+MANY = dict(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="8.4 LPA", expected_ctc="14 LPA", gender="Male", transgender="No", veteran="No",
              ethnicity="South Asian (Bangladeshi / Indian / Nepali / Pakistani)", knows_someone_there="No", preferred_locations=["Bangalore", "Pune", "Hyderabad"])
 
 
 @pytest.mark.integration
 async def test_the_site_mails_a_code_and_the_form_is_kept_until_the_user_typed_it(boards):
-    """24 Dec 2026, Capco: the app opened the next job while the user was typing the code. Then Sigmoid: he took control,
+    """The app once opened the next job while the user was typing the code. Another time he took control,
     typed it and gave the browser back, and the app looked for a submit button on the thank-you page."""
     type_it = """() => { [...'K7Q2M9XA'].forEach((c, i) => { document.querySelector('#security-input-' + i).value = c }); document.querySelector('#submit').click(); return 1 }"""
 
@@ -265,23 +265,23 @@ async def test_the_site_mails_a_code_and_the_form_is_kept_until_the_user_typed_i
         return out["status"], [e["kind"] for e in out["events"]]
 
     seen = {}
-    status, events = await _run(boards, "greenhouse_full.html?code=1", someone(**CAPCO), then=send, asked=seen)
+    status, events = await _run(boards, "greenhouse_full.html?code=1", someone(**MANY), then=send, asked=seen)
     assert status == "submitted" and events.count("site_code") >= 1
 
 
 @pytest.mark.integration
 async def test_one_of_the_user_s_cities_goes_into_a_short_list(boards):
-    """Capco's "What is your preferred location?": all three cities were typed into it, nothing matched, and it asked again and again."""
+    """"What is your preferred location?": all three cities were typed into it, nothing matched, and it asked again and again."""
     seen = {}
     ANSWERS["How many years of experience you have in Micro-services/ Spring Boot?"] = "0-3yrs"
-    ask, _, page = await _run(boards, "greenhouse_full.html?ask=1", someone(**CAPCO), asked=seen)
+    ask, _, page = await _run(boards, "greenhouse_full.html?ask=1", someone(**MANY), asked=seen)
     assert "What is your preferred location?" not in seen and page["got"]["prefer"] == "Bengaluru", (seen.keys(), page["got"])
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("school", "goes_in"), [("Example University of Technology (EUT), Burla", "0 - Other"), ("Example Institute of Technology", "Example Institute of Technology")])
 async def test_job_and_school_boxes_come_from_the_profile(boards, pg, school, goes_in):
-    """Coinbase's form asked for the company, the title and the school, put the years of college at the company, and asked for
+    """A real form asked for the company, the title and the school, put the years of college at the company, and asked for
     the school five times, because its list doesn't have the user's university. "0 - Other" was the answer."""
     from app.profile.models import FactStatus
     from app.profile.store import ProfileItem, approve_answer, save_item
@@ -292,7 +292,7 @@ async def test_job_and_school_boxes_come_from_the_profile(boards, pg, school, go
     approve_answer(pg, "start date year", "2019", [])  # typed once for a school: it must not go in at the company
     approve_answer(pg, "end date month", "June", [])
     seen = {}
-    ask, _, page = await _run(boards, "greenhouse_full.html?work=1", someone(**CAPCO), asked=seen, conn=pg)
+    ask, _, page = await _run(boards, "greenhouse_full.html?work=1", someone(**MANY), asked=seen, conn=pg)
     boxes, got = page["boxes"], page["got"]
     assert not {"Company name", "Title", "School", "Degree", "Discipline", "Start date month", "Start date year", "End date month", "End date year"} & set(seen), [(k, q["reason"]) for k, q in seen.items()]
     assert (boxes["company-name-0"], boxes["title-0"], got["sm"], boxes["start-date-year-0"]) == ("Initech", "Engineer", "August", "2024")

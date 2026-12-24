@@ -1,6 +1,6 @@
 """What the app works out by itself instead of asking: years from the resume's dates, the right city of a list, and more.
 
-From the night of 24 December 2026, when Capco's form asked the user twelve questions and he said seven of them should
+From the night of 24 December 2026, when a form asked the user twelve questions and he said seven of them should
 have been known."""
 
 import re
@@ -69,7 +69,7 @@ def test_questions_the_first_real_forms_asked_again():
         assert subject(q, company="Acme") is not Ask.EMPLOYED, q
 
 
-@pytest.mark.parametrize("typed, kept", [("sudip777", "https://www.linkedin.com/in/sudip777"), ("www.linkedin.com/in/x-y", "https://www.linkedin.com/in/x-y"),
+@pytest.mark.parametrize("typed, kept", [("asha-rao", "https://www.linkedin.com/in/asha-rao"), ("www.linkedin.com/in/x-y", "https://www.linkedin.com/in/x-y"),
                                          ("https://www.linkedin.com/in/x", "https://www.linkedin.com/in/x"), ("my linkedin", "my linkedin"), ("-", "-")])
 def test_a_bare_linkedin_name_becomes_its_address(typed, kept):
     assert with_scheme(FactKey.LINKEDIN_URL, typed) == kept
@@ -137,7 +137,7 @@ def repo_save(pg, key, value):
 
 
 def test_a_phone_country_that_shows_only_its_code_is_no_change_of_the_user_s():
-    """24 December, Celonis: after Take control the app took "+91" for the user's own choice and couldn't find it in the list."""
+    """After Take control the app took "+91" for the user's own choice and couldn't find it in the list."""
     from app.workflow.application_graph import _users_changes
 
     def box(shown):
@@ -149,7 +149,7 @@ def test_a_phone_country_that_shows_only_its_code_is_no_change_of_the_user_s():
     assert _users_changes(state, box("Nepal +977"), {"e1": "k"}, {}) == {"k": "Nepal +977"}
 
 
-# ------------------------------------------------------------------ Rubrik's form, the same night
+# ------------------------------------------------------------------ another real form, the same night
 
 
 STUDY = {"kind": "education", "title": "Bachelor of Technology, Electronics & Telecommunication Engineering", "organization": "Example University of Technology (EUT), Burla",
@@ -177,7 +177,7 @@ def test_an_answer_for_school_answers_university_too(pg):
     assert found.answer == "Example University" and found.sure and recall(pg, None, "University email") is None
 
 
-async def test_rubrik_s_form_asks_nothing(pg, tmp_path):
+async def test_that_form_asks_nothing(pg, tmp_path):
     from tests.test_remembering import FIRST, form, resume, run
 
     for key, value in (("full_name", "Asha Rao"), ("gender", "Female")):
@@ -198,16 +198,16 @@ async def test_rubrik_s_form_asks_nothing(pg, tmp_path):
 
 
 def test_an_explanation_in_brackets_is_not_the_question():
-    """Okta's question about relatives explains "personal relationship (including sexual and/or romantic ...)"."""
+    """A question about relatives explains "personal relationship (including sexual and/or romantic ...)"."""
     from app.forms.classifier import FieldKind, classify
 
-    label = ("To the best of your knowledge, do you have any family members / relatives or personal relationships at Okta or at any suppliers, partners, or vendors that have a business "
-             "relationship with Okta? (For purposes of this question, a \u201cfamily member\u201d is defined as close personal friends (including sexual and/or romantic relationships), close relatives")
-    found = classify(_field(label, options=("Yes", "No")), company="Okta")
+    label = ("To the best of your knowledge, do you have any family members / relatives or personal relationships at Acme or at any suppliers, partners, or vendors that have a business "
+             "relationship with Acme? (For purposes of this question, a \u201cfamily member\u201d is defined as close personal friends (including sexual and/or romantic relationships), close relatives")
+    found = classify(_field(label, options=("Yes", "No")), company="Acme")
     assert found.kind is FieldKind.FACT and found.key is FactKey.KNOWS_SOMEONE, found
 
 
-# ------------------------------------------------------------------ HackerRank's form: what the app got wrong there
+# ------------------------------------------------------------------ what the app got wrong on a real form
 
 
 STACKS = ["Node.js / JavaScript / TypeScript", "Python / Django / Flask", "Java / Spring Boot / Kotlin", "Go", "Other"]
@@ -238,7 +238,7 @@ def test_the_total_without_internships_is_the_jobs_alone():
     assert subject("What is your total years of experience?") is FactKey.TOTAL_EXPERIENCE_YEARS
 
 
-# ------------------------------------------------------------------ Coinbase's form: jobs and schools
+# ------------------------------------------------------------------ jobs and schools
 
 
 def boxes(*labels):
