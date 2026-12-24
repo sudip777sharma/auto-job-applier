@@ -16,6 +16,7 @@ export interface AutoState {
   found?: Found | null; filling?: { title: string; company: string; n: number; of: number } | null;
   results?: { id: number; title: string; company: string; message: string; sent: boolean }[];
   own?: Own | null;
+  next?: { title: string; company: string; ready: boolean } | null; // the next chosen job, filled in the agent's other browser meanwhile
 }
 // A form that ends in the user's own Chrome (agent-service/chrome-extension): whether the extension is there, and how far it is.
 export interface Own { ready: boolean; folder: string; stage: "setup" | "opening" | "filled" | "pressed" | "refused"; filled?: number; missing?: string[]; said?: string }

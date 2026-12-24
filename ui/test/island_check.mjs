@@ -261,6 +261,19 @@ const type = async (w, el, value) => {
   check("memory: then it is gone", t.sent.at(-1)?.method === "DELETE" && t.sent.at(-1)?.url === "/api/memory/answers/5", JSON.stringify(t.sent));
 }
 
+// The next form is filled in the other browser meanwhile: one line says so, only while the user is looking at this one.
+{
+  const next = (ready) => ({ title: "Java Developer", company: "Beta", ready });
+  const filling = { title: "Java Developer", company: "Acme", n: 1, of: 3 };
+  const t = world([{ ...review, filling, next: next(false) }, { ...review, filling, next: next(true) }, { ...base, phase: "working", filling, next: next(true) }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("next: being filled", text(t.w).includes("Next: Beta, being filled now"), text(t.w));
+  t.advance(); await tick(t.w);
+  check("next: ready", text(t.w).includes("Next: Beta, ready"), text(t.w));
+  t.advance(); await tick(t.w);
+  check("next: not while this one is worked on", !text(t.w).includes("Next:"), text(t.w));
+}
+
 // 11. A form that has to be finished in the user's own Chrome: how to put the helper in, once, and then only what is going on there.
 {
   const reason = "This site takes no application from the browser I work in, so you send it from your own Chrome";

@@ -79,17 +79,17 @@ async def test_the_real_browser_with_its_saved_profile_opens_again(pg, tmp_path)
                 await rt.browser()
                 break
             except Exception:  # still starting
-                await rt._leave_browser()
+                await rt.desk.leave()
                 time.sleep(1)
-        assert "Page" in await rt._client.call("browser_navigate", {"url": "data:text/html,<title>One</title>"})
+        assert "Page" in await rt.desk._client.call("browser_navigate", {"url": "data:text/html,<title>One</title>"})
 
         async def broken(name, arguments):
             raise RuntimeError("Server-sent event exceeded the 1048576 byte limit")
 
-        rt._client.call = broken
+        rt.desk._client.call = broken
         await rt.renew_browser()
         await rt.browser()
-        assert "Two" in await rt._client.call("browser_navigate", {"url": "data:text/html,<title>Two</title>"})
+        assert "Two" in await rt.desk._client.call("browser_navigate", {"url": "data:text/html,<title>Two</title>"})
     finally:
         await rt.close()
         proc.terminate()

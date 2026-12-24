@@ -264,7 +264,9 @@ def test_recall_by_words_then_by_meaning(pg):
 
 
 @pytest.mark.parametrize("key, typed, stored", [
-    (FactKey.NOTICE_PERIOD_DAYS, "2 months", 60), (FactKey.NOTICE_PERIOD_DAYS, "60", 60), (FactKey.CURRENT_CTC, "6.5", "6.5 LPA"),
+    (FactKey.NOTICE_PERIOD_DAYS, "2 months", 60), (FactKey.NOTICE_PERIOD_DAYS, "60", 60), (FactKey.NOTICE_PERIOD_DAYS, "Two months", 60),
+    (FactKey.NOTICE_PERIOD_DAYS, "My notice period is 60 days.", 60), (FactKey.NOTICE_PERIOD_DAYS, "sixty days notice", 60), (FactKey.NOTICE_PERIOD_DAYS, "a month", 30),
+    (FactKey.NOTICE_PERIOD_DAYS, "60 days (negotiable)", 60), (FactKey.NOTICE_PERIOD_DAYS, "Immediate", 0), (FactKey.NOTICE_PERIOD_DAYS, "30 to 60 days", None), (FactKey.CURRENT_CTC, "6.5", "6.5 LPA"),
     (FactKey.CURRENT_CTC, "650000", "6.5 LPA"), (FactKey.VETERAN, "No, I am not a veteran", "No"), (FactKey.GENDER, "Male", "Male"),
     (FactKey.VETERAN, "I don't wish to answer", "I don't wish to answer"),
 ])

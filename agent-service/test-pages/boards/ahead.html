@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Job Application for Backend Engineer at COMPANY</title>
+<!-- A made-up company's form in the layout of Greenhouse, with the time such a page takes: its uploader is ready after a moment and
+     takes one more to store the file, and its lists open a moment after the click. -->
+<style>body{font-family:sans-serif;max-width:640px;margin:24px auto}label{display:block;margin:12px 0 4px}input{width:100%;padding:8px;box-sizing:border-box}[role=listbox]{border:1px solid #aaa}[role=option]{padding:6px;cursor:pointer}</style></head>
+<body><h1>Backend Engineer</h1><div>Bengaluru</div>
+<form id="f">
+<label for="n">Full Name*</label><input id="n" required><label for="e">Email*</label><input id="e" type="email" required><label for="p">Phone*</label><input id="p" required>
+<label for="r">Resume/CV*</label><input id="r" type="file"><div id="file"></div>
+<label for="c">Current company</label><input id="c">
+<div id="lists"></div>
+<button type="submit">Submit application</button></form>
+<script>
+const LISTS = { "Location (City)*": ["Bangalore, Karnataka, India", "Pune, Maharashtra, India"], "Notice period*": ["15 days", "30 days", "60 days", "90 days"], "Gender*": ["Male", "Female", "I don't wish to answer"] };
+for (const [label, options] of Object.entries(LISTS)) {
+  const id = "l" + Object.keys(LISTS).indexOf(label), box = document.createElement("div");
+  box.innerHTML = `<label id="${id}l" for="${id}">${label}</label><div class="v" id="${id}v"></div><input id="${id}" role="combobox" aria-labelledby="${id}l" aria-expanded="false" aria-required="true" autocomplete="off"><div id="${id}m"></div>`;
+  document.querySelector("#lists").append(box);
+  const input = box.querySelector("input"), menu = box.querySelector(`#${id}m`);
+  const open = () => setTimeout(() => { input.setAttribute("aria-expanded", "true"); const some = options.filter((o) => o.toLowerCase().includes(input.value.toLowerCase()));
+    menu.innerHTML = `<div role="listbox">${some.map((o) => `<div role="option">${o}</div>`).join("") || "No options"}</div>`;
+    for (const o of menu.querySelectorAll("[role=option]")) o.onclick = () => { input.value = ""; box.querySelector(".v").textContent = o.textContent; box.dataset.value = o.textContent; menu.innerHTML = ""; input.setAttribute("aria-expanded", "false"); }; }, 250);
+  input.onclick = open; input.oninput = open; input.onkeydown = (e) => { if (e.key === "Escape") { menu.innerHTML = ""; input.setAttribute("aria-expanded", "false"); } };
+}
+document.querySelector("#r").onchange = (e) => { const name = e.target.files[0].name; setTimeout(() => { document.querySelector("#file").textContent = name; }, 900); };
+document.querySelector("#f").onsubmit = (e) => { e.preventDefault(); if (!document.querySelector("#file").textContent || [...document.querySelectorAll("#lists > div")].some((b) => !b.dataset.value)) return; setTimeout(() => { location.href = "/sent/COMPANY"; }, 1200); };
+</script></body></html>

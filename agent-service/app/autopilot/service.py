@@ -18,13 +18,14 @@ import asyncio
 import logging
 import re
 import time
+from dataclasses import dataclass, field
 from typing import Any, Awaitable
 from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
 from app.api import actions
-from app.api.runtime import Runtime
+from app.api.runtime import Desk, Runtime
 from app.autopilot.memory import learn_from_sent, memory_for, remember
 from app.browser.domains import set_domain
 from app.browser.gateway import SubmitLedger
@@ -35,7 +36,7 @@ from app.storage import repository as repo
 
 log = logging.getLogger(__name__)
 
-POLL_SECONDS = 0.7
+POLL_SECONDS = 0.1
 ISLAND_SEEN_SECONDS = 5.0  # the island polls every second; longer than this and it is gone
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ENDED = frozenset({"withdrawn", "cancelled", "failed"})
@@ -110,13 +111,32 @@ class RunStore:
             c.commit()
 
 
+@dataclass
+class Ahead:
+    """The next chosen job's form, filled in the agent's other browser while the user looks at the current one. It stops
+    where every form stops, for the user's answers or their approval, and is shown when its turn comes."""
+
+    job_id: int
+    desk: Desk
+    voice: activity.Voice = field(default_factory=activity.Voice)  # quiet until its turn
+    task_id: str | None = None
+    resume: str = ""
+    work: asyncio.Task | None = None
+    look_again: bool = False  # the user said something new since it was filled
+    failed: bool = False  # it is filled anew when its turn comes
+
+
+AHEAD_FAULTS = 2  # after this many, the forms are filled one after another again
+
+
 def idle() -> dict[str, Any]:
     return {"phase": "idle", "url": "", "steps": [], "job": None, "interrupt": None, "task_id": None, "message": "",
             "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False,
             "found": None,  # what the last search for jobs brought
             # Filling the chosen jobs one after another: those still to do, which one this is, and how the others went.
             "queue": [], "filling": None, "results": [], "fault": False,
-            "own": None}  # a form that ends in the user's own Chrome: how far it is there
+            "own": None,  # a form that ends in the user's own Chrome: how far it is there
+            "next": None}  # the next job, which is being filled meanwhile: {title, company, ready}
 
 
 class Autopilot:
@@ -126,6 +146,9 @@ class Autopilot:
         self._work: asyncio.Task | None = None
         self._watching: asyncio.Task | None = None  # kept so it isn't dropped half way
         self._late: asyncio.Task | None = None
+        self._ahead: Ahead | None = None
+        self._ahead_faults = 0
+        self._window: asyncio.Task | None = None
         self._island_seen = 0.0
         latest = self.store.latest()
         self.run_id, self.state = latest if latest else (None, idle())
@@ -307,20 +330,26 @@ class Autopilot:
         chosen = [{k: listed[i][k] for k in ("id", "title", "company")} for i in dict.fromkeys(job_ids) if i in listed]
         if not chosen:
             raise FlowError(422, "Choose at least one job")
-        # Only the form on the panel can be continued. An older one for these jobs that never got as far as send
-        # would refuse a new try, so it is closed.
-        ledger = SubmitLedger(self.rt.settings.state_dir / "submits")
+        self._close_unfinished([j["id"] for j in chosen])
         with self.rt.pool.connection() as c:
-            for row in c.execute("SELECT task_id FROM applications WHERE job_id = ANY(%s) AND status = ANY(%s)",
-                                 ([j["id"] for j in chosen], list(UNFINISHED))).fetchall():
-                repo.set_status(c, row["task_id"], "submitted_unconfirmed" if ledger.pressed_for(row["task_id"]) else "withdrawn")
             for row in c.execute("SELECT COALESCE(apply_url, url) AS url FROM jobs WHERE id = ANY(%s)",
                                  ([j["id"] for j in chosen],)).fetchall():
                 if host := urlsplit(row["url"]).hostname:
                     set_domain(c, host, "approved", "you chose a job there")
         self.state = {**idle(), "phase": "working", "found": found, "queue": chosen[1:], "filling": {**chosen[0], "n": 1, "of": len(chosen)}}
         self.run_id = self.store.create(self.state)
+        self._ahead, self._ahead_faults = None, 0
         self._launch(self._fill_chosen(chosen[0]["id"]))
+        if len(chosen) > 1 and self.rt.other_desk() is not None:
+            self._window = asyncio.get_running_loop().create_task(self._open_other_window())
+
+    def _close_unfinished(self, job_ids: list[int]) -> None:
+        """Only the form on the panel can be continued. An older one for these jobs that never got as far as send
+        would refuse a new try, so it is closed."""
+        ledger = SubmitLedger(self.rt.settings.state_dir / "submits")
+        with self.rt.pool.connection() as c:
+            for row in c.execute("SELECT task_id FROM applications WHERE job_id = ANY(%s) AND status = ANY(%s)", (job_ids, list(UNFINISHED))).fetchall():
+                repo.set_status(c, row["task_id"], "submitted_unconfirmed" if ledger.pressed_for(row["task_id"]) else "withdrawn")
 
     def _result(self) -> dict[str, Any]:
         """How the current job went, for the list the user sees."""
@@ -362,14 +391,117 @@ class Autopilot:
         self.run_id = self.store.create(self.state)
         return job
 
-    async def _fill_chosen(self, job_id: int) -> None:
-        await self._front()
+    def _job_row(self, job_id: int) -> dict[str, Any]:
         with self.rt.pool.connection() as c:
-            job = c.execute("""SELECT j.id, COALESCE(j.apply_url, j.url) AS url, j.company, j.title, a.score, a.match, a.analysis
-                               FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE j.id = %s""", (job_id,)).fetchone()
+            return c.execute("""SELECT j.id, COALESCE(j.apply_url, j.url) AS url, j.company, j.title, a.score, a.match, a.analysis
+                                FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE j.id = %s""", (job_id,)).fetchone()
+
+    async def _fill_chosen(self, job_id: int) -> None:
+        job = self._job_row(job_id)
         self.state["url"] = job["url"]
+        ahead, self._ahead = self._ahead, None
+        if ahead is not None and ahead.job_id == job_id and await self._take_over(ahead, job):
+            return
+        await self._front()
         self._about(job, [])
+        self._close_unfinished([job_id])  # also one that was being filled ahead when the app stopped
         await self._apply(job["id"], url=job["url"])
+
+    # ------------------------------------------------------------ the next form, while the user looks at this one
+
+    async def _open_other_window(self) -> None:
+        """The second window opens at the start of a round, not while the user is typing into the first."""
+        desk, here = self.rt.other_desk(), self.rt.desk
+        try:
+            async with desk.lock:
+                await desk.browser()
+                await desk.answers()
+            if self.rt.desk is here and not self.state.get("control"):
+                await self._front()
+        except Exception as exc:  # the forms are filled one after another then
+            log.info("the second browser isn't there: %s", exc)
+
+    def _start_ahead(self) -> None:
+        """The user is reading or answering: fill the next chosen job's form meanwhile."""
+        if self._ahead is not None or not self.state.get("filling") or not self.state["queue"] or self._ahead_faults >= AHEAD_FAULTS or \
+                (desk := self.rt.other_desk()) is None:
+            return
+        self._ahead = ahead = Ahead(self.state["queue"][0]["id"], desk)
+        ahead.work = asyncio.get_running_loop().create_task(self._fill_ahead(ahead))
+        self._say_next(ready=False)
+
+    async def _fill_ahead(self, ahead: Ahead) -> None:
+        """Up to where the user is needed. What stops it is said when its turn comes, not now."""
+        with activity.quietly(ahead.voice):
+            try:
+                if ahead.task_id is None:
+                    self._close_unfinished([ahead.job_id])
+                    started = actions.start_application(self.rt, ahead.job_id, url=self._job_row(ahead.job_id)["url"], desk=ahead.desk)
+                    ahead.task_id, ahead.resume = started.task_id, started.resume
+                while True:
+                    task = await self._wait(ahead.task_id)
+                    waiting = task["interrupt"] if task["status"] == "waiting_user" else None
+                    if not waiting:
+                        break
+                    drafts, only = self._drafts(waiting)
+                    if only:
+                        actions.resume_application(self.rt, ahead.task_id, {"answers": drafts})
+                    elif ahead.look_again and self._asked(waiting) != ["own_chrome"]:
+                        ahead.look_again = False
+                        actions.resume_application(self.rt, ahead.task_id, {"reread": True} if waiting["kind"] == "approve_submit" else {"answers": {}, "by_user": True})
+                    else:
+                        break
+                if task["status"] == "error":  # its turn starts it anew, at the other desk
+                    log.warning("the form that was filled ahead stopped: %s", task["error"])
+                    self._give_up(ahead.task_id, str(task["error"] or ""))
+                    ahead.failed = True
+                    self._ahead_faults += 1
+            except actions.ActionError as exc:  # the user has to choose something first: asked when its turn comes
+                log.info("not filled ahead: %s", exc)
+                ahead.failed = True
+            except Exception:
+                log.exception("filling ahead failed")
+                ahead.failed = True
+                self._ahead_faults += 1
+        if self._ahead is ahead:
+            self._say_next(ready=True)
+
+    def _ahead_knows_more(self) -> None:
+        """The user just said something new. The form filled ahead gets it too, before anyone sees it."""
+        ahead = self._ahead
+        if ahead is None or ahead.failed:
+            return
+        ahead.look_again = True
+        if ahead.work is not None and ahead.work.done():
+            ahead.work = asyncio.get_running_loop().create_task(self._fill_ahead(ahead))
+            self._say_next(ready=False)
+
+    def _say_next(self, *, ready: bool) -> None:
+        ahead = self._ahead
+        job = next((j for j in self.state["queue"] if ahead is not None and j["id"] == ahead.job_id), None)
+        self.state["next"] = {"title": job["title"], "company": job["company"], "ready": ready} if job and not ahead.failed else None
+        self._save()
+
+    async def _take_over(self, ahead: Ahead, job: dict[str, Any]) -> bool:
+        """Its turn: from now on the user sees this form, at whatever point it is. False when it has to be filled anew."""
+        if ahead.failed:
+            return False
+        before, self.rt.desk = self.rt.desk, ahead.desk
+        ahead.voice.loud = True
+        self._about(job, [])
+        self._step("Picking your resume and filling the form")
+        await self._front()
+        if ahead.work is not None:
+            await ahead.work
+        if ahead.failed or ahead.task_id is None:
+            self.rt.desk = before
+            self.state["steps"].pop()
+            return False
+        self.state["task_id"] = ahead.task_id
+        self.state["job"]["resume"] = ahead.resume
+        self._save()
+        await self._follow()
+        return True
 
     def skip(self) -> None:
         """Leave the form that is waiting. Nothing is sent; the next chosen job starts."""
@@ -383,27 +515,27 @@ class Autopilot:
         task, form, job = self.state["task_id"], self.state.get("url") or "", (self.state.get("filling") or {}).get("id")
         self._finish("done", SKIPPED_AFTER_SEND.get(asked[0], FINISHED["submitted_unconfirmed"]) if sent and len(asked) == 1 else "Skipped. Nothing was sent.")
         if sent and asked != ["own_chrome"]:
-            self._late = asyncio.get_running_loop().create_task(self._arrived_after_all(task, form, job))
+            self._late = asyncio.get_running_loop().create_task(self._arrived_after_all(self.rt.desk, task, form, job))
         if self.state.get("filling"):
             self._launch(asyncio.sleep(0))
 
-    async def _arrived_after_all(self, task_id: str, form: str, job_id: int | None) -> None:
+    async def _arrived_after_all(self, desk: Desk, task_id: str, form: str, job_id: int | None) -> None:
         """The user skipped a form whose send was pressed, and then typed the code in the page all the same: the tracker
-        and the count say so. Looks only while that page is open and the app does nothing else."""
+        and the count say so. Looks only while that page is open and nothing else happens at that desk."""
         from app.workflow.application_graph import says_it_arrived  # noqa: PLC0415
 
         end = time.time() + LATE_SECONDS
         while time.time() < end:
             await asyncio.sleep(CHECK_LOOK_SECONDS)
-            if self.busy or self.state["phase"] in WAITING or (gw := self._gateway()) is None:
+            here = self.rt.desk is desk
+            if desk.lock.locked() or (here and (self.busy or self.state["phase"] in WAITING)) or (gw := desk.gateway) is None:
                 return
             try:
-                page = await gw.snapshot()
+                with activity.quietly(activity.Voice()):
+                    page = await gw.snapshot()
             except Exception as exc:  # the page is changing, or the user is in the middle of it
                 log.info("couldn't look at the page of the skipped form: %s", exc)
                 continue
-            finally:
-                activity.rest()
             if urlsplit(page.url).hostname != urlsplit(form).hostname:
                 return
             if not says_it_arrived(page, form):
@@ -411,10 +543,10 @@ class Autopilot:
             with self.rt.pool.connection() as c:
                 repo.set_status(c, task_id, "submitted")
                 repo.append_event(c, task_id, "arrived_after_skip", {"page": page.url})
-            if self.busy:
-                return
             results = [{**r, "sent": True, "message": FINISHED["submitted"]} if job_id is not None and r["id"] == job_id else r for r in self.state.get("results") or []]
-            self.state.update(results=results, message=_round_over(results) if len(results) > 1 else FINISHED["submitted"])
+            self.state["results"] = results
+            if self.state["phase"] in OVER:
+                self.state["message"] = _round_over(results) if len(results) > 1 else FINISHED["submitted"]
             self._save()
             return
 
@@ -535,18 +667,20 @@ class Autopilot:
         technical = not why or re.search(r"\w+_\w+|###|Error:|Traceback|\bexception\b", why)
         return FAULT if technical else why
 
-    def _type_drafts(self, waiting: dict[str, Any]) -> bool:
-        """Keep the drafts written from the resume; True when they are all that was asked.
+    @staticmethod
+    def _drafts(waiting: dict[str, Any]) -> tuple[dict[str, str], bool]:
+        """The drafts written from the resume, and whether they are all that was asked.
 
         Drafts are typed in without asking: they already passed the grounding check, and
         the user reads and can edit them on the review screen, where nothing has been sent.
         """
-        if waiting.get("kind") != "needs_input":
-            return False
         questions = waiting.get("questions") or []
-        drafts = {q["ref"]: q["proposed"] for q in questions if q.get("outcome") == "confirm_generated" and q.get("proposed")}
-        self.state["drafts"] = drafts
-        return bool(drafts) and len(drafts) == len(questions)
+        drafts = {q["ref"]: q["proposed"] for q in questions if q.get("outcome") == "confirm_generated" and q.get("proposed")} if waiting.get("kind") == "needs_input" else {}
+        return drafts, bool(drafts) and len(drafts) == len(questions)
+
+    def _type_drafts(self, waiting: dict[str, Any]) -> bool:
+        self.state["drafts"], only = self._drafts(waiting)
+        return only
 
     @staticmethod
     def _asked(waiting: dict[str, Any] | None) -> list[str | None]:
@@ -574,9 +708,11 @@ class Autopilot:
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
         if keys == ["own_chrome"]:
+            self.rt.own.turn(self.state["task_id"])
             self._to_your_chrome(open_it=not again)
         if asks and len(keys) == 1 and keys[0] in {"human_check", "site_code", "after_send"}:
             self._watching = asyncio.get_running_loop().create_task(self._go_on_after_check(waiting, keys[0]))
+        self._start_ahead()
 
     async def _go_on_after_check(self, waiting: dict[str, Any], key: str) -> None:
         """The user does the site's human check, or types the code it mailed, in the agent's browser. Once the check is
@@ -735,6 +871,8 @@ class Autopilot:
             with self.rt.pool.connection() as c:  # a personal answer comes as "declared"; a consent does too, and is never kept
                 self.state["saved"] += remember(c, waiting.get("questions") or [], {**given, **{r: str(v) for r, v in (declared or {}).items() if v}},
                                                 set(remember_refs or []), company)
+            if given or declared:
+                self._ahead_knows_more()
             payload = {"answers": {**self.state.get("drafts", {}), **given}, "declared": declared or {}, "by_user": True}
             if confirm_skill is not None:
                 payload["confirm_skill"] = confirm_skill
@@ -757,6 +895,7 @@ class Autopilot:
         keep = {q["ref"] for q in questions if (m := memory_for(q)) and m.default}
         with self.rt.pool.connection() as c:
             self.state["saved"] += remember(c, questions, edits, keep, company)
+        self._ahead_knows_more()
 
     # ------------------------------------------------------------ the user takes control
 

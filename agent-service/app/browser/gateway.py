@@ -160,7 +160,7 @@ class GatewayConfig:
     ledger_dir: Path | None = None  # None: <state_dir>/submits from settings
 
 
-LOADING_TRIES, LOADING_WAIT = 12, 1.0
+LOADING_TRIES, LOADING_WAIT = 40, 0.3
 _LOADING = re.compile(r"\b(?:fetching|loading|please wait|one moment)\b", re.I)
 _PAGE_EDGES = frozenset({"contentinfo", "banner", "navigation", "complementary", "search"})
 

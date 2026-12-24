@@ -94,7 +94,8 @@ log = logging.getLogger(__name__)
 _CONFIRMATION = re.compile(r"\b(thank(s| you) for (applying|your (application|interest))|application (was |has been |is )?(successfully )?(submitted|received|sent)|"
                            r"(received|got) your application|submission (was )?successful|successfully (applied|submitted))\b", re.I)
 _CONFIRMED_PAGE = re.compile(r"/(thanks|thank[-_]you|confirmation|submitted|success)/?$", re.I)
-SEND_LOOKS, SEND_PAUSE = 20, 1.0  # a site can take a while to answer, and its human check opens a moment after the click
+SEND_LOOKS, SEND_PAUSE = 60, 0.35  # a site can take a while to answer, and its human check opens a moment after the click
+WRONG_LOOKS = 6  # boxes a page marks as wrong count only after this many looks: some are red for a moment while it sends
 # After send, some sites mail a code to make sure the address is the applicant's (Greenhouse, when its bot check isn't sure).
 _CODE_ASKED = re.compile(r"\b(?:security|verification|confirmation|one[- ]time|\d+[- ](?:digit|character)) (?:code|passcode)\b|\benter (?:the|your) code\b|"
                          r"\bcode (?:was |has been |we )?(?:just )?(?:sent|e?-?mailed)\b", re.I)
@@ -393,7 +394,7 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
     return taken
 
 
-ATTACH_TRIES, ATTACH_LOOKS, ATTACH_PAUSE = 2, 4, 2.0
+ATTACH_TRIES, ATTACH_LOOKS, ATTACH_LOOK_EVERY, ATTACH_PAUSE = 2, 11, 0.3, 1.5
 
 
 def _did_not_load(after_next: bool) -> Question:
@@ -700,7 +701,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     events.append({"kind": "upload_click_failed", "label": ctrl.label, "detail": str(exc)[:160]})
             for look in range(ATTACH_LOOKS if clicked else 1):
                 if look:
-                    await gateway.settle(1.0)
+                    await gateway.settle(ATTACH_LOOK_EVERY)
                 shown = await gateway.snapshot()
                 after = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory))
                 # Many forms replace the box with the file's name once a file is attached.
@@ -1721,7 +1722,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             if _CODE_ASKED.search(" ".join(lines)):
                 return "code", after, new
             wrong = [f.label or f.group or "a box" for f in after.form_fields() if f.invalid]
-            if look >= 2 and wrong and not moved:
+            if look >= min(WRONG_LOOKS, SEND_LOOKS - 1) and wrong and not moved:
                 return "refused", after, ", ".join(dict.fromkeys(_plain_label(w) for w in wrong))[:200]
         return "unclear", after, new
 

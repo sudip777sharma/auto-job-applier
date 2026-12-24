@@ -87,6 +87,7 @@ class OwnChrome:
         kept = self._read("seen.json") or {}
         self.seen: float = float(kept.get("at") or 0)  # when the extension last spoke, ever: 0 means it isn't installed
         self.form: dict[str, Any] | None = self._read("form.json")
+        self._ready: dict[str, dict[str, Any]] = {}  # by application: finished forms whose turn hasn't come
         self.asked: float = 0.0  # when the extension last asked for the form that waits
         self.seen_text = ""  # what the form's page said when it was opened: only what is new after that is an answer
         self.reloading = False  # the extension was just told to load itself again: it says hello when it is back
@@ -152,9 +153,15 @@ class OwnChrome:
         return (urlsplit(url or "").hostname or "").lower() in self.hosts
 
     def offer(self, form: dict[str, Any]) -> None:
-        self.form = form
-        self.asked = 0.0
-        (self._dir / "form.json").write_text(json.dumps(form, ensure_ascii=False), encoding="utf-8")
+        """A finished form for the user's Chrome. It waits until its turn (``turn``): the next job's can be ready before this one is sent."""
+        self._ready[str(form.get("id") or "")] = form
+
+    def turn(self, task_id: str | None) -> None:
+        """This application is the one the user sees now."""
+        if form := self._ready.pop(str(task_id or ""), None):
+            self.form = form
+            self.asked = 0.0
+            (self._dir / "form.json").write_text(json.dumps(form, ensure_ascii=False), encoding="utf-8")
 
     def forget(self) -> None:
         self.form = None

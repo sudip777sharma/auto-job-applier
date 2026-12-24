@@ -67,21 +67,28 @@ def env(pg, tmp_path):
     saver = InMemorySaver()  # stands in for the PostgreSQL checkpointer: it outlives one app instance
 
     @contextlib.contextmanager
-    def app_instance(page: FakePage, *, blank: bool = False):
-        mcp = PrefixMcp(FakePage(url="about:blank" if blank else "http://127.0.0.1/", title="", elements=[]),
-                        pages={PRACTICE: page}, harness=True)
+    def app_instance(page: FakePage, *, blank: bool = False, second: bool | Exception = False):
+        """``second``: a second browser for the next form, or what connecting to it raises."""
+        mcp, other = (PrefixMcp(FakePage(url="about:blank" if blank else "http://127.0.0.1/", title="", elements=[]),
+                                pages={PRACTICE: page}, harness=True) for _ in range(2))
 
         @contextlib.asynccontextmanager
         async def connect():
             yield mcp
 
+        @contextlib.asynccontextmanager
+        async def connect_second():
+            if isinstance(second, Exception):
+                raise second
+            yield other
+
         async def make_runtime():
             return Runtime(settings, dsn=dsn, mcp_connect=connect, llm=model, embedder=HashingEmbedder(),
-                           vision=None, checkpointer=saver)
+                           vision=None, checkpointer=saver, second_connect=connect_second if second else None)
 
         app = create_app(make_runtime, allowed_hosts=frozenset({"testserver"}))
         with TestClient(app, headers={"X-AJA-Token": app.state.api_token}) as c:
-            c.mcp = mcp
+            c.mcp, c.second = mcp, other
             yield c
 
     model = llm()

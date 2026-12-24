@@ -49,9 +49,11 @@ export function Island() {
         if (++lost.current >= GONE_AFTER) window.pywebview?.api?.quit?.();
       }
     };
-    void tick();
-    const t = window.setInterval(tick, 1000);
-    return () => { alive = false; window.clearInterval(t); };
+    // Looked at more often while the app works, so that a form that is ready shows at once.
+    let t = 0;
+    const again = async () => { await tick(); if (alive) t = window.setTimeout(again, phase.current === "working" && lost.current === 0 ? 350 : 1000); };
+    void again();
+    return () => { alive = false; window.clearTimeout(t); };
   }, []);
 
   // The window is as big as what it shows. island.py resizes it without taking the keyboard.
@@ -104,6 +106,7 @@ export function Island() {
           <button className="shrink" aria-label="Make it small" title="Make it small" onClick={() => setOpen(false)}>▴</button></div>
         {s.job && <div className="job" title={`${s.job.title}, ${s.job.company}`}>
           {s.filling && s.filling.of > 1 ? `${s.filling.n} of ${s.filling.of}: ` : ""}{s.job.title}, {s.job.company}</div>}
+        {waiting && s.next && <div className="job">Next: {s.next.company}, {s.next.ready ? "ready" : "being filled now"}</div>}
       </div>
       <div className="body">
         {notice && <p className="bad">{notice}</p>}

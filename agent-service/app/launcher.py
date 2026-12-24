@@ -189,6 +189,23 @@ def start_mcp(s: Settings) -> subprocess.Popen | None:
         return subprocess.Popen(cmd, cwd=s.upload_root, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
 
 
+def stop(proc: subprocess.Popen) -> None:
+    """End a helper with everything it started. On Windows npx is a script that starts the service: ending the script
+    alone left the service running, and the next version of the app went on with the old one's settings."""
+    if proc.poll() is None and sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    elif proc.poll() is None:
+        proc.terminate()
+
+
+def start_second_browser(s: Settings) -> subprocess.Popen | None:
+    """The service of the second browser, if it isn't there. Nobody waits for it: without it the forms are filled one after another."""
+    if not s.second_browser:
+        return None
+    second = s.for_second_browser()
+    return None if asyncio.run(_check_mcp(second.mcp_url))["ok"] else start_mcp(second)
+
+
 def wait_for_mcp(s: Settings, *, first_wait: float = 180.0, retries: int = 1) -> subprocess.Popen | None:
     """Start MCP and wait for it. The first start downloads the package and its browser, which
     can take minutes; a start that exits early is tried again once."""
@@ -321,7 +338,8 @@ async def make_runtime():
                    llm=OllamaLlm(s.ollama_base_url, s.ollama_model) if health["ollama"]["ok"] else None,
                    embedder=OllamaEmbedder(s.ollama_base_url, s.embedding_model)
                    if health["ollama"].get("embedding_model") else None,
-                   vision=vision, checkpointer=saver)
+                   vision=vision, checkpointer=saver,
+                   second_connect=(lambda: connect(s.for_second_browser().mcp_url, s.tool_timeout_seconds)) if s.second_browser else None)
 
 
 def _print(health: dict[str, Any]) -> None:
@@ -365,8 +383,9 @@ def main() -> int:
     if not health["ready"]:
         print("\nRequired services are down; fix the XX lines above and run again.")
         if mcp_proc:
-            mcp_proc.terminate()
+            stop(mcp_proc)
         return 1
+    second_proc = start_second_browser(s)
     if not health["mcp"].get("console"):
         print("  note: MCP lacks browser_console_messages; field inventory and handoff learning are off")
 
@@ -392,8 +411,9 @@ def main() -> int:
     finally:
         for proc in islands:
             proc.terminate()
-        if mcp_proc:
-            mcp_proc.terminate()
+        for proc in (mcp_proc, second_proc):
+            if proc:
+                stop(proc)
     return 0
 
 

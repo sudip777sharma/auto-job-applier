@@ -27,8 +27,15 @@ def real_options(options) -> list[str]:
 # ------------------------------------------------------------------ numbers
 
 
+_IN_WORDS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "six": 6, "ten": 10, "fifteen": 15, "thirty": 30, "forty five": 45, "sixty": 60, "ninety": 90}
+_AROUND = re.compile(r"^(?:(?:my|the|i have an?|it s|it is) )?(?:notice(?: period)?(?: is| of)? )?|(?: (?:of )?notice(?: period)?| from (?:now|resignation)| negotiable)+$")
+
+
 def duration_days(text: str) -> int | None:
-    t = normalize_label(text)
+    """"60 days", "2 months" and "two months notice" in days; None for a range or a limit."""
+    t = _AROUND.sub("", re.sub(r"[()'’.,:-]+", " ", normalize_label(text)).strip()).strip()
+    t = re.sub(r"\s+", " ", t)
+    t = re.sub(rf"^({'|'.join(sorted(_IN_WORDS, key=len, reverse=True))}) (?=(?:day|week|month)s?$)", lambda m: f"{_IN_WORDS[m.group(1)]} ", t)
     if re.search(r"\b(immediate|immediately|serving|0 days?)\b", t) and not re.search(r"\b(?:[1-9]\d*) days?\b", t):
         return 0
     m = re.fullmatch(r"(\d+)\s*(day|days|week|weeks|month|months)", t)

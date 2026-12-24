@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     mcp_port: int = 8931
+    # The agent's second browser, with a profile of its own: it fills the next chosen form while the user looks at the
+    # current one. AJA_SECOND_BROWSER=0 fills them one after another.
+    second_browser: bool = True
+    second_mcp_port: int = 8932
+    mcp_log_name: str = "browser.log"
     upload_extensions: frozenset[str] = frozenset({".pdf", ".doc", ".docx"})
     upload_max_bytes: int = 5 * 1024 * 1024
 
@@ -73,7 +78,12 @@ class Settings(BaseSettings):
 
     @property
     def mcp_log(self) -> Path:
-        return self.log_dir / "browser.log"
+        return self.log_dir / self.mcp_log_name
+
+    def for_second_browser(self) -> "Settings":
+        """The same, for the service of the second browser."""
+        return self.model_copy(update={"mcp_port": self.second_mcp_port, "mcp_url": f"http://127.0.0.1:{self.second_mcp_port}/mcp", "mcp_log_name": "browser-2.log",
+                                       "browser_profile_dir": self.browser_profile_dir.with_name(f"{self.browser_profile_dir.name}-2")})
 
     @property
     def practice_url(self) -> str:

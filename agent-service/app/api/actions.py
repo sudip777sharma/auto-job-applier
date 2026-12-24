@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from langgraph.types import Command
 
-from app.api.runtime import Runtime, TaskInfo
+from app.api.runtime import Desk, Runtime, TaskInfo
 from app.browser.policy import NO_APPLY_AUTOMATION_HOSTS, check_apply_allowed, host_allowed
 from app.core import activity
 from app.core.errors import PolicyViolation
@@ -121,7 +121,7 @@ def _resume_choice(runtime: Runtime, job_id: int, resume_document_id: int | None
 
 
 def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
-                      resume_document_id: int | None = None) -> Started:
+                      resume_document_id: int | None = None, desk: Desk | None = None) -> Started:
     chosen, analysis, prefs, job_row, reason = _resume_choice(runtime, job_id, resume_document_id)
     with runtime.pool.connection() as c:
         profile = repo.load_profile(c)
@@ -144,7 +144,7 @@ def start_application(runtime: Runtime, job_id: int, *, url: str | None = None,
                 start.update(resume_path=str(made), resume_ordered=True)
         await runtime.drive_application(info, start, profile)
 
-    runtime.spawn("application", work, task_id)
+    runtime.spawn("application", work, task_id, desk=desk)
     return Started(task_id, start["resume_label"], reason)
 
 

@@ -518,7 +518,7 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
     async def task(task_id: str) -> dict[str, Any]:
         runtime = rt()
         info = runtime.tasks.get(task_id)
-        out: dict[str, Any] = info.__dict__.copy() if info else {"task_id": task_id, "status": "unknown"}
+        out: dict[str, Any] = {k: v for k, v in info.__dict__.items() if k != "desk"} if info else {"task_id": task_id, "status": "unknown"}
         if (info is None or info.kind == "application") and runtime.gateway is not None:
             with runtime.pool.connection() as c:
                 saved = await runtime.application_state(task_id, repo.load_profile(c))
