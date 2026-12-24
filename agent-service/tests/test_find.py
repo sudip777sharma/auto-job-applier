@@ -610,3 +610,23 @@ def test_more_companies_are_offered_and_the_next_look_reads_them(env, feed, monk
         c.post("/api/auto/find")
         s = wait_phase(c, "found")
         assert s["more"] == 0 and "5,000 open jobs at 40 companies" in s["message"]
+
+
+def test_no_internet_is_not_the_same_as_no_jobs(env, feed, monkeypatch):
+    from app.autopilot import service
+
+    monkeypatch.setattr(service, "NO_LINE_PAUSES", (0.01, 0.01))
+    looks = []
+
+    def offline(boards, **k):
+        looks.append(1)
+        return Search(boards=3, failed=["One", "Two", "Three"]) if len(looks) != 5 else Search(jobs=list(JOBS), looked_at=900, boards=3)
+
+    monkeypatch.setattr(feeds, "search", offline)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found", "failed", "done")
+        assert s["phase"] == "failed" and "internet" in s["message"] and "None fits" not in s["message"] and len(looks) == 3
+        c.post("/api/auto/find")  # the line comes back while it waits
+        assert wait_phase(c, "found", "failed", "done")["phase"] == "found" and len(looks) == 5

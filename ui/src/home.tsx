@@ -16,6 +16,7 @@ export interface AutoState {
   found?: Found | null; filling?: { title: string; company: string; n: number; of: number } | null;
   results?: { id: number; title: string; company: string; message: string; sent: boolean }[];
   own?: Own | null;
+  helper?: string; // the folder of the helper for the user's own Chrome, as long as it isn't there
   more?: number; // companies with jobs in the user's cities that were found after this list was made
   next?: { title: string; company: string; ready: boolean } | null; // the next chosen job, filled in the agent's other browser meanwhile
 }

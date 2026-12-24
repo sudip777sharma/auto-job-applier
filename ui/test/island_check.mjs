@@ -307,6 +307,11 @@ const type = async (w, el, value) => {
   check("found: says that more companies are known now", text(t.w).includes("37 more companies with jobs in your cities"), text(t.w));
   await click(t.w, "Look again");
   check("found: looks again with them", t.sent.at(-1)?.url === "/api/auto/find", JSON.stringify(t.sent));
+  check("found: nothing about the helper when it is there", !text(t.w).includes("Put my helper"), text(t.w));
+  const folder = "C:\\Users\\asha\\applier\\chrome-extension";
+  const u = world([{ ...base, phase: "found", message: "1 job fits you", found, helper: folder }]);
+  await u.w.__mount(u.w.document.getElementById("root")); await tick(u.w, 50);
+  check("found: the helper can be set up before the first form", ["Put my helper into your Chrome", "Load unpacked", folder].every((x) => text(u.w).includes(x)), text(u.w));
 }
 
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);

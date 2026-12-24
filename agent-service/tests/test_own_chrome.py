@@ -114,6 +114,7 @@ def test_the_first_time_the_island_says_how_to_put_the_extension_in(env, feed, m
     with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
         ready(c, env)
         chrome = Chrome(c)
+        assert c.get("/api/auto/state").json()["helper"] == str(chrome.rt.own.folder), "it can be put in before the first form"
         s = start(c, page(JOBS[0]))
         assert s["own"]["stage"] == "setup" and not s["own"]["ready"] and not chrome.opened, "nothing is opened before it is there"
         folder = Path(s["own"]["folder"])
@@ -121,6 +122,7 @@ def test_the_first_time_the_island_says_how_to_put_the_extension_in(env, feed, m
         assert chrome.rt.own.key in (folder / "key.js").read_text()
         chrome.says("hello")
         assert chrome.opened == [HERE] and c.get("/api/auto/state").json()["own"]["stage"] == "opening", "it goes on by itself"
+        assert c.get("/api/auto/state").json()["helper"] == ""
         time.sleep(0.5)  # the page was opened, but nothing asked for its form: the extension is gone, or it is another Chrome
         assert c.get("/api/auto/state").json()["own"]["stage"] == "setup"
 

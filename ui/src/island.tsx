@@ -117,6 +117,10 @@ export function Island() {
         {s.phase === "working" && <Now s={s} />}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
         {(s.phase === "found" || s.phase === "done") && <More s={s} send={send} />}
+        {!!s.helper && (s.phase === "found" || s.phase === "idle" || s.phase === "done") && <details className="helper"><summary>Put my helper into your Chrome. One minute, once</summary>
+          <p>Some companies refuse the app's own browser, or mail you a code. With the helper, their forms open in your own Chrome, already filled, and you press Submit there.</p>
+          <SetUp folder={s.helper} />
+          <p className="soft">This line goes away when it's there.</p></details>}
         {s.phase === "found" && s.found && <><p className="soft">{s.message}.</p><Jobs key={s.found.at} found={s.found} send={send} busy={busy} /></>}
         {(s.results ?? []).length > 0 && s.phase !== "ask" && s.phase !== "review" && <Results s={s} />}
         {(s.phase === "idle" || s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <Start send={send} busy={busy} />}
@@ -283,19 +287,12 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
 // A form for a site that takes no application from the app's browser. The extension in the user's own Chrome has filled it
 // there; the user checks it and presses Submit on the page. The first time, the extension has to be put into Chrome.
 function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send: Send; busy: boolean }) {
-  const [copied, setCopied] = useState("");
-  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => setCopied(text), () => setCopied(""));
-  const Copy = ({ text }: { text: string }) => <button className="link" onClick={() => copy(text)}>{copied === text ? "Copied" : "Copy"}</button>;
   const here = own.or_here && <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "here" })}>Send it from the app instead</button>;
   if (!own.ready)
     return <div className="ask">
       <p>{reason}.</p>
       <p>Do this once, it takes a minute:</p>
-      <ol className="setup">
-        <li>Open this address in your own Chrome: <code>chrome://extensions</code> <Copy text="chrome://extensions" /></li>
-        <li>Turn on <b>Developer mode</b>, at the top right, and leave it on. Without it Chrome switches the helper off.</li>
-        <li>Press <b>Load unpacked</b> and choose this folder: <code>{own.folder}</code> <Copy text={own.folder} /></li>
-      </ol>
+      <SetUp folder={own.folder} />
       <p className="soft">Is it in the list already? Then switch it on there. I notice it by myself and open the form. It only fills what I give it, and it never presses Submit.</p>
       {here && <div className="row">{here}</div>}
     </div>;
@@ -311,6 +308,17 @@ function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send:
       {here}
     </div>
   </div>;
+}
+
+function SetUp({ folder }: { folder: string }) {
+  const [copied, setCopied] = useState("");
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => setCopied(text), () => setCopied(""));
+  const Copy = ({ text }: { text: string }) => <button className="link" onClick={() => copy(text)}>{copied === text ? "Copied" : "Copy"}</button>;
+  return <ol className="setup">
+    <li>Open this address in your own Chrome: <code>chrome://extensions</code> <Copy text="chrome://extensions" /></li>
+    <li>Turn on <b>Developer mode</b>, at the top right, and leave it on. Without it Chrome switches the helper off.</li>
+    <li>Press <b>Load unpacked</b> and choose this folder: <code>{folder}</code> <Copy text={folder} /></li>
+  </ol>;
 }
 
 const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : "");

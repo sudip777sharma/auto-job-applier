@@ -42,6 +42,7 @@ ISLAND_SEEN_SECONDS = 5.0  # the island polls every second; longer than this and
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ENDED = frozenset({"withdrawn", "cancelled", "failed"})
 OVER = frozenset({"done", "failed"})  # phases in which a run has nothing left to do
+NO_LINE_PAUSES = (10.0, 20.0, 30.0, 60.0)  # the app often starts before the laptop is online
 WAITING = frozenset({"ask", "review"})
 LOOK_AGAIN_SECONDS = 12 * 3600
 FINISHED = {
@@ -187,6 +188,7 @@ class Autopilot:
         listed = (self.state.get("found") or {}).get("boards") or 0
         return {**self.state, "now": now, "busy": self.busy, "island": now - self._island_seen < ISLAND_SEEN_SECONDS,
                 "more": max(0, self._companies - listed) if listed else 0,
+                "helper": "" if self.rt.own.ready else str(self.rt.own.folder),  # the folder to load, while the helper isn't in the user's Chrome
                 **activity.view()}
 
     def _save(self) -> None:
@@ -320,7 +322,14 @@ class Autopilot:
             with self.rt.pool.connection() as c:
                 return find_jobs(c, say=activity.say)
 
-        found = await asyncio.to_thread(look)
+        for pause in (*NO_LINE_PAUSES, None):
+            found = await asyncio.to_thread(look)
+            if found["failed"] < found["boards"]:
+                break
+            if pause is None:  # none could be read: that says nothing about the jobs
+                return self._finish("failed", "I couldn't reach any company's job list. Check the internet connection, then press Find jobs for me")
+            activity.say("Waiting for the internet")
+            await asyncio.sleep(pause)
         self.state["found"] = found
         self._finish("found" if found["jobs"] else "done", self._found_line(found))
 
