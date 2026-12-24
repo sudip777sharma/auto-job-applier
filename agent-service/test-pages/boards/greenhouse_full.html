@@ -43,6 +43,18 @@ const how = new URLSearchParams(location.search);
 // ?ask=1: two of the questions Capco's form added on 24 Dec 2026. ?code=1: the site mails a code after send, as Greenhouse does when its bot check isn't sure.
 if (how.get("ask")) document.querySelector("#submit").insertAdjacentHTML("beforebegin", `<div class="f select" data-id="prefer" data-label="What is your preferred location?" data-required="1"></div>
   <div class="f select" data-id="boot" data-label="How many years of experience you have in Micro-services/ Spring Boot?" data-required="1"></div>`);
+// ?work=1: the job and school boxes of Coinbase's form, as they are there: no heading, and the same names for both kinds of dates.
+// The list of schools is searched on a server, which takes half a second and keeps the old choices on show meanwhile.
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const SCHOOLS = ["0 - Other", ...Array.from({ length: 99 }, (_, i) => `Aa College ${i}`), "Example Institute of Technology", "University of Pune"];
+LISTS.sm = LISTS.em = LISTS.esm = LISTS.eem = MONTHS; LISTS.school = SCHOOLS;
+LISTS.degree = ["High School", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctor of Philosophy (Ph.D.)", "Other"]; LISTS.disc = ["Biology", "Computer Science", "Electronics", "Other"];
+const text = (id, label) => `<div class="f"><label class="lab" for="${id}">${label}<span>*</span></label><input type="text" id="${id}" aria-required="true"></div>`;
+const list = (id, label) => `<div class="f select" data-id="${id}" data-label="${label}" data-required="1"></div>`;
+if (how.get("work")) { document.querySelector("#submit").insertAdjacentHTML("beforebegin", text("company-name-0", "Company name") + text("title-0", "Title") + list("sm", "Start date month") + text("start-date-year-0", "Start date year")
+  + list("em", "End date month") + text("end-date-year-0", "End date year") + `<div class="f"><input type="checkbox" id="current-role-0_1"><label for="current-role-0_1">Current role</label></div><button type="button">Add another</button>`
+  + list("school", "School").replace("data-id", 'data-server="1" data-id') + list("degree", "Degree") + list("disc", "Discipline") + list("esm", "Start date month") + text("esy", "Start date year") + list("eem", "End date month") + text("eey", "End date year"));
+  document.querySelector("#current-role-0_1").onchange = (e) => { for (const id of ["em", "end-date-year-0"]) { const x = document.getElementById(id); x.disabled = e.target.checked; } }; }
 window.got = {};
 for (const box of document.querySelectorAll(".select")) {
   const { id, label, required, search, multi } = box.dataset;
@@ -52,6 +64,7 @@ for (const box of document.querySelectorAll(".select")) {
   const close = () => { menu.innerHTML = ""; input.setAttribute("aria-expanded", "false"); };
   const draw = (names) => { menu.innerHTML = `<div role="listbox">${names.length ? names.map((n) => `<div role="option">${n}</div>`).join("") : "<div>No options</div>"}</div>`; input.setAttribute("aria-expanded", "true"); };
   const open = () => { clearTimeout(timer); const q = input.value.trim().toLowerCase();
+    if (box.dataset.server) { if (!menu.innerHTML) draw(SCHOOLS.slice(0, 100)); if (q) timer = setTimeout(() => draw(SCHOOLS.filter((n) => n.toLowerCase().includes(q))), 500); return; }
     if (!search) return draw(LISTS[id].filter((n) => n.toLowerCase().includes(q)));
     if (!q) return close(); menu.innerHTML = "<div role=listbox><div>Loading...</div></div>"; timer = setTimeout(() => draw(CITIES[q] || []), 700); };
   input.addEventListener("input", open); input.addEventListener("mousedown", () => (menu.innerHTML ? close() : open()));

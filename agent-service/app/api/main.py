@@ -31,7 +31,7 @@ from app.autopilot.memory import NUMBER_KEYS, typed_value
 from app.autopilot.service import Autopilot, FlowError
 from app.browser.domains import SUGGESTED, list_domains, normalize_host, set_domain
 from app.core.errors import AgentError
-from app.profile import store as pstore
+from app.profile import public_pages, store as pstore
 from app.profile.known import everything
 from app.profile.models import CandidateFact, FactKey, FactStatus, shape_problem
 from app.rag.extract import ExtractionError
@@ -92,6 +92,21 @@ class AutoReplyIn(BaseModel):
     confirm_skill: bool | None = None  # Keep (true) or Forget (false) the steps learned while the user had control
 
 
+class AutoOwnIn(BaseModel):
+    action: Literal["open", "sent"]  # open the form in the user's Chrome again; the user says that it went through
+
+
+class ChromeIn(BaseModel):
+    """What the extension in the user's Chrome says about the page it is on."""
+
+    url: str = Field(default="", max_length=3000)
+    text: str = Field(default="", max_length=60000)
+    version: str = Field(default="", max_length=20)
+    filled: int | None = None
+    missing: list[str] = Field(default_factory=list, max_length=100)
+    pressed: bool = False
+
+
 class AutoControlIn(BaseModel):
     action: Literal["take", "resume"]
 
@@ -128,6 +143,7 @@ class AnswerIn(BaseModel):
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
 TOKEN_COOKIE = "aja_token"
 TOKEN_HEADER = "x-aja-token"
+CHROME_HEADER = "x-aja-chrome"  # the key of the extension in the user's own Chrome (app/browser/own_chrome.py)
 
 
 def _host_only(value: str) -> str:
@@ -150,6 +166,24 @@ def index_documents(runtime: Runtime) -> int:
     except Exception:  # search still works by keywords; the next start tries again
         log.exception("indexing documents failed")
         return 0
+
+
+def read_public_pages(runtime: Runtime, *, now: bool = False) -> dict[str, Any]:
+    """The user's own GitHub and portfolio site, once a week, or when they ask for it."""
+    state = public_pages.State(runtime.settings.state_dir)
+    with runtime.pool.connection() as c:
+        if not now and (not runtime.settings.read_public_pages or not public_pages.is_due(c, state)):
+            return state.read()
+        return public_pages.read_and_keep(c, state, store_root=runtime.settings.upload_root, embedder=runtime.embedder)
+
+
+def catch_up(runtime: Runtime) -> None:
+    """What can wait until the app is open: vectors for older documents, and the user's public pages."""
+    index_documents(runtime)
+    try:
+        read_public_pages(runtime)
+    except Exception:  # the app works without them; the next start tries again
+        log.exception("reading the user's public pages failed")
 
 
 def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str | None = None,
@@ -177,7 +211,7 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
             log.exception("could not restore the last run")
         pilot.look_at_start()
         # In a thread, so a big backlog doesn't hold up the home page.
-        indexing = asyncio.get_running_loop().run_in_executor(None, index_documents, state["rt"])
+        indexing = asyncio.get_running_loop().run_in_executor(None, catch_up, state["rt"])
         yield
         await asyncio.wait([indexing], timeout=10)
         await state["rt"].close()
@@ -192,6 +226,12 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         if host not in hosts:
             return JSONResponse({"detail": "unknown host"}, status_code=421)
         origin = request.headers.get("origin")
+        if request.url.path.startswith("/api/chrome/"):
+            # The extension in the user's Chrome. It has its own key, which opens nothing but these few addresses.
+            own = state["rt"].own.key if "rt" in state else ""
+            if not own or not hmac.compare_digest(request.headers.get(CHROME_HEADER) or "", own) or (origin is not None and not origin.startswith("chrome-extension://")):
+                return JSONResponse({"detail": "not the app's own extension"}, status_code=401)
+            return await call_next(request)
         if origin is not None and (urlsplit(origin).scheme != "http" or (urlsplit(origin).hostname or "") not in
                                    {h.strip("[]") for h in hosts}):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
@@ -293,8 +333,23 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
 
     @app.get("/api/memory")
     def memory() -> dict[str, Any]:
+        last = public_pages.State(rt().settings.state_dir).read()
         with conn() as c:
-            return everything(c)
+            return {**everything(c), "github": {k: last.get(k) for k in ("user", "read_at", "problem")}}
+
+    @app.post("/api/memory/github")
+    def read_github_now() -> dict[str, Any]:
+        """Read the user's GitHub and portfolio site again."""
+        with conn() as c:
+            if not c.execute("SELECT 1 FROM candidate_facts WHERE key IN ('github_url', 'portfolio_url') AND superseded_at IS NULL").fetchone():
+                raise HTTPException(422, "Add your GitHub or portfolio link first")
+        last = read_public_pages(rt(), now=True)
+        return {k: last.get(k) for k in ("user", "read_at", "problem")}
+
+    @app.delete("/api/memory/projects/{item_id}")
+    def forget_project(item_id: int) -> dict[str, bool]:
+        with conn() as c:
+            return {"forgotten": public_pages.forget_project(c, public_pages.State(rt().settings.state_dir), item_id)}
 
     @app.put("/api/memory/facts/{key}")
     def change_fact(key: FactKey, body: ValueIn) -> dict[str, str]:
@@ -597,6 +652,28 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         except FlowError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return {"accepted": True}
+
+    @app.post("/api/auto/own")
+    async def auto_own(body: AutoOwnIn) -> dict[str, bool]:
+        try:
+            pilot().own_chrome(body.action)
+        except FlowError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return {"accepted": True}
+
+    # ------------------------------------------------------------------ the extension in the user's own Chrome
+
+    @app.post("/api/chrome/hello")
+    async def chrome_hello(body: ChromeIn) -> dict[str, bool]:
+        return {"reload": pilot().chrome_hello(body.version)}
+
+    @app.post("/api/chrome/form")
+    async def chrome_form(body: ChromeIn) -> dict[str, Any]:
+        return pilot().chrome_form(body.url, body.text, body.version)
+
+    @app.post("/api/chrome/said")
+    async def chrome_said(body: ChromeIn) -> dict[str, Any]:
+        return pilot().chrome_said(body.url, body.text, filled=body.filled, missing=body.missing, pressed=body.pressed)
 
     # ------------------------------------------------------------------ UI
 

@@ -7,8 +7,9 @@
 //   [AJA-REC]    {...}  semantic user actions (role + label), for learning procedures
 //   [AJA-BARRIER] {...} the send barrier was armed or released
 //   [AJA-BLOCKED] {...} the barrier stopped the page from sending something
+//   [AJA-FORM]   {...}  the finished form, once, when the agent presses F9 to hand it to the user's own Chrome
 //
-// Typed text is never recorded. Passwords, codes and card fields are redacted
+// What the user types is never recorded while they have control. Passwords, codes and card fields are redacted
 // even for selects. Page scripts can print look-alike lines, so the agent
 // treats everything here as untrusted evidence.
 (() => {
@@ -290,6 +291,41 @@
       });
     emitInventory({ path: location.pathname, fields, controls });
   };
+  // Some sites take no application from this browser (Lever), so the user finishes the form in their own Chrome, with
+  // the answers that stand here. The agent asks for them with a real press of F9 (COPY_KEY in app/browser/policy.py).
+  // Left out: files, passwords, codes, and whatever the site keeps in hidden boxes, but for the place that goes with a typed city.
+  const COPY = "F9";
+  const questionOf = (el) => {
+    const own = labelOf(el);
+    const block = el.closest("li, fieldset, [role=group], [role=radiogroup]");
+    if (own && own !== el.placeholder && !["checkbox", "radio"].includes(el.type)) return own;
+    const said = block && block.querySelector("legend, [class*=label], label");
+    return (said && !said.contains(el) && text(visible(said))) || own;
+  };
+  const copyForm = () => {
+    const about = (el) => [el.name, el.id, labelOf(el), groupOf(el)].join(" ").replace(/[_-]/g, " ");
+    const resume = [...document.querySelectorAll("input[type=file]")].find((el) => /\b(resume|cv)\b/i.test(about(el)));
+    const root = (resume && resume.form) || [...document.forms].sort((a, b) => b.elements.length - a.elements.length)[0] || document;
+    const count = new Map(), boxes = [];
+    for (const el of root.querySelectorAll("input, select, textarea")) {
+      const t = (el.type || "").toLowerCase();
+      if (["file", "hidden", "submit", "button", "reset", "image", "password"].includes(t) || el.disabled) continue;
+      const nth = count.get(el.tagName + el.name) || 0; count.set(el.tagName + el.name, nth + 1);
+      if (/captcha/i.test(el.name + el.id) || /cc-|one-time-code/.test(el.autocomplete || "")) continue;
+      const box = { n: el.name, i: el.id, k: nth || undefined, l: questionOf(el), v: el.value };
+      if (t === "checkbox" || t === "radio") { if (el.checked) boxes.push({ ...box, t: t === "radio" ? "radio" : "check", x: labelOf(el) }); }
+      else if (!el.value) continue;
+      else if (el.tagName === "SELECT") boxes.push({ ...box, t: "select", x: text(el.selectedOptions[0]?.text) });
+      else boxes.push({ ...box, t: el.tagName === "TEXTAREA" ? "area" : el.id === "location-input" && root.querySelector("#selected-location") ? "city" : "text" });
+    }
+    try { console.info("[AJA-FORM] " + JSON.stringify({ path: location.pathname, boxes: boxes.slice(0, 200), t: Date.now() })); } catch (_) { /* never break the page */ }
+  };
+  addListener.call(window, "keydown", (e) => {
+    if (!e.isTrusted || e.key !== COPY) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    copyForm();
+  }, true);
+
   let timer = null;
   const later = () => { clearTimeout(timer); timer = setTimeout(inventory, 400); };
 

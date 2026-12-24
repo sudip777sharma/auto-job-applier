@@ -71,6 +71,7 @@ class FlowError(Exception):
 
 
 CHECK_LOOK_SECONDS = 3.0
+CHROME_ASKS_SECONDS = 25.0  # a page opened in the user's Chrome asks for its form well within this, if the extension is there
 
 
 class RunStore:
@@ -108,7 +109,8 @@ def idle() -> dict[str, Any]:
             "saved": [], "drafts": {}, "restored": False, "started": time.time(), "control": False,
             "found": None,  # what the last search for jobs brought
             # Filling the chosen jobs one after another: those still to do, which one this is, and how the others went.
-            "queue": [], "filling": None, "results": [], "fault": False}
+            "queue": [], "filling": None, "results": [], "fault": False,
+            "own": None}  # a form that ends in the user's own Chrome: how far it is there
 
 
 class Autopilot:
@@ -215,8 +217,8 @@ class Autopilot:
         if waiting:
             self.state["restored"] = True
             sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(task_id)
-            if waiting.get("paused") or sent:
-                self._show(waiting)
+            if waiting.get("paused") or sent or self._asked(waiting) == ["own_chrome"]:
+                self._show(waiting, again=True)
                 return
             # The browser lost the form with the restart, and the app may know more now than when it asked: open the
             # form again, fill what it can, and ask only what is still open.
@@ -367,7 +369,8 @@ class Autopilot:
         """Leave the form that is waiting. Nothing is sent; the next chosen job starts."""
         if self.busy or self.state["phase"] not in WAITING:
             raise FlowError(409, "No form is waiting for you")
-        asked = [q.get("key") for q in (self.state.get("interrupt") or {}).get("questions") or []]
+        asked = self._asked(self.state.get("interrupt"))
+        self.rt.own.forget()
         sent = SubmitLedger(self.rt.settings.state_dir / "submits").pressed_for(self.state["task_id"])
         with self.rt.pool.connection() as c:
             repo.set_status(c, self.state["task_id"], "submitted_unconfirmed" if sent and asked == ["after_send"] else "withdrawn")
@@ -505,7 +508,11 @@ class Autopilot:
         self.state["drafts"] = drafts
         return bool(drafts) and len(drafts) == len(questions)
 
-    def _show(self, waiting: dict[str, Any]) -> None:
+    @staticmethod
+    def _asked(waiting: dict[str, Any] | None) -> list[str | None]:
+        return [q.get("key") for q in (waiting or {}).get("questions") or []]
+
+    def _show(self, waiting: dict[str, Any], *, again: bool = False) -> None:
         for note in waiting.get("notes") or []:  # what the agent did by itself, e.g. a skill it used
             self._step(note)
         if waiting.get("paused"):
@@ -521,10 +528,13 @@ class Autopilot:
             waiting = {**waiting, "questions": questions}
         activity.rest()
         keys = [q.get("key") for q in waiting.get("questions") or []]
-        self._step("Waiting for the code from your mail" if keys == ["site_code"] else "Waiting for your answers" if asks else "Waiting for your approval")
+        self._step("Waiting for the code from your mail" if keys == ["site_code"] else "Waiting for you to press Submit in your Chrome" if keys == ["own_chrome"]
+                   else "Waiting for your answers" if asks else "Waiting for your approval")
         # A Take control that arrived as the run reached this point still stands.
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
+        if keys == ["own_chrome"]:
+            self._to_your_chrome(open_it=not again)
         if asks and len(keys) == 1 and keys[0] in {"human_check", "site_code", "after_send"}:
             self._watching = asyncio.get_running_loop().create_task(self._go_on_after_check(waiting, keys[0]))
 
@@ -557,6 +567,103 @@ class Autopilot:
             if over and self.state.get("interrupt") is waiting and not self.busy:
                 self.reply(answers={})
                 return
+
+    # ------------------------------------------------------------ the user's own Chrome
+
+    def _own(self, **now: Any) -> None:
+        self.state["own"] = {"ready": self.rt.own.ready, "folder": str(self.rt.own.folder), **now}
+        self._save()
+
+    def _to_your_chrome(self, *, open_it: bool) -> None:
+        """Open the form in the user's Chrome, where the extension fills it. Without the extension, the island says how to put it there."""
+        own = self.rt.own
+        if not own.ready:
+            return self._own(stage="setup")
+        if not open_it:
+            before = {k: v for k, v in (self.state.get("own") or {}).items() if k not in {"ready", "folder"}}
+            if before.get("stage") in {"filled", "pressed", "refused"}:
+                return self._own(**before)  # the app was started again; the page in the user's Chrome is still there
+        self._own(stage="opening")
+        own.open()
+        if self._watching is not None:
+            self._watching.cancel()
+        self._watching = asyncio.get_running_loop().create_task(self._no_answer_there(self.state.get("interrupt")))
+
+    async def _no_answer_there(self, waiting: dict[str, Any] | None) -> None:
+        """The page was opened, and nothing asked for its form: the extension isn't there. Say how to put it in."""
+        await asyncio.sleep(CHROME_ASKS_SECONDS)
+        if self.state.get("interrupt") is waiting and (self.state.get("own") or {}).get("stage") == "opening" and not self.rt.own.asked:
+            self.rt.own.silent()
+            self._own(stage="setup")
+
+    def _in_your_chrome(self) -> bool:
+        return self.state["phase"] == "ask" and not self.busy and self._asked(self.state.get("interrupt")) == ["own_chrome"]
+
+    def own_chrome(self, action: str) -> None:
+        if not self._in_your_chrome():
+            raise FlowError(409, "No form is waiting in your Chrome")
+        if action == "sent":
+            self.reply(answers={"own_chrome": "yes"})
+        else:
+            self._to_your_chrome(open_it=True)
+
+    def chrome_hello(self, version: str) -> bool:
+        """The extension is there (just put in, or Chrome just started). True when it should load itself again."""
+        own = self.rt.own
+        own.heard()
+        if own.old(version):
+            return True
+        back, own.reloading = own.reloading, False
+        if self._in_your_chrome() and (back or (self.state.get("own") or {}).get("stage") == "setup"):
+            self._to_your_chrome(open_it=True)  # not when Chrome merely started: it is opening the form's page at that moment
+        return False
+
+    def chrome_form(self, url: str, text: str, version: str = "") -> dict[str, Any]:
+        """A page in the user's Chrome asks: is there a form for me, or did the waiting one just arrive?"""
+        own = self.rt.own
+        own.heard()
+        if not self._in_your_chrome() or not own.is_for(url):
+            return {"form": None}
+        if done := self._arrived_there(url, ""):  # at first only the address counts: a form's page can thank for the interest too
+            return done
+        if own.at_form(url) and own.old(version):
+            return {"form": None, "reload": True}  # it says hello when it is back, and the page is opened again
+        from app.workflow.application_graph import refused_there  # noqa: PLC0415
+
+        own.seen_text = text
+        form, said = own.hand_over(url), refused_there(text)
+        if form and said:
+            before = self.state.get("own") or {}
+            self._own(stage="refused", said=said, filled=before.get("filled"), missing=before.get("missing") or [])
+        return {"form": form, "said": said}
+
+    def chrome_said(self, url: str, text: str, *, filled: int | None, missing: list[str], pressed: bool) -> dict[str, Any]:
+        own = self.rt.own
+        if not self._in_your_chrome() or not own.is_for(url):
+            return {}
+        known = {" ".join(x.split()) for x in own.seen_text.splitlines()}
+        text = "\n".join(x for x in text.splitlines() if " ".join(x.split()) not in known) if pressed else ""
+        if done := self._arrived_there(url, text):
+            return done
+        from app.workflow.application_graph import refused_there  # noqa: PLC0415
+
+        before = self.state.get("own") or {}
+        if said := refused_there(text):
+            self._own(stage="refused", said=said, filled=before.get("filled"), missing=before.get("missing") or [])
+        elif filled is not None:
+            self._own(stage="refused" if before.get("said") else "filled", said=before.get("said"), filled=filled, missing=missing)
+        elif pressed:
+            self._own(stage="pressed", filled=before.get("filled"), missing=[])
+        return {}
+
+    def _arrived_there(self, url: str, text: str) -> dict[str, Any] | None:
+        from app.workflow.application_graph import arrived  # noqa: PLC0415
+
+        if not arrived(text, url, (self.rt.own.form or {}).get("url") or ""):
+            return None
+        company = (self.state.get("job") or {}).get("company") or ""
+        self.reply(answers={"own_chrome": "yes"})
+        return {"arrived": True, "company": company}
 
     def reply(self, *, answers: dict[str, str] | None = None, remember_refs: list[str] | None = None,
               approve: bool | None = None, edits: dict[str, str] | None = None,
@@ -592,7 +699,7 @@ class Autopilot:
             if confirm_skill is not None:
                 payload["confirm_skill"] = confirm_skill
             asked = [q.get("key") for q in waiting.get("questions") or []]
-            text = "Reading what the site says" if asked in (["site_code"], ["after_send"], ["human_check"]) else "Typing in the answers and checking the form"
+            text = "Reading what the site says" if asked in (["site_code"], ["after_send"], ["human_check"], ["own_chrome"]) else "Typing in the answers and checking the form"
         self.state.update(phase="working", interrupt=None, restored=False, control=False)
         self._step(text)
         task_id = self.state["task_id"]

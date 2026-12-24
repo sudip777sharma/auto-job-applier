@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Auto Job Applier: finish in my Chrome",
+  "version": "1.0",
+  "description": "Puts an application that the Auto Job Applier on this computer prepared into the company's form. You check it and press Submit.",
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*"],
+      "js": ["fill.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

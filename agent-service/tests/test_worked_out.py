@@ -3,6 +3,7 @@
 From the night of 24 December 2026, when Capco's form asked the user twelve questions and he said seven of them should
 have been known."""
 
+import re
 from datetime import date
 
 import pytest
@@ -161,9 +162,10 @@ STUDY = {"kind": "education", "title": "Bachelor of Technology, Electronics & Te
     ("Field of study", "Electronics & Telecommunication Engineering"), ("University email", None), ("Are you a university student?", None), ("School of thought you follow", None),
 ])
 def test_school_degree_and_field_from_the_education_entry(question, answer):
-    from app.profile.education import education_answer
+    from app.profile.history import education_answer
 
-    assert education_answer([STUDY, *WORK], question) == answer
+    known = education_answer([STUDY, *WORK], question)
+    assert (known.value if known else None) == answer
 
 
 def test_an_answer_for_school_answers_university_too(pg):
@@ -203,3 +205,83 @@ def test_an_explanation_in_brackets_is_not_the_question():
              "relationship with Okta? (For purposes of this question, a \u201cfamily member\u201d is defined as close personal friends (including sexual and/or romantic relationships), close relatives")
     found = classify(_field(label, options=("Yes", "No")), company="Okta")
     assert found.kind is FieldKind.FACT and found.key is FactKey.KNOWS_SOMEONE, found
+
+
+# ------------------------------------------------------------------ HackerRank's form: what the app got wrong there
+
+
+STACKS = ["Node.js / JavaScript / TypeScript", "Python / Django / Flask", "Java / Spring Boot / Kotlin", "Go", "Other"]
+
+
+def test_the_main_backend_stack_is_the_one_worked_with_longest(pg):
+    """It took the first one on the form that the resume names, Node.js, for someone whose job is Java."""
+    from app.llm.pick_choice import named_skills, pick_choice
+
+    listed = ["React", "Node.js", "JavaScript", "Python", "Flask", "Java", "Spring Boot"]
+    got = pick_choice(pg, None, None, "Which primary backend language/stack are you most proficient in?", STACKS, skills=listed, items=WORK)
+    assert got.values == ["Java / Spring Boot / Kotlin"] and "Initech" in got.because
+    assert pick_choice(pg, None, None, "Which programming language are you most comfortable with?", ["C++", "JavaScript", "Python", "Java"], skills=listed, items=WORK).values == ["Java"]
+    # Nothing dated says it: the order of the skills on the resume does.
+    assert pick_choice(pg, None, None, "Which frontend framework are you most proficient in?", ["Angular", "Vue", "React"], skills=listed, items=[]).values == ["React"]
+    assert named_skills(pg, "What is your primary programming language?", listed, WORK) == "Java"
+    assert re.fullmatch(r"Java, \d+(\.\d)? years", named_skills(pg, "What is the primary programming language? how many years? (Golang OR Java  OR C++ )", listed, WORK))
+    assert named_skills(pg, "What is your primary programming language?", listed, []) is None
+
+
+def test_the_total_without_internships_is_the_jobs_alone():
+    ranges = ["0-2", "2-3", "3-4", "5-7", "7+"]
+    intern = {"kind": "internship", "title": "Intern", "organization": "Hooli", "start_date": "2024-01-01", "end_date": "2024-07-31"}
+    got = years_answer([*WORK, intern], "What is your total years of experience? (excluding internships)", ranges, total=3.4, today=TODAY)
+    assert got[0] == "2-3" and "Initech" in got[1] and "Hooli" not in got[1]
+    assert years_answer([intern], "What is your total years of experience? (excluding internships)", ranges, total=3.4, today=TODAY) is None
+    assert subject("What is your total years of experience? (excluding internships)") is None
+    assert subject("What is your total years of experience?") is FactKey.TOTAL_EXPERIENCE_YEARS
+
+
+# ------------------------------------------------------------------ Coinbase's form: jobs and schools
+
+
+def boxes(*labels):
+    roles = {"month": "combobox", "Current role": "checkbox", "School": "combobox", "Degree": "combobox"}
+    return [FormField(f"e{n}", next((r for k, r in roles.items() if k in label), "textbox"), label, None, None, False if "Current" in label else None, False, True, False)
+            for n, label in enumerate(labels)]
+
+
+JOB = ("Company name*", "Title*", "Start date month*", "Start date year*", "End date month*", "End date year*", "Current role")
+SCHOOL = ("School*", "Degree*", "Discipline*", "Start date month*", "Start date year*", "End date month*", "End date year*")
+
+
+def test_dates_belong_to_the_company_or_the_school_above_them():
+    from app.profile.history import job_and_school
+
+    fields = boxes("First Name*", *JOB, *SCHOOL, "Are you at least 18 years of age?*", "Start date year")
+    got = job_and_school(fields, [STUDY, *WORK])
+    said = {fields[int(ref[1:])].label.strip("* ") + (" (job)" if int(ref[1:]) <= len(JOB) else ""): k.value for ref, k in got.known.items()}
+    assert said == {"Company name (job)": "Initech", "Title (job)": "Engineer", "Start date month (job)": "August", "Start date year (job)": "2024", "Current role (job)": "true",
+                    "Start date month": "August", "Start date year": "2019", "End date month": "July", "End date year": "2023"}
+    assert got.moot == {"e5", "e6"} and got.job_boxes == {f"e{n}" for n in range(1, 8)}, "a current job has no end; and nothing after another question belongs to a block"
+    second = job_and_school(boxes(*JOB, *JOB), [*WORK, {"kind": "internship", "title": "Intern", "organization": "Hooli", "start_date": "2024-01-15", "end_date": "2024-07-31"}])
+    assert second.known["e7"].value == "Hooli" and second.known["e11"].value == "July" and second.known["e12"].value == "2024" and "e13" not in second.known
+    third = job_and_school(boxes(*JOB, *JOB), WORK)
+    assert not {r for r in third.known if int(r[1:]) >= 7} and "e7" in third.job_boxes, "one job in the profile: the second block is asked about, never filled from a school"
+    assert not job_and_school(boxes("Company name", "Why do you want to join us?"), WORK).known, "a company name alone is a question of its own"
+
+
+def test_a_degree_is_matched_by_its_level():
+    from app.profile.history import education_answer
+
+    levels = ("High School", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Master of Business Administration (M.B.A.)", "Doctor of Philosophy (Ph.D.)", "Other")
+    pick = lambda title: education_answer([{**STUDY, "title": title}], "Degree").choose(levels)  # noqa: E731
+    assert pick("Bachelor of Technology, Electronics") == "Bachelor's Degree" and pick("B.Tech in Computer Science") == "Bachelor's Degree"
+    assert pick("M.Tech in Computer Science") == "Master's Degree" and pick("Diploma in Pharmacy") is None
+
+
+def test_other_is_not_remembered_as_the_university(pg):
+    from app.profile.recall import recall
+
+    ask = {"ref": "e1", "label": "School*", "role": "combobox", "options": [], "outcome": "needs_user"}
+    for said in ("0 - Other", "o other", "other"):
+        remember(pg, [ask], {"e1": said}, {"e1"}, "Acme")
+    assert recall(pg, None, "University") is None
+    remember(pg, [ask], {"e1": "Example University"}, {"e1"}, "Acme")
+    assert recall(pg, None, "University").answer == "Example University"

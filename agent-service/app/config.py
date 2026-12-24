@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # Durable records that must survive a crash, e.g. "a submit click was attempted".
     state_dir: Path = PROJECT_ROOT / "data" / "private" / "state"
     harness_script: Path = AGENT_SERVICE_ROOT / "browser-harness" / "aja-harness.js"
+    # The app's copy of chrome-extension/, with its key in it: the folder the user gives to their own Chrome, once.
+    chrome_extension_dir: Path = PROJECT_ROOT / "data" / "private" / "chrome-extension"
     # Output of the processes the launcher starts (Playwright MCP). May name sites visited.
     log_dir: Path = PROJECT_ROOT / "data" / "private" / "logs"
     ui_dist: Path = PROJECT_ROOT / "ui" / "dist"
@@ -63,6 +65,9 @@ class Settings(BaseSettings):
     # Look for jobs that fit when the app starts, if the last look was more than half a day ago. It only reads
     # companies' public job feeds. The launcher turns it on; AJA_FIND_JOBS_AT_START=0 keeps it off.
     find_jobs_at_start: bool = False
+    # Read the user's own GitHub and portfolio site once a week, without signing in (app/profile/public_pages.py). The
+    # launcher turns it on; AJA_READ_PUBLIC_PAGES=0 keeps it off.
+    read_public_pages: bool = False
     # Off until the user turns it on: real job sites are read and scored, not filled.
     fill_real_sites: bool = False
 

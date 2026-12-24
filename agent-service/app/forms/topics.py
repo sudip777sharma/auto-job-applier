@@ -212,7 +212,12 @@ def _notice(t: str, whole: str) -> FactKey | None:
     return FactKey.NOTICE_PERIOD_DAYS if _JOINS.search(t) else None
 
 
-def _experience(t: str, techs: bool) -> FactKey | None:
+NO_INTERNSHIPS = re.compile(r"\b(?:excluding|exclude|excl|without|not (?:counting|including)|other than|apart from|except)\b.{0,40}\bintern(?:ship)?s?\b")
+
+
+def _experience(t: str, techs: bool, whole: str = "") -> FactKey | None:
+    if NO_INTERNSHIPS.search(whole or t):
+        return None  # less than the total: worked out from the dates of the jobs (app/profile/years.py)
     if not _EXPERIENCE.search(t) or techs or re.search(r"\b(?:relevant|greater|minimum|at least|do you have|have you|describe|explain|tell|share|management|managing|similar)\b", t.replace("experience do you have", "experience you have")):
         return None
     if re.fullmatch(r"(?:(?:total|overall|work|professional|it|years? of|number of|no of|in years|years?|your|what is|how many|do you have|you have|have|please|enter|mention) ?)*"
@@ -301,7 +306,7 @@ def subject(label: str, *, company: str = "", techs: bool = False) -> FactKey | 
         return key
     if _KNOWS.search(t) and _EMPLOYED.search(t) and re.search(r"^(?:do|are|have|is|to|does|did|were)\b", t):
         return FactKey.KNOWS_SOMEONE
-    if key := _experience(t, techs):
+    if key := _experience(t, techs, whole):
         return key
     if key := _employer(t):
         return key

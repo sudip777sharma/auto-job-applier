@@ -18,6 +18,7 @@ const SHORT: Record<string, string> = {
   "Reading the page you left and carrying on": "Carrying on",
   "Waiting for your answers": "I need you",
   "Waiting for your approval": "Check, then send",
+  "Handing the form to your Chrome": "Opening your Chrome",
 };
 
 export function short(text: string | undefined): string {
@@ -31,7 +32,9 @@ export function tone(phase: Phase, control: boolean): Tone {
   return "work";
 }
 
-export function title(phase: Phase, message: string, steps: Step[], control: boolean): string {
+export function title(phase: Phase, message: string, steps: Step[], control: boolean, own?: { ready: boolean; stage: string } | null): string {
+  if (own && phase === "ask" && !control)
+    return !own.ready ? "Set up your Chrome" : own.stage === "opening" ? "Opening your Chrome" : own.stage === "pressed" ? "Waiting for the site" : own.stage === "refused" ? "Try once more" : "Press Submit in Chrome";
   if (control) return phase === "working" ? "Stopping after this action" : "You have control";
   switch (phase) {
     case "idle": return "Ready";

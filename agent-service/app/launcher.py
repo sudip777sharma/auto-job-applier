@@ -164,6 +164,9 @@ def mcp_command(s: Settings, npx: str) -> list[str]:
     return [npx, "--yes", f"@playwright/mcp@{PLAYWRIGHT_MCP_VERSION}", "--host", "127.0.0.1",
             "--port", str(s.mcp_port), "--user-data-dir", str(s.browser_profile_dir),
             "--init-script", str(s.harness_script), "--output-dir", str(s.screenshot_dir),
+            # Playwright MCP waits half a second after every action, which was half of the time a form took (25 boxes, 76
+            # actions). It still waits for whatever the page loads after an action, and lists are waited for by name.
+            "--timeout-settle", "150",
             # Playwright MCP hides the automation from sites unless this flag is already set (see the file).
             "--config", str(s.harness_script.with_name("mcp-config.json"))]
 
@@ -342,6 +345,7 @@ def main() -> int:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     os.environ.setdefault("AJA_FIND_JOBS_AT_START", "1")
+    os.environ.setdefault("AJA_READ_PUBLIC_PAGES", "1")
     s = get_settings()
 
     if not args.check:

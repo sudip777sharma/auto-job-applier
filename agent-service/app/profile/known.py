@@ -7,6 +7,7 @@ from typing import Any
 import psycopg
 
 from app.profile.models import PERSONAL_KEYS, FactKey
+from app.profile.public_pages import projects
 
 # As a person would name them. "Asked for" is what the first form that needs it asks.
 NAMES: dict[FactKey, str] = {
@@ -40,6 +41,10 @@ def _where(source: str) -> str:
         return "You set it here"
     if text.startswith("user:told claude"):
         return "You told Claude"
+    if text.startswith("github:"):
+        return "From your GitHub"
+    if text.startswith("site:"):
+        return "From your own site"
     return "You set it" if text.startswith("user:") else source
 
 
@@ -62,4 +67,4 @@ def everything(conn: psycopg.Connection) -> dict[str, Any]:
     answers = [{"id": r["id"], "question": r["question"], "answer": r["answer"], "company": r["company"], "used": r["use_count"], "since": r["approved_at"],
                 "by_app": r["source"] != "user", "before": old.get(r["question_norm"], [])[:5]}
                for r in conn.execute("SELECT id, question_norm, question, answer, company, use_count, approved_at, source FROM approved_answers ORDER BY approved_at DESC, id DESC").fetchall()]
-    return {"facts": facts, "answers": answers}
+    return {"facts": facts, "answers": answers, "projects": projects(conn)}

@@ -25,8 +25,8 @@ HARNESS_TOOLS = frozenset(
         "browser_take_screenshot",
         "browser_tabs",
         "browser_console_messages",
-        # Only ever ScrollLock and Pause, to arm and release the harness's send barrier, and Escape,
-        # to close a dropdown whose choices were read (gateway.py).
+        # Only the keys named below: ScrollLock and Pause arm and release the harness's send barrier, Escape closes a
+        # dropdown whose choices were read, End wakes a search, Tab leaves a box, F9 asks for the finished form (gateway.py).
         "browser_press_key",
         # Only to close a message box that a page put up, so that the page can be read again.
         "browser_handle_dialog",
@@ -39,6 +39,10 @@ ARM_KEY = "ScrollLock"
 RELEASE_KEY = "Pause"
 BARRIER_KEYS = frozenset({ARM_KEY, RELEASE_KEY})
 CLOSE_MENU_KEY = "Escape"  # types nothing and submits nothing
+SEARCH_KEY = "End"  # types nothing; a box that searches when a key is pressed looks up what was put into it (Lever's city)
+LEAVE_KEY = "Tab"  # goes out of a box, as a person does; some sites look at what was typed only then
+COPY_KEY = "F9"  # asks the harness for the finished form, to hand it to the user's own Chrome
+KEYS = BARRIER_KEYS | {CLOSE_MENU_KEY, SEARCH_KEY, LEAVE_KEY, COPY_KEY}  # nothing else is ever pressed, Enter least of all
 
 # The subset a language model may ever request: observation only. Anything
 # that changes the page goes through the planner and the gateway.

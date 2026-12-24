@@ -6,7 +6,7 @@
 // Nothing is sent to an employer from here except by the submit button on the review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Filled, Interrupt, Question } from "./api";
-import { AutoState, Jobs, NEXT_CHOICES, Now, own, OwnAnswer, Results, secs, sendLabel, Sources, split, Statements } from "./home";
+import { AutoState, Jobs, NEXT_CHOICES, Now, own, Own, OwnAnswer, Results, secs, sendLabel, Sources, split, Statements } from "./home";
 import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES, yesOrNo } from "./island-logic";
 
 declare global {
@@ -75,7 +75,8 @@ export function Island() {
   if (!s) return <div ref={root} className="pill" data-tone="work"><span>Starting</span></div>;
   const control = !!s.control;
   const t = tone(s.phase, control);
-  const name = title(s.phase, s.message, s.steps, control);
+  const chrome = s.phase === "ask" && s.interrupt?.questions?.[0]?.key === "own_chrome" ? s.own : null;
+  const name = title(s.phase, s.message, s.steps, control, chrome);
   const last = s.steps.at(-1);
 
   const take = () => send("/api/auto/control", { action: "take" });
@@ -107,7 +108,8 @@ export function Island() {
       <div className="body">
         {notice && <p className="bad">{notice}</p>}
         {(s.interrupt?.notes ?? []).map((n) => <p key={n} className="note">{n}</p>)}
-        {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} busy={busy} />}
+        {chrome && s.interrupt && <InChrome own={chrome} reason={s.interrupt.questions?.[0]?.reason ?? ""} send={send} busy={busy} />}
+        {s.phase === "ask" && s.interrupt && !s.interrupt.paused && !chrome && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "working" && <Now s={s} />}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
@@ -119,7 +121,7 @@ export function Island() {
       </div>
       {(waiting || s.phase === "working") && (
         <div className="foot">
-          <button className="other" disabled={busy} title={TAKE} onClick={take}>Take control</button>
+          {!chrome && <button className="other" disabled={busy} title={TAKE} onClick={take}>Take control</button>}
           {waiting && <button className="other" disabled={busy} title="Leave this form. Nothing is sent."
             onClick={() => void send("/api/auto/skip", {})}>{s.filling && s.filling.n < s.filling.of ? "Skip to the next job" : "Leave this form"}</button>}
         </div>
@@ -272,6 +274,36 @@ function Ask({ it, send, busy }: { it: Interrupt; send: Send; busy: boolean }) {
       {foot}
     </div>
   );
+}
+
+// A form for a site that takes no application from the app's browser. The extension in the user's own Chrome has filled it
+// there; the user checks it and presses Submit on the page. The first time, the extension has to be put into Chrome.
+function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send: Send; busy: boolean }) {
+  const [copied, setCopied] = useState("");
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).then(() => setCopied(text), () => setCopied(""));
+  const Copy = ({ text }: { text: string }) => <button className="link" onClick={() => copy(text)}>{copied === text ? "Copied" : "Copy"}</button>;
+  if (!own.ready)
+    return <div className="ask">
+      <p>{reason}.</p>
+      <p>Do this once, it takes a minute:</p>
+      <ol className="setup">
+        <li>Open this address in your own Chrome: <code>chrome://extensions</code> <Copy text="chrome://extensions" /></li>
+        <li>Turn on <b>Developer mode</b>, at the top right.</li>
+        <li>Press <b>Load unpacked</b> and choose this folder: <code>{own.folder}</code> <Copy text={own.folder} /></li>
+      </ol>
+      <p className="soft">I notice it by myself and open the form. It only fills what I give it, and it never presses Submit.</p>
+    </div>;
+  return <div className="ask">
+    {own.stage === "opening" && <p>I'm opening the form in your own Chrome and filling it there.</p>}
+    {own.stage === "filled" && <p>{own.filled} answers and your resume are in the form in your Chrome. Check it there and press Submit. I go on by myself when it arrived.</p>}
+    {own.stage === "pressed" && <p>You pressed Submit. I'm waiting for the site to say that it arrived.</p>}
+    {own.stage === "refused" && <p className="warn">The site said: {own.said} It's filled again in your Chrome. Press Submit once more, or skip this one.</p>}
+    {(own.missing ?? []).length > 0 && <p className="warn">Fill these yourself there: {own.missing!.join(", ")}</p>}
+    <div className="row">
+      <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "open" })}>Open it again</button>
+      <button className="other" disabled={busy} onClick={() => void send("/api/auto/own", { action: "sent" })}>It went through</button>
+    </div>
+  </div>;
 }
 
 const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : "");

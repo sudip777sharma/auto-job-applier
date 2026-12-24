@@ -132,7 +132,7 @@ def someone(**facts):
     return CandidateProfile.from_facts([CandidateFact(key=k, value=v, status=FactStatus.VERIFIED, source="user:synthetic") for k, v in known.items()])
 
 
-async def _run(site, page, profile, then=None, asked=None):
+async def _run(site, page, profile, then=None, asked=None, conn=None):
     """Fill until the review, answering what is asked. Returns the review, every question, and what the page holds;
     with ``then``, what that makes of the review instead."""
     from langgraph.checkpoint.memory import InMemorySaver
@@ -152,7 +152,7 @@ async def _run(site, page, profile, then=None, asked=None):
         async with connect(os.environ.get("AJA_MCP_URL", "http://127.0.0.1:8931/mcp")) as client:
             gateway = BrowserGateway(client, GatewayConfig(frozenset({"127.0.0.1"}), root, frozenset({".pdf"}), 10**6))
             await gateway.connect()
-            graph = build_application_graph(gateway, profile, InMemorySaver(), Services())
+            graph = build_application_graph(gateway, profile, InMemorySaver(), Services(conn=conn))
             cfg = {"configurable": {"thread_id": page}, "recursion_limit": 80}
             state = {"task_id": page, "url": f"{site}/{page}", "resume_path": str(resume), "resume_label": "Main", "resume_filename": resume.name}
             for _ in range(8):
@@ -276,6 +276,30 @@ async def test_one_of_the_user_s_cities_goes_into_a_short_list(boards):
     ANSWERS["How many years of experience you have in Micro-services/ Spring Boot?"] = "0-3yrs"
     ask, _, page = await _run(boards, "greenhouse_full.html?ask=1", someone(**CAPCO), asked=seen)
     assert "What is your preferred location?" not in seen and page["got"]["prefer"] == "Bengaluru", (seen.keys(), page["got"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("school", "goes_in"), [("Example University of Technology (EUT), Burla", "0 - Other"), ("Example Institute of Technology", "Example Institute of Technology")])
+async def test_job_and_school_boxes_come_from_the_profile(boards, pg, school, goes_in):
+    """Coinbase's form asked for the company, the title and the school, put the years of college at the company, and asked for
+    the school five times, because its list doesn't have the user's university. "0 - Other" was the answer."""
+    from app.profile.models import FactStatus
+    from app.profile.store import ProfileItem, approve_answer, save_item
+
+    ok = {"status": FactStatus.VERIFIED, "source": "user:synthetic"}
+    save_item(pg, ProfileItem(kind="experience", title="Engineer", organization="Initech", start_date="2024-08-12", is_current=True, **ok))
+    save_item(pg, ProfileItem(kind="education", title="Bachelor of Technology in Electronics", organization=school, start_date="2019-07-01", end_date="2023-06-30", **ok))
+    approve_answer(pg, "start date year", "2019", [])  # typed once for a school: it must not go in at the company
+    approve_answer(pg, "end date month", "June", [])
+    seen = {}
+    ask, _, page = await _run(boards, "greenhouse_full.html?work=1", someone(**CAPCO), asked=seen, conn=pg)
+    boxes, got = page["boxes"], page["got"]
+    assert not {"Company name", "Title", "School", "Degree", "Discipline", "Start date month", "Start date year", "End date month", "End date year"} & set(seen), [(k, q["reason"]) for k, q in seen.items()]
+    assert (boxes["company-name-0"], boxes["title-0"], got["sm"], boxes["start-date-year-0"]) == ("Initech", "Engineer", "August", "2024")
+    assert any("Current role" in t for t in page["ticked"]) and not boxes["end-date-year-0"] and "em" not in got
+    assert (got["school"], got["degree"], got["disc"], got["esm"], boxes["esy"], got["eem"], boxes["eey"]) == (goes_in, "Bachelor's Degree", "Electronics", "July", "2019", "June", "2023")
+    shown = {f["label"].strip("* "): f for f in ask["filled"]}
+    assert shown["School"]["value"] == goes_in and ("isn't on this company's list" in shown["School"].get("check", "")) == (goes_in == "0 - Other")
 
 
 @pytest.mark.integration

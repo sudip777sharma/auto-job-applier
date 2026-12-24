@@ -130,6 +130,10 @@ def load_profile(conn: psycopg.Connection) -> CandidateProfile:
                                        updated_at=r["created_at"]))
         except ValueError as exc:  # saved by an older version that didn't check; never filled, asked instead
             log.warning("ignoring stored %s: %s", key.value, exc)
+    if not any(f.key is FactKey.PREFERRED_LOCATIONS for f in facts):  # the cities chosen for the job search are the same cities
+        row = conn.execute("SELECT value, created_at FROM preferences WHERE key = 'preferred_locations' AND deleted_at IS NULL").fetchone()
+        if row and isinstance(row["value"], list) and row["value"]:
+            facts.append(CandidateFact(key=FactKey.PREFERRED_LOCATIONS, value=[str(x) for x in row["value"]], status=FactStatus.USER_PREFERENCE, source="user:search", updated_at=row["created_at"]))
     return CandidateProfile.from_facts(facts)
 
 
@@ -198,7 +202,7 @@ _STATUS_FROM_WORKFLOW = {
     # Waiting for the user, not failed: a Next the agent wouldn't press, a send the barrier stopped,
     # a page that didn't load, the user taking control. And work in progress after those.
     "next_refused": "waiting_user", "send_blocked": "waiting_user", "page_not_loaded": "waiting_user",
-    "closed": "failed", "human_check": "waiting_user", "site_code": "waiting_user", "site_unclear": "waiting_user", "refused_by_site": "failed", "not_sent": "failed", "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
+    "closed": "failed", "human_check": "waiting_user", "site_code": "waiting_user", "site_unclear": "waiting_user", "own_chrome": "waiting_user", "to_your_chrome": "waiting_user", "refused_by_site": "failed", "not_sent": "failed", "paused": "waiting_user", "resumed": "preparing", "skill_ran": "preparing", "editing": "preparing",
 }
 TRACKER_STATUSES = frozenset({
     "shortlisted", "preparing", "waiting_user", "ready_for_review", "submitted", "submitted_unconfirmed",

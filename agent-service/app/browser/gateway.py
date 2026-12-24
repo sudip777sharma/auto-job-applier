@@ -303,8 +303,8 @@ class BrowserGateway:
     async def _call_once(self, name: str, arguments: dict[str, Any]) -> str:
         await self._gate()  # between two actions: the user may have taken control
         policy.check_tool(name)
-        if name == "browser_press_key" and arguments.get("key") not in policy.BARRIER_KEYS | {policy.CLOSE_MENU_KEY}:
-            raise PolicyViolation("the agent only presses the send barrier's two keys and Escape")
+        if name == "browser_press_key" and arguments.get("key") not in policy.KEYS:
+            raise PolicyViolation(f"the agent only presses {', '.join(sorted(policy.KEYS))}")
         if name == "browser_tabs" and arguments.get("action") not in {"list", "select"}:
             raise PolicyViolation("the agent only lists tabs and brings one to the front")
         if name not in self._tools:
@@ -409,6 +409,27 @@ class BrowserGateway:
         """Close an open dropdown without choosing anything."""
         if "browser_press_key" in self._tools:
             await self._call("browser_press_key", {"key": policy.CLOSE_MENU_KEY})
+
+    async def wake_search(self) -> None:
+        """Press End in the box that was just filled: it types nothing, and a page that searches on key presses searches now."""
+        if "browser_press_key" in self._tools:
+            await self._call("browser_press_key", {"key": policy.SEARCH_KEY})
+
+    async def leave_box(self) -> None:
+        """Go out of the box that was filled last. Lever's city box, for one, is emptied by the page only then."""
+        if "browser_press_key" in self._tools:
+            await self._call("browser_press_key", {"key": policy.LEAVE_KEY})
+
+    async def copy_form(self) -> list[dict[str, Any]]:
+        """The form as it stands in the agent's browser: each box by its own name, with its value. Empty without the harness."""
+        if "browser_press_key" not in self._tools or "browser_console_messages" not in self._tools:
+            return []
+        from app.browser.observer import parse_console
+
+        before = parse_console(await self.console()).form
+        await self._call("browser_press_key", {"key": policy.COPY_KEY})
+        after = parse_console(await self.console()).form
+        return after["boxes"] if after and after != before else []
 
     async def _barrier_events(self) -> list[dict[str, Any]]:
         from app.browser.observer import parse_console

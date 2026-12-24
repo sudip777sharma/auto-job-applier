@@ -21,6 +21,7 @@ from psycopg_pool import ConnectionPool
 
 from app.browser.domains import approved_hosts
 from app.browser.gateway import BrowserGateway, GatewayConfig, McpToolClient
+from app.browser.own_chrome import OwnChrome
 from app.config import Settings
 from app.core.errors import AgentError
 from app.llm.client import LlmClient
@@ -61,6 +62,8 @@ class Runtime:
         self.embedder = embedder
         self.vision = vision
         self.checkpointer = checkpointer
+        self.own = OwnChrome(settings.state_dir, settings.chrome_extension_dir, port=settings.api_port)
+        self.own.install()
         self.tasks: dict[str, TaskInfo] = {}
         self.browser_lock = asyncio.Lock()
         with self.pool.connection() as conn:
@@ -139,7 +142,7 @@ class Runtime:
             graph = build_application_graph(gateway, profile, self.checkpointer,
                                             Services(llm=self.llm, conn=conn, embedder=self.embedder,
                                                      vision=self.vision, screenshot_dir=self.settings.screenshot_dir,
-                                                     guess_fields=self.settings.guess_fields))
+                                                     guess_fields=self.settings.guess_fields, own=self.own))
             cfg = {"configurable": {"thread_id": info.task_id}, "recursion_limit": 80}
             result = await graph.ainvoke(payload, cfg)
         if "__interrupt__" in result:

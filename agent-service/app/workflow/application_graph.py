@@ -57,6 +57,7 @@ from psycopg.types.json import Jsonb
 from app.browser.gateway import IN_WORKFLOW, Approval, BrowserGateway, attached_files, review_digest
 from app.browser.observer import actions_between, newer, parse_console
 from app.browser import steps
+from app.browser.own_chrome import OwnChrome
 from app.browser.policy import check_apply_allowed, check_url, looks_like_submit
 from app.browser.steps import step_of
 from app.llm.resume_answers import ACHIEVEMENTS, experience_answer, motivation_answer, question_kind
@@ -72,12 +73,12 @@ from app.forms.classifier import FieldKind, agreement, classify, normalize_label
 from app.forms.engine import fill_known_fields, fill_these, read_options, usable_fields
 from app.forms.inventory import UploadControl, hints_from_inventory, resume_controls, upload_controls, with_markers
 from app.forms.planner import FillAction, Hint, JobContext, Outcome, build_plan, section_owner, twins
-from app.forms.topics import stance
+from app.forms.topics import one_thing, plain, stance
 from app.llm.client import LlmClient
 from app.llm.pick_choice import named_skills, pick_choice
 from app.llm.tasks import ProcedureDraft, classify_unknown_fields, extract_procedure, generate_answer
 from app.profile.models import PERSONAL_KEYS, SENSITIVE_KEYS, CandidateProfile, FactKey, with_scheme
-from app.profile.education import education_answer
+from app.profile.history import education_answer, job_and_school
 from app.profile.recall import Recalled, recall
 from app.profile.store import find_approved_answer, has_approved_answer, list_items
 from app.profile.years import years_answer
@@ -102,6 +103,7 @@ _NOT_FROM_HERE = re.compile(r"\berror verifying your application\b|\bflagged as 
                             r"\b(?:couldn.t|could not|unable to) verify (?:that )?you(?:.re| are) (?:a )?human\b", re.I)
 AFTER_SEND = frozenset({"human_check", "site_code", "site_unclear"})  # send was pressed once, and the user is asked to finish it
 OVER_AFTER_SEND = frozenset({"submitted", "submitted_unconfirmed", "refused_by_site", "not_sent"})
+IN_YOUR_CHROME = "own_chrome"  # the form waits in the user's own Chrome, where the user presses Submit
 
 MAX_FILL_ROUNDS = 4
 # Where the user does what only they may do. The harness puts the "Agent browser" badge on every page there.
@@ -133,6 +135,8 @@ class Services:
     # Ask the model what boxes with unfamiliar labels mean. On the laptop it took 25 seconds and got 3 of 8
     # right, so the app asks the user instead, once, and remembers the answer.
     guess_fields: bool = True
+    # For sites that take no application from the agent's browser: the form goes to the user's own Chrome (own_chrome.py).
+    own: OwnChrome | None = None
 
 
 class Question(TypedDict, total=False):
@@ -199,6 +203,7 @@ class ApplicationState(TypedDict, total=False):
     review_nonce: str | None
     sent_from: str  # the page's text just before send was pressed, to see what is new after it
     site_said: str  # what the site's page said after send, when it wasn't clear or was a refusal
+    own_boxes: list[dict[str, Any]]  # the finished form by the names of its boxes, for the user's own Chrome
     handoff: dict[str, Any] | None
     after_control: bool  # the user just gave the agent's browser back: keep what they changed
     current_step: str  # path|heading of the page being filled; a learned skill is tied to it
@@ -402,8 +407,17 @@ def _did_not_load(after_next: bool) -> Question:
 
 def says_it_arrived(snap: PageSnapshot, before: str) -> bool:
     """Does the page say that the application was received? ``before``: the address of the form."""
-    return bool(_CONFIRMATION.search(snap.text_content()) or
-                (_path_of(snap.url) != _path_of(before) and _CONFIRMED_PAGE.search(urlsplit(snap.url or "").path)))
+    return arrived(snap.text_content(), snap.url, before)
+
+
+def arrived(text: str, url: str | None, before: str) -> bool:
+    return bool(_CONFIRMATION.search(text) or (_path_of(url) != _path_of(before) and _CONFIRMED_PAGE.search(urlsplit(url or "").path)))
+
+
+def refused_there(text: str) -> str:
+    """What the site says when it doesn't take the application, or ""."""
+    line = next((x for x in text.splitlines() if _NOT_FROM_HERE.search(x)), "")
+    return " ".join(line.split())[:200]
 
 
 def _after_send(state: "ApplicationState") -> Question:
@@ -412,6 +426,11 @@ def _after_send(state: "ApplicationState") -> Question:
         return Question(ref="", key="site_code", label="Type the code from your mail", role="", options=[], outcome="user_only", kind="credential", proposed=None,
                         reason=f"{state.get('company') or 'The site'} mailed you a code. Type it on the page in {AGENT_WINDOW} and press Submit there. "
                                "I stay on this form and go on by myself when the site says it arrived")
+    if state.get("status") == IN_YOUR_CHROME:
+        said = state.get("site_said") or ""
+        return Question(ref=IN_YOUR_CHROME, key=IN_YOUR_CHROME, label="Press Submit in your own Chrome", role="", options=[], outcome="user_only", proposed=None,
+                        reason=(f"{state.get('company') or 'This company'}'s site didn't take it from the app's browser (\"{said}\")" if said else
+                                f"{state.get('company') or 'This company'}'s site takes no applications from the app's browser") + ", so it ends in your own Chrome")
     if state.get("status") == "site_unclear":
         said = state.get("site_said") or ""
         return Question(ref="after_send", key="after_send", label="Did this application go through?", role="radiogroup", options=["Yes", "No"], outcome="needs_user", proposed=None,
@@ -471,6 +490,11 @@ def _statement(ref: str, key: str, label: str, role: str, value: str, *, done: b
 
 def _field_type(role: str) -> str:
     return {"spinbutton": "textbox", "searchbox": "textbox", "listbox": "combobox", "switch": "checkbox"}.get(role, role)
+
+
+def _otherwise(question: str) -> str | None:
+    """A list of universities that doesn't have the user's own has an "Other"."""
+    return "Other" if one_thing(question) == "school" else None
 
 
 def _plain_label(text: str) -> str:
@@ -817,7 +841,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 value = number
             if isinstance(key := classify(f).key, FactKey):
                 value = with_scheme(key, value)  # "linkedin.com/in/name" goes in as an https address
-            extra.append(FillAction(ref, f.label, field_type, value, None, source))
+            extra.append(FillAction(ref, f.label, field_type, value, None, source, otherwise=_otherwise(f.label)))
         for ref, group in groups.items():
             said = declared.get(group.key) or answers.get(group.key)
             if ref != group.ref or not said:
@@ -849,9 +873,18 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             return (worked[0], f"Worked out from your resume: {worked[1]}") if worked else None
 
         if svc.conn is not None:
+            # "Company name, Title, Start date month ...": from the user's own entries, by the block each box stands in.
+            history = job_and_school(usable, dated)
+            remembered |= history.moot
+            for f in usable:
+                if (known := history.known.get(f.ref)) and keys.get(f.ref) not in answers and not f.disabled and (_is_empty(f) or f.checked is False):
+                    remembered.add(f.ref)
+                    extra.append(FillAction(f.ref, f.label, _field_type(f.role), known.value, None, known.because))
             for d in plan.decisions:
                 group = groups.get(d.field.ref)
                 ref, key = (group.ref, group.key) if group else (d.field.ref, keys.get(d.field.ref, ""))
+                if ref in history.job_boxes and ref not in remembered:
+                    continue  # nothing in the profile says it, and what was typed for a school is not it: ask
                 asked_as = group.label if group else d.field.label
                 if d.outcome not in {Outcome.NEEDS_USER, Outcome.USER_ONLY} or d.classification.kind in {FieldKind.CREDENTIAL, FieldKind.DECLARATION} or \
                         ref in remembered or ref in suggested or key in answers or key in declared or d.field.disabled or not may_keep(asked_as) or \
@@ -864,10 +897,11 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                         checks[key] = worked[1]
                         extra.append(FillAction(ref, d.field.label, _field_type(d.field.role), worked[0], None, FROM_DATES,
                                                 choose=(lambda names, q=asked_as: next(iter(years_answer(dated, q, names, total=total) or ()), None))))
-                    elif d.field.role == "textbox" and (studied := education_answer(dated, asked_as)):
+                    elif d.field.role in {"textbox", "combobox"} and (studied := education_answer(dated, asked_as)):
                         remembered.add(ref)
-                        extra.append(FillAction(ref, d.field.label, "textbox", studied, None, "your education entry"))
-                    elif d.field.role == "textbox" and (names := await asyncio.to_thread(named_skills, svc.conn, asked_as, skills_known)):
+                        extra.append(FillAction(ref, d.field.label, _field_type(d.field.role), studied.value, None, studied.because,
+                                                choose=studied.choose, otherwise=studied.otherwise))
+                    elif d.field.role == "textbox" and (names := await asyncio.to_thread(named_skills, svc.conn, asked_as, skills_known, dated)):
                         remembered.add(ref)
                         checks[key] = "From the skills on your resume"
                         extra.append(FillAction(ref, d.field.label, "textbox", names, None, "picked: the skills on your resume"))
@@ -887,7 +921,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     extra.append(FillAction(m.ref, m.label, "radio", "true", None, source, question=group.label))
                 else:
                     extra.append(FillAction(ref, d.field.label, _field_type(d.field.role), value, None, source,
-                                            choose=lambda names, said=found.answer: equivalent_option(said, names)))
+                                            choose=lambda names, said=found.answer: equivalent_option(said, names), otherwise=_otherwise(asked_as)))
         # "If you answered no, please type N/A": what the form itself says to type.
         typed = {a.ref: a.shown[1] for a in [*plan.actions, *extra]}
         above: str | None = None
@@ -974,6 +1008,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         report = await fill_known_fields(gateway, profile, extra_actions=extra, hints=_hint_objects(hints_raw),
                                          snapshot=snap, inventory=inventory, job=job, settled=settled)
 
+        for a in report.filled:  # the list didn't have the user's own, so its "Other" was taken: said on the review
+            if a.otherwise and a.ref in keys and plain(a.value).endswith(plain(a.otherwise)) and wanted.get(a.ref) != a.value:
+                checks[keys[a.ref]] = f"{wanted.get(a.ref) or 'Yours'} isn't on this company's list, so I took {a.value}"
         answered = {ref for ref, k in keys.items() if k in answers or k in declared} | remembered
         to_agree: list[dict[str, Any]] = []
         questions: list[Question] = []
@@ -1122,7 +1159,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     continue
                 elif not q.get("kind"):
                     chosen = await asyncio.to_thread(pick_choice, svc.conn, svc.llm, svc.embedder, q["label"], offered, skills=skills_known,
-                                                     several=bool(_SEVERAL.search(q["label"])))
+                                                     several=bool(_SEVERAL.search(q["label"])), items=dated)
                     if chosen:
                         picked[q["ref"]] = (chosen.values, f"picked: {chosen.because}", f"I picked this from your resume: {chosen.because}")
                         continue
@@ -1491,8 +1528,34 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
         if (uploaded := state.get("uploaded_file")) and attached is not None and uploaded not in attached and \
                 uploaded in (await gateway.snapshot()).text_content():
             attached = [*attached, uploaded]  # the page replaced the file box with the file's name
-        return persist(state, {"review_nonce": uuid.uuid4().hex, "status": "awaiting_approval",
+        own = {"own_boxes": await gateway.copy_form()} if svc.own is not None and svc.own.takes(state.get("page_url") or state["url"]) else {}
+        return persist(state, {**own, "review_nonce": uuid.uuid4().hex, "status": "awaiting_approval",
                                "attached_now": attached, "events": _event(state, "ready_for_review")})
+
+    def before_review(state: ApplicationState) -> Literal["review", "hand_over"]:
+        """The user checks a form where it is sent: on the island, or in their own Chrome when the site only takes it there."""
+        return "hand_over" if svc.own is not None and svc.own.takes(state.get("page_url") or state["url"]) and state.get("own_boxes") else "review"
+
+    def hand_over(state: ApplicationState) -> ApplicationState:
+        """Give the finished form to the user's own Chrome. Nothing is sent here: the user presses Submit there."""
+        assert svc.own is not None
+        name = state.get("uploaded_file")
+        stored = next(iter((gateway.upload_root / "outgoing" / re.sub(r"[^A-Za-z0-9_-]", "", state["task_id"])[:64]).glob("*")), None) if name else None
+        svc.own.offer({
+            "url": state.get("page_url") or state["url"], "id": state["task_id"], "company": state.get("company", ""), "title": state.get("title", ""),
+            "boxes": state.get("own_boxes", []), "resume_path": str(stored) if stored else None,
+            "look": [{"l": f["label"], "why": why} for f in state.get("filled", []) if (why := _why_check(state, f))],
+            "yours": [a["label"] for a in state.get("to_agree", []) if not a["done"]]})
+        return persist(state, {"status": IN_YOUR_CHROME, "events": _event(state, IN_YOUR_CHROME, boxes=len(state.get("own_boxes", [])), resume=bool(stored))})
+
+    def in_your_chrome(state: ApplicationState) -> ApplicationState:
+        """Until the page there says that it arrived (the extension reads it), or the user says so. A skip ends the run."""
+        reply = interrupt({"kind": "needs_input", "task_id": state["task_id"], "questions": [_after_send(state)], "can_take_control": False, "notes": state.get("notes", [])}) or {}
+        if stance(str((reply.get("answers") or {}).get(IN_YOUR_CHROME) or "")) != "yes":
+            return persist(state, {"status": IN_YOUR_CHROME})
+        assert svc.own is not None
+        svc.own.forget()
+        return _sent(state, PageSnapshot(url=state.get("page_url") or state["url"], title="", roots=[], raw=""), True)
 
     def review(state: ApplicationState) -> ApplicationState:
         model_keys = set(state.get("hinted_by_model", []))
@@ -1621,6 +1684,8 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             status = {"human_check": "human_check", "code": "site_code", "unclear": "site_unclear"}[said]
             await gateway.bring_to_front()
             return persist(state, {"status": status, "site_said": why, "events": _event(state, status, after_submit=True, page=why)})
+        if said == "not_from_here" and svc.own is not None and state.get("own_boxes"):
+            return persist(state, {"status": "to_your_chrome", "site_said": why, "events": _event(state, "refused_by_site", page=why)})
         if said == "not_from_here":
             return persist(state, {"status": "refused_by_site", "site_said": why, "events": _event(state, "refused_by_site", page=why)})
         if said == "refused":
@@ -1687,7 +1752,9 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
             return persist(state, {"status": "not_sent", "events": _event(state, "not_sent", page=state.get("site_said", ""))})
         return await _what_now(state)
 
-    def after_submit(state: ApplicationState) -> Literal["fill_known", "after_check", "__end__"]:
+    def after_submit(state: ApplicationState) -> Literal["fill_known", "after_check", "hand_over", "__end__"]:
+        if state.get("status") == "to_your_chrome":
+            return "hand_over"
         if state.get("status") in AFTER_SEND:
             return "after_check"
         return "fill_known" if state.get("status") == "changed_since_review" else END
@@ -1707,7 +1774,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     for name, fn in [("open_page", pausable(open_page)), ("fill_known", pausable(fill_known)), ("ask_user", ask_user),
                      ("learn", learn), ("next_step", pausable(next_step)), ("paused", paused),
                      ("prepare_review", pausable(prepare_review)), ("review", review), ("agree", pausable(agree)), ("submit", pausable(submit)),
-                     ("after_check", after_check), ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
+                     ("hand_over", hand_over), ("in_your_chrome", in_your_chrome), ("after_check", after_check), ("cancelled", cancelled), ("stuck", stuck), ("duplicate", duplicate)]:
         g.add_node(name, fn)
     g.add_edge(START, "open_page")
     g.add_conditional_edges("open_page", unless_paused(after_open),
@@ -1720,12 +1787,14 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
     g.add_edge("ask_user", "learn")
     g.add_edge("paused", "learn")
     g.add_edge("learn", "fill_known")
-    g.add_conditional_edges("prepare_review", unless_paused(lambda s: "review"), {"review": "review", "paused": "paused"})
+    g.add_conditional_edges("prepare_review", unless_paused(before_review), {"review": "review", "hand_over": "hand_over", "paused": "paused"})
+    g.add_edge("hand_over", "in_your_chrome")
+    g.add_conditional_edges("in_your_chrome", lambda s: END if s.get("status") in OVER_AFTER_SEND else "in_your_chrome", {"in_your_chrome": "in_your_chrome", END: END})
     g.add_conditional_edges("review", after_review, {"agree": "agree", "submit": "submit", "cancelled": "cancelled", "learn": "learn"})
     g.add_conditional_edges("agree", unless_paused(after_agree), {"submit": "submit", "fill_known": "fill_known", "paused": "paused"})
     g.add_conditional_edges("submit", unless_paused(after_submit),
-                            {"fill_known": "fill_known", "after_check": "after_check", END: END, "paused": "paused"})
-    g.add_conditional_edges("after_check", after_submit, {"after_check": "after_check", "fill_known": "fill_known", END: END})
+                            {"fill_known": "fill_known", "after_check": "after_check", "hand_over": "hand_over", END: END, "paused": "paused"})
+    g.add_conditional_edges("after_check", after_submit, {"after_check": "after_check", "fill_known": "fill_known", "hand_over": "hand_over", END: END})
     for end in ("cancelled", "stuck", "duplicate"):
         g.add_edge(end, END)
     return g.compile(checkpointer=checkpointer)

@@ -19,7 +19,7 @@ from typing import Any
 
 from app.discovery.facts import skills_in
 from app.forms.choices import experience_range, real_options, years_choice
-from app.forms.topics import plain, stance, without_hints
+from app.forms.topics import NO_INTERNSHIPS, plain, stance, without_hints
 
 _FRONT = frozenset({"React", "React Native", "Angular", "Vue", "Next.js", "HTML", "CSS"})
 _BACK = frozenset({"Java", "Kotlin", "Scala", "Go", "C#", ".NET", "PHP", "Ruby", "Node.js", "Express", "Spring Boot", "Spring", "Hibernate", "Django", "Flask", "FastAPI",
@@ -41,7 +41,7 @@ _SAME_AS = {"Java": {"Spring Boot", "Spring", "Hibernate"}, "Spring": {"Spring B
 
 _HOW_LONG = re.compile(r"\b(?:years?|yrs?|yoe|how long)\b")
 _WORK = re.compile(r"\b(?:exp\w*|work(?:ed|ing)?|us(?:e|ed|ing)|develop\w*|programming|coding|hands on|build\w*|built)\b")
-_PAID = re.compile(r"\b(?:professional\w*|industry|industrial|commercial|corporate|enterprise|paid|full time|production|on the job|employment)\b")
+PAID_WORK = re.compile(r"\b(?:professional\w*|industry|industrial|commercial|corporate|enterprise|paid|full time|production|on the job|employment)\b")
 _NOT_THIS = re.compile(r"\b(?:lead\w*|led|manag\w+|mentor\w*|team|people|relevant|total|overall|notice|graduat\w*|age|old|gap|bond|commit\w*|sales|support|domain|client facing|customer facing)\b")
 _AT_LEAST = re.compile(r"\b(?:at least|minimum(?: of)?|more than|over)\s*(\d+)\b|\b(\d+)\s*(?:\+|or more|plus)?\s*(?:years?|yrs?)\b")
 _ANY_OF = re.compile(r"\bor\b|/", re.I)
@@ -106,13 +106,45 @@ def years_with(items: list[Mapping[str, Any]], question: str, *, total: float | 
         if (span := _span(item, today)) and shows(_names(item)):
             (paid if item.get("kind") in {"experience", "internship"} else own if item.get("kind") == "project" else []).append((span, item))
     jobs = _length(s for item in items if item.get("kind") in {"experience", "internship"} and (s := _span(item, today)))
-    counts = paid if _PAID.search(plain(question)) or total is None or total < jobs + 0.4 else [*paid, *own]
+    counts = paid if PAID_WORK.search(plain(question)) or total is None or total < jobs + 0.4 else [*paid, *own]
     if not counts:
         return None
     years = round(_length(span for span, _ in counts), 1)
     if total is not None:
         years = min(years, float(total))
     return Stretch(years, "; ".join(_said(item, span) for span, item in sorted(counts, key=lambda x: x[0], reverse=True))) if years > 0 else None
+
+
+def strongest(items: list[Mapping[str, Any]], question: str, choices: Iterable[str], listed: list[str], *, today: date | None = None) -> tuple[str, str] | None:
+    """The one of these technologies the user has worked with longest, and why: "Which backend language are you most proficient in?"
+
+    Paid work decides: how long, and then how much of it is about each one. Without any, the order of the skills on the
+    resume does. A question about the back end looks at what a choice has for the back end: "Node.js / JavaScript /
+    TypeScript" is Node.js there, not years of React.
+    """
+    text = plain(question)
+    side = next((group for word, group in (("back", _BACK), ("front", _FRONT)) if re.search(rf"\b{word} ?end\b", text)), None)
+    order = {name: n for n, name in enumerate(skills_in(" , ".join(listed)))}
+    jobs = [i for i in items if i.get("kind") in {"experience", "internship"}]
+
+    def much(name: str) -> int:
+        """How much of the paid work is about it: a job's title counts most, and its own name more than one that implies it."""
+        def says(text: str) -> int:
+            names = set(skills_in(text))
+            return 2 if name in names else 1 if names & _SAME_AS.get(name, set()) else 0
+
+        return sum(3 * says(str(i.get("title") or "")) + says(" , ".join(i.get("skills") or [])) + sum(map(says, str(i.get("description") or "").splitlines())) for i in jobs)
+
+    best: tuple[tuple[float, float, float], str, str] | None = None
+    for choice in choices:
+        names = set(skills_in(choice))
+        names = (names & side if side else None) or names
+        worked = [w for name in names if (w := years_with(items, name, today=today))]
+        longest = max(worked, key=lambda w: w.years, default=None)
+        rank = (longest.years if longest else 0.0, max(map(much, names), default=0), -min((order.get(name, 999) for name in names), default=999))
+        if best is None or rank > best[0]:
+            best = (rank, choice, longest.because if longest else "on your resume")
+    return (best[1], best[2]) if best else None
 
 
 def asks_for_years(question: str, options: Iterable[str] = ()) -> bool:
@@ -127,9 +159,14 @@ def years_answer(items: list[Mapping[str, Any]], question: str, options: Iterabl
                  today: date | None = None, whole: bool = False) -> tuple[str, str] | None:
     """(what goes on the form, why), or None: then the user is asked. ``whole``: the box takes whole numbers only."""
     offered = real_options(list(options))
-    if not asks_for_years(question, offered):
-        return None
-    known = years_with(items, question, total=total, today=today)
+    known = None
+    if NO_INTERNSHIPS.search(plain(question)) and _HOW_LONG.search(plain(question)) and not skills_in(question):
+        # "Total years of experience (excluding internships)": the jobs alone.
+        jobs = [(span, i) for i in items if i.get("kind") == "experience" and (span := _span(i, today or date.today()))]
+        if jobs:
+            known = Stretch(round(_length(s for s, _ in jobs), 1), "; ".join(_said(i, s) for s, i in sorted(jobs, key=lambda x: x[0], reverse=True)))
+    elif asks_for_years(question, offered):
+        known = years_with(items, question, total=total, today=today)
     if known is None:
         return None
     text = plain(without_hints(question)) or plain(question)

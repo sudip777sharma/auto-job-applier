@@ -37,6 +37,7 @@ def isolated_state_dir(tmp_path: Path, monkeypatch):
     from app.config import get_settings
 
     monkeypatch.setenv("AJA_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("AJA_CHROME_EXTENSION_DIR", str(tmp_path / "chrome-extension"))
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

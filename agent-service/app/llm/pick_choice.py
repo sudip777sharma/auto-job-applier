@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import psycopg
 from pydantic import BaseModel, Field
@@ -21,6 +23,7 @@ from app.forms.topics import plain, stance, without_hints
 from app.llm.client import LlmClient, LlmOutputInvalid, LlmUnavailable, fence_untrusted
 from app.llm.line_search import order_for_job
 from app.llm.resume_answers import resume_lines
+from app.profile.years import PAID_WORK, strongest, years_with
 from app.rag.embed import Embedder, EmbeddingUnavailable
 
 log = logging.getLogger(__name__)
@@ -57,20 +60,48 @@ _KINDS = (
     (re.compile(r"\bcloud\b.*\b(?:platforms?|providers?|services?)\b|\bclouds\b"), ("AWS", "Azure", "GCP")),
     (re.compile(r"\bdatabases?\b|\bdatastores?\b"), ("MySQL", "PostgreSQL", "Oracle", "SQL Server", "MongoDB", "Cassandra", "DynamoDB", "Redis", "Elasticsearch", "Neo4j", "Snowflake", "BigQuery", "Redshift")),
 )
-_ASKS_WHICH = re.compile(r"^(?:which|what|list|please (?:list|specify|mention)|could you please (?:list|specify))\b")
+_ASKS_WHICH = re.compile(r"^(?:which|what|whats|list|please (?:list|specify|mention)|could you please (?:list|specify))\b")
+_ONE_BEST = re.compile(r"\b(?:primary|main|strongest|best|most (?:proficient|comfortable|experienced|familiar|used)|go to)\b")
 _ASKS_MORE = re.compile(r"\b(?:how|why|describe|explain|example|years?|share|walk|primary|most|best|daily|today)\b")
 
 
-def named_skills(conn: psycopg.Connection, question: str, skills: list[str]) -> str | None:
-    """"Which cloud platforms have you worked with?" in a text box: the ones on the resume, by name."""
+def named_skills(conn: psycopg.Connection, question: str, skills: list[str], items: list[Mapping[str, Any]] | None = None) -> str | None:
+    """"Which cloud platforms have you worked with?" in a text box: the ones on the resume, by name. "What is your primary
+    programming language?" is one of them, the one worked with longest; with its years, when the question wants those too."""
     text = plain(question)
-    if not _ASKS_WHICH.search(text) or _ASKS_MORE.search(text) or not about_work(question):
+    if not _ASKS_WHICH.search(text):
         return None
     kind = next((names for rx, names in _KINDS if rx.search(text)), None)
     if kind is None:
         return None
     known = _known_skills(conn, skills)
-    return ", ".join(n for n in kind if n in known) or None
+    mine = [n for n in kind if n in known]
+    if _ONE_BEST.search(text) and mine and not re.search(r"\b(?:how(?! many years)|why|describe|explain|example|share|walk)\b", text):
+        wanted = [n for n in skills_in(without_hints(question)) if n in mine] or mine
+        one = strongest(items or [], question, wanted, skills)
+        if one is None or not (worked := years_with(items or [], one[0])):
+            return None
+        return f"{one[0]}, {worked.years:g} years" if re.search(r"\byears?\b", text) else one[0]
+    if _ASKS_MORE.search(text) or not about_work(question):
+        return None
+    own = _own_projects(items, question)
+    return ", ".join(n for n in kind if n in known or n in own) or None
+
+
+def _own_projects(items: list[Mapping[str, Any]] | None, question: str) -> dict[str, str]:
+    """Skills that only the user's own GitHub projects show, with the project. They say nothing about paid work."""
+    if PAID_WORK.search(plain(question)):
+        return {}
+    return {name: str(i["title"]) for i in reversed(items or []) if str(i.get("source") or "").startswith("github:") for name in skills_in(" , ".join(i.get("skills") or []))}
+
+
+def _where(names: Iterable[str], resume: set[str], projects: dict[str, str]) -> str:
+    """"Java on your resume, Docker in your GitHub project shop"."""
+    names = list(names)
+    own = [n for n in names if n not in resume and n in projects]
+    listed = [n for n in names if n not in own]
+    said = [f"{', '.join(listed)} on your resume"] if listed else []
+    return ", ".join([*said, *(f"{n} in your GitHub project {projects[n]}" for n in own)])
 
 
 def _known_skills(conn: psycopg.Connection, listed: list[str]) -> set[str]:
@@ -80,30 +111,35 @@ def _known_skills(conn: psycopg.Connection, listed: list[str]) -> set[str]:
 
 
 def _knows(option: str, known: set[str]) -> bool:
-    names = skills_in(option)
-    return bool(names) and all(n in known for n in names) or plain(option) in known
+    """"Java / Kotlin" is true for someone who knows Java; "Java and Kotlin" is not."""
+    names = [n in known for n in skills_in(option)]
+    return bool(names) and (any(names) if re.search(r"[/,|]|\bor\b", option) else all(names)) or plain(option) in known
 
 
 def pick_choice(conn: psycopg.Connection, llm: LlmClient | None, embedder: Embedder | None, question: str, options: list[str], *,
-                skills: list[str], several: bool = False) -> Picked | None:
+                skills: list[str], several: bool = False, items: list[Mapping[str, Any]] | None = None) -> Picked | None:
     """What the resume answers, or None: then the user is asked."""
     options = real_options(options)
     if not options or not about_work(question) or any(map(experience_range, options)):
         return None
-    known = _known_skills(conn, skills)
+    resume, projects = _known_skills(conn, skills), _own_projects(items, question)
+    known = resume | set(projects)
     asked = skills_in(question)
     says = {stance(o) for o in options}
     if says <= {"yes", "no"} and says:  # "Do you have experience in Python/ Java/ Go?"
         has = [t for t in asked if t in known]
         yes = [o for o in options if stance(o) == "yes"]
         if asked and len(yes) == 1 and (len(has) == len(asked) or (has and _ANY_OF.search(question))):
-            return Picked(yes, f"{', '.join(has)} on your resume")
+            return Picked(yes, _where(has, resume, projects))
         return None  # not on the resume doesn't mean no: only the user knows
     named = [o for o in options if skills_in(o)]
     if len(named) * 2 >= len(options):  # a list of technologies
         mine = [o for o in named if _knows(o, known)]
-        if mine:
-            return Picked(mine if several else mine[:1], "on your resume")
+        if mine and several:
+            extra = [n for o in mine if not _knows(o, resume) for n in skills_in(o) if n in projects]
+            return Picked(mine, "on your resume" + (f", and {_where(dict.fromkeys(extra), set(), projects)}" if extra else ""))
+        if mine and (one := strongest(items or [], question, mine, skills)):  # one choice only: what the user has done longest
+            return Picked([one[0]], one[1])
         return None
     if llm is None:
         return None

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from app.browser.gateway import BrowserGateway
 from app.browser.policy import host_allowed
-from app.browser.snapshot import FormField, PageSnapshot
+from app.browser.snapshot import FIELD_ROLES, FormField, PageSnapshot
 from app.core.errors import DomainNotApproved, PolicyViolation, ToolCallFailed
 from app.browser.observer import InventoryField, parse_console
 from app.forms.classifier import normalize_label
@@ -94,6 +94,12 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
 OPTION_WAIT_SECONDS = 3.0
 OPTION_POLL_SECONDS = 0.3
 OPTION_READ_SECONDS = 1.0  # a list that needs no typing shows at once
+STALE_SECONDS = 1.2  # how long the "No options" of the search before may still stand there
+
+
+def _is_place_box(f: FormField | None, action: FillAction) -> bool:
+    """A plain box for a city."""
+    return f is not None and f.role in {"textbox", "searchbox", "combobox"} and (action.key is FactKey.CURRENT_CITY or is_place(action.value))
 
 
 def _is_custom_dropdown(f: FormField | None, action: FillAction) -> bool:
@@ -125,7 +131,7 @@ def _tokens(text: str) -> frozenset[str]:
     return frozenset(re.findall(r"[+\w]+", text.lower()))
 
 
-_NOTHING_FOUND = re.compile(r"\bno (?:options|results|matches|cities|locations)\b|\b0 results\b|not found", re.I)
+_NOTHING_FOUND = re.compile(r"\bno (?:options?|results?|match(?:es)?|cit(?:y|ies)|locations?)\b|\b0 results\b|not found", re.I)
 PLACES = frozenset({FactKey.CURRENT_CITY, FactKey.PREFERRED_LOCATIONS})
 MAX_OPTIONS = 60  # a longer list (every city, every college) is typed into, not shown
 
@@ -143,6 +149,25 @@ async def _open_options(gateway: BrowserGateway, *, wait: float = OPTION_WAIT_SE
         if options or time.monotonic() >= deadline:
             return options
         await asyncio.sleep(OPTION_POLL_SECONDS)
+
+
+async def _options_for_typed(gateway: BrowserGateway, before: list[str]) -> list:
+    """What a list offers for the text just typed. One that asks its server keeps showing the old choices, or the old
+    "No options", for a moment (Greenhouse's schools), so what stood there before isn't taken for the answer at once."""
+    started = time.monotonic()
+    deadline = started + OPTION_WAIT_SECONDS
+    while True:
+        snap = await gateway.snapshot()
+        options = [n for n in snap.nodes() if n.role == "option" and n.ref and not n.disabled]
+        if options and [_name(n) for n in options] != before:
+            return options
+        now = time.monotonic()
+        if now >= deadline or (not options and (before or now - started >= STALE_SECONDS) and _NOTHING_FOUND.search(snap.text_content())):
+            return options
+        await asyncio.sleep(OPTION_POLL_SECONDS)
+
+
+_NUMBERED = re.compile(r"^\s*\d+\s*[-.):–]\s*(?=\S)")
 
 
 async def read_options(gateway: BrowserGateway, ref: str, label: str) -> list[str]:
@@ -179,6 +204,8 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
         exact = [n for n in options if normalize_label(_name(n)) == wanted]
         if len(exact) == 1:
             return exact
+        if len(numbered := [n for n in options if normalize_label(_NUMBERED.sub("", _name(n))) == wanted]) == 1:
+            return numbered  # "0 - Other" is Other
         if re.fullmatch(r"\+\d{1,4}", wanted) or re.fullmatch(r"\+\d{1,4}", action.value.strip()):  # a dial code by itself: "India +91"
             return [n for n in options if action.value.strip() in _tokens(_name(n))]
         names = tuple(dict.fromkeys(x for x in map(_name, options) if x))
@@ -198,7 +225,7 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
                 dict.fromkeys(x for x in map(_name, options) if x))
         if len(hits) != 1:
             await type_in(action.value)
-            options = await _open_options(gateway)
+            options = await _options_for_typed(gateway, [_name(n) for n in options])
     except (ToolCallFailed, PolicyViolation) as exc:
         return False, None, f"couldn't type into this dropdown: {str(exc)[:120]}", ()
     if len(hits) != 1:
@@ -218,6 +245,14 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
                     exact = [n for n in options if _name(n) == city][:1]
                     break
         hits = exact or pick(options)
+    if len(hits) != 1 and action.otherwise:  # the list doesn't have it: "Other" is the true answer then
+        try:
+            await type_in(action.otherwise)
+            options = await _options_for_typed(gateway, [_name(n) for n in options])
+        except (ToolCallFailed, PolicyViolation):
+            options = []
+        other = normalize_label(action.otherwise)
+        hits = [n for n in options if normalize_label(_NUMBERED.sub("", _name(n))) == other][:1]
     if len(hits) != 1:
         try:  # leave the box as we found it rather than with half-typed text, and look at the whole list
             await type_in("")
@@ -260,6 +295,50 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
     if seen and seen <= _tokens(picked) and not any(seen <= _tokens(_name(n)) for n in options if n.ref != hits[0].ref):
         return True, picked, "picked from the dropdown", offered
     return False, observed, "picked an option but the page doesn't show it as selected", ()
+
+
+async def _pick_shown_place(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:
+    """A box for a city that keeps only what is chosen from the list under it, and is empty again otherwise (Lever).
+    That list is plain text on the page, not marked as choices, so it is known by what is new after typing."""
+    fields = (await gateway.snapshot()).form_fields()
+    at = next((i for i, f in enumerate(fields) if f.ref == action.ref), None)
+    if at is None:
+        return False, None, "field no longer on the page"
+
+    def box(snap: PageSnapshot) -> FormField | None:
+        """The same box, by its place: where the list is part of the label, the box has another ref with every new list."""
+        now = snap.form_fields()
+        return now[at] if at < len(now) and now[at].role == fields[at].role else None
+
+    why = "the page offered no city by that name; please pick it yourself"
+    try:
+        for spelling in [action.value, *other_names(action.value)[:2]]:
+            snap = await gateway.snapshot()
+            before, target = {(n.ref, _name(n)) for n in snap.nodes()}, box(snap)
+            if target is None:
+                return False, None, "field no longer on the page"
+            await gateway.fill_fields([{"target": target.ref, "name": action.label or target.ref, "type": "textbox", "value": spelling}])
+            await gateway.wake_search()
+            deadline = time.monotonic() + OPTION_WAIT_SECONDS
+            hit, offered, same = None, [], 0
+            while hit is None and same < 2 and time.monotonic() < deadline and not _NOTHING_FOUND.search(" ".join(offered)):
+                await asyncio.sleep(OPTION_POLL_SECONDS)
+                new = [n for n in (await gateway.snapshot()).nodes() if n.ref and (n.ref, _name(n)) not in before and n.role not in FIELD_ROLES]
+                last, offered = offered, list(dict.fromkeys(filter(None, map(_name, new))))
+                same = same + 1 if offered and offered == last else 0  # the list is there and stays without this city: the next spelling
+                city = pick_city(action.value, offered)
+                hit = next((n for n in new if _name(n) == city), None) if city else None
+            if hit is None:
+                continue
+            await gateway.click(hit.ref, _name(hit))
+            field = box(await gateway.snapshot())
+            held = (field.value or field.display or "") if field else ""
+            if pick_city(action.value, [held]):
+                return True, held, "picked from the list under the box"
+            why = "picked the city but the page doesn't show it"
+    except (ToolCallFailed, PolicyViolation) as exc:
+        why = f"couldn't pick the city: {str(exc)[:120]}"
+    return False, None, why
 
 
 async def _press_choices(gateway: BrowserGateway, actions: list[FillAction], report: "FillReport") -> None:
@@ -345,16 +424,20 @@ async def fill_these(gateway: BrowserGateway, actions: list[FillAction], fields:
         if not pending:
             break
         custom = [a for a in pending if _is_custom_dropdown(by_ref.get(a.ref), a)]
-        native = [a for a in pending if a not in custom]
+        places = [a for a in pending if a not in custom and _is_place_box(by_ref.get(a.ref), a)]
+        native = places + [a for a in pending if a not in custom and a not in places]  # a city box shows what it kept only once it is left
         pressed = [a for a in native if a.ref in by_ref and by_ref[a.ref].button]
-        await _fill_native(gateway, [a for a in native if a not in pressed], report)
+        typed = [a for a in native if a not in pressed]
+        await _fill_native(gateway, typed, report)
+        if typed and typed[-1] in places:
+            await gateway.leave_box()
         await _press_choices(gateway, pressed, report)
         for a in custom:  # one at a time, after the batch, each isolated
             ok, observed, why, choices = await _pick_custom_option(gateway, a, _chooser(a, profile))
             if choices:
                 report.choices[a.ref] = choices
             if ok:
-                report.filled.append(replace(a, value=observed) if observed and (a.key is not None or a.choose is not None) else a)
+                report.filled.append(replace(a, value=observed) if observed and (a.key is not None or a.choose is not None or a.otherwise) else a)
             else:
                 final.append(Mismatch(a, observed, why, choices))
         snap = await gateway.snapshot()
@@ -363,6 +446,14 @@ async def fill_these(gateway: BrowserGateway, actions: list[FillAction], fields:
             if m.action.ref in report.field_errors and m.reason != "field no longer on the page":
                 final.append(Mismatch(m.action, m.observed, report.field_errors[m.action.ref]))
         retry = [m for m in mismatches if m.action.ref not in report.field_errors]
+        for m in [m for m in retry if not m.observed and m.reason != "field no longer on the page" and _is_place_box(by_ref.get(m.action.ref), m.action)]:
+            retry.remove(m)
+            ok, observed, why = await _pick_shown_place(gateway, m.action)
+            snap = await gateway.snapshot()
+            if ok:
+                native = [replace(a, value=observed) if a is m.action else a for a in native]
+            else:
+                final.append(Mismatch(m.action, observed, why))
         bad = {m.action.ref for m in retry} | {m.action.ref for m in final}
         report.filled.extend(a for a in native if a.ref not in bad)
         report.mismatches = retry + final

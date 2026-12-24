@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app.browser.gateway import ToolSpec
-from app.browser.policy import ARM_KEY, RELEASE_KEY
+from app.browser.policy import ARM_KEY, COPY_KEY, RELEASE_KEY
 
 
 @dataclass
@@ -224,6 +224,10 @@ class FakeMcp:
             if key in {ARM_KEY, RELEASE_KEY}:
                 self.page.armed = key == ARM_KEY
                 self.page.barrier_log.append("[AJA-BARRIER] " + json.dumps({"armed": self.page.armed, "path": "/", "t": 0}))
+            if key == COPY_KEY:  # the harness writes the finished form to the console
+                boxes = [{"n": el.ref, "i": "", "t": {"checkbox": "check", "radio": "radio"}.get(el.role, "text"), "l": el.name, "v": el.value or "on"}
+                         for el in self.page.all() if el.ref and (el.value or el.checked) and el.role in {"textbox", "checkbox", "radio"}]
+                self.page.barrier_log.append("[AJA-FORM] " + json.dumps({"path": "/", "boxes": boxes, "t": len(self.page.barrier_log)}))
             return "### Result\nPressed"
         if name == "browser_tabs":
             if arguments.get("action") == "select":

@@ -16,7 +16,7 @@ from app.browser.snapshot import FormField
 from app.forms.choices import YES_NO_KEYS, heard_option, lakhs, match_option, real_options, same_stance
 from app.forms.classifier import Classification, FieldKind, classify, normalize_label
 from app.forms.topics import Ask, names_another_country, plain, stance
-from app.matching.places import country_of, mentions, places_in, same_place, state_of
+from app.matching.places import country_of, mentions, pick_city, places_in, same_place, state_of
 from app.profile.models import CandidateFact, CandidateProfile, FactKey
 
 __all__ = ["Decision", "FillAction", "FillPlan", "Hint", "JobContext", "Outcome", "build_plan", "match_option", "real_options", "section_owner", "twins"]
@@ -57,6 +57,7 @@ class FillAction:
     question: str = ""  # the group a radio button answers: the review shows "Willing to relocate?  Yes", not "Yes  true"
     # For a dropdown whose choices are read only when it opens: which of them says this value.
     choose: Callable[[tuple[str, ...]], str | None] | None = field(default=None, compare=False)
+    otherwise: str | None = None  # what to take when the list doesn't have the value: "Other" for a university
 
     @property
     def shown(self) -> tuple[str, str]:
@@ -297,7 +298,7 @@ def _decide_fact(f: FormField, c: Classification, profile: CandidateProfile, *, 
 
     action = FillAction(f.ref, f.label, field_type, value, c.key, fact.source, choose=_chooser(every, profile))
     current = (f.value or f.display) if field_type != "checkbox" else ("true" if f.checked is True else "false")
-    if _values_equal(current, value):
+    if _values_equal(current, value) or c.key is FactKey.CURRENT_CITY and current and pick_city(value, [current]):
         return Decision(f, c, Outcome.ALREADY_CORRECT, "field already holds the verified value", action)
     if why := _not_sure(c.key, fact, f, profile, job):
         return Decision(f, c, Outcome.NEEDS_APPROVAL, why, action)

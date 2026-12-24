@@ -240,7 +240,9 @@ const type = async (w, el, value) => {
 {
   const memory = {
     facts: [{ key: "current_ctc", name: "Current pay", value: "7 LPA", where: "You said it on a form", since: "2026-12-24T02:16:00", personal: false, used: true, before: [{ value: "6 LPA", until: "2026-12-24T02:16:00" }] }],
-    answers: [{ id: 5, question: "are you open to night shifts", answer: "No", company: "Acme", used: 2, since: "2026-12-24T02:16:00", by_app: false, before: [] }] };
+    answers: [{ id: 5, question: "are you open to night shifts", answer: "No", company: "Acme", used: 2, since: "2026-12-24T02:16:00", by_app: false, before: [] }],
+    projects: [{ id: 9, title: "shop", description: "Order service", skills: ["Java", "Kafka"], url: "https://github.com/asha/shop" }], github: { user: "asha", read_at: "2026-12-24T02:16:00", problem: "" } };
+  memory.facts.push({ key: "github_url", name: "GitHub", value: "https://github.com/asha", where: "You set it", since: "2026-12-24T02:16:00", personal: false, used: true, before: [] });
   const t = world([{ ...base, phase: "idle", memory }]);
   await t.w.__mount(t.w.document.getElementById("root"), "memory"); await tick(t.w, 50);
   check("memory: shows the value, where it came from and what it was before", ["Current pay", "7 LPA", "You said it on a form", "6 LPA", "Are you open to night shifts", "Used 2 times since"].every((x) => text(t.w).includes(x)), text(t.w));
@@ -248,11 +250,38 @@ const type = async (w, el, value) => {
   await type(t.w, t.w.document.querySelector(".memory li input"), "8 LPA");
   await click(t.w, "Save");
   check("memory: a change is saved", t.sent.at(-1)?.url === "/api/memory/facts/current_ctc" && t.sent.at(-1)?.body.value === "8 LPA", JSON.stringify(t.sent));
+  check("memory: shows what was read on GitHub", ["Your projects on GitHub", "shop", "Java, Kafka", "Order service", "Read on"].every((x) => text(t.w).includes(x)), text(t.w));
+  await click(t.w, "Read again now");
+  check("memory: GitHub is read again when asked", t.sent.at(-1)?.url === "/api/memory/github", JSON.stringify(t.sent));
+  t.sent.length = 1;
   const forget = () => t.w.__act(async () => { [...t.w.document.querySelectorAll(".memory li")].at(-1).querySelector("button:last-child").click(); });
   await forget(); await tick(t.w, 50);
   check("memory: forgetting asks once", t.sent.length === 1 && text(t.w).includes("Forget it for good?"), JSON.stringify(t.sent));
   await forget(); await tick(t.w, 50);
   check("memory: then it is gone", t.sent.at(-1)?.method === "DELETE" && t.sent.at(-1)?.url === "/api/memory/answers/5", JSON.stringify(t.sent));
+}
+
+// 11. A form that has to be finished in the user's own Chrome: how to put the helper in, once, and then only what is going on there.
+{
+  const reason = "This site takes no application from the browser I work in, so you send it from your own Chrome";
+  const there = (own) => ({ ...base, phase: "ask", own, interrupt: { kind: "needs_input", task_id: "t", questions: [
+    { ref: "own_chrome", key: "own_chrome", label: "Finish it in your own Chrome", role: "note", options: [], outcome: "needs_user", reason, proposed: null }] } });
+  const folder = "C:\\Users\\me\\job-applier\\chrome-extension";
+  const t = world([there({ ready: false, folder, stage: "setup" }), there({ ready: true, folder, stage: "opening" }), there({ ready: true, folder, stage: "filled", filled: 13, missing: ["Current location"] }),
+    there({ ready: true, folder, stage: "refused", said: "There was an error verifying your application. Please try again.", filled: 13 }), { ...base, phase: "done", message: "Sent to Acme" }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  const head = () => t.w.document.querySelector("header, .head, .pill")?.textContent ?? "";
+  check("own Chrome: says what to do and why", ["Set up your Chrome", "takes no application", "chrome://extensions", "Developer mode", "Load unpacked", folder, "never presses Submit"].every((x) => text(t.w).includes(x)), text(t.w));
+  check("own Chrome: no box to type in, and no taking control of the wrong browser", !t.w.document.querySelector("input, textarea, select") && !button(t.w, "Take control") && !!button(t.w, "Leave this form"), text(t.w));
+  t.advance(); await tick(t.w);
+  check("own Chrome: goes on by itself when the helper is there", text(t.w).includes("Opening your Chrome") && !text(t.w).includes("Load unpacked"), text(t.w));
+  t.advance(); await tick(t.w);
+  check("own Chrome: says what is in and what is missing", ["Press Submit in Chrome", "13 answers", "Fill these yourself there: Current location"].every((x) => text(t.w).includes(x)), text(t.w));
+  await click(t.w, "Open it again");
+  check("own Chrome: opens the page again", t.sent.at(-1)?.url === "/api/auto/own" && t.sent.at(-1)?.body.action === "open", JSON.stringify(t.sent));
+  check("own Chrome: the site's own words when it refuses", ["Try once more", "There was an error verifying your application"].every((x) => text(t.w).includes(x)), text(t.w));
+  await click(t.w, "It went through");
+  check("own Chrome: the user can say that it arrived", t.sent.at(-1)?.body.action === "sent" && text(t.w).includes("Sent to Acme"), text(t.w));
 }
 
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);

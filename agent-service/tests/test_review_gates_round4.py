@@ -230,4 +230,5 @@ async def test_s5_a_run_that_keeps_moving_is_not_given_up(flow):
     assert [a["done"] for a in ask["agree"]] == [False] and not flow.sent
     ask = await flow.reply({"approve": True, "nonce": ask["nonce"]})
     box = next(f for f in (await flow.gateway.snapshot()).form_fields() if f.role == "checkbox")
-    assert box.checked is True and ask.get("status") == "submitted_unconfirmed", "ticked after the press, then sent (this page goes nowhere)"
+    assert box.checked is True, "ticked after the press"
+    assert [q["key"] for q in ask["questions"]] == ["after_send"], "pressed; this page goes nowhere, so the user says whether it went through"

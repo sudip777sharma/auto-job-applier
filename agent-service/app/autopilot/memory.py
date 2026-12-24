@@ -24,7 +24,7 @@ from app.browser.snapshot import FormField
 from app.forms.answers import general_question, may_keep
 from app.forms.choices import YES_NO_KEYS, duration_days, lakhs
 from app.forms.classifier import FieldKind, classify, normalize_label
-from app.forms.topics import stance
+from app.forms.topics import one_thing, stance
 from app.profile import store as pstore
 from app.profile.models import PERSONAL_KEYS, SENSITIVE_KEYS, CandidateFact, FactKey, FactStatus, FactValue, shape_problem, with_scheme
 from app.storage import repository as repo
@@ -59,7 +59,7 @@ def _field(question: dict[str, Any]) -> FormField:
 def memory_for(question: dict[str, Any]) -> Memory | None:
     """Where an answer to this question can be kept; None when it must never be stored."""
     label = question.get("label") or ""
-    if question.get("key") in {"after_send", "site_code", "human_check"}:
+    if question.get("key") in {"after_send", "site_code", "human_check", "own_chrome"}:
         return None  # about this one application, not about the user
     if question.get("outcome") in NEVER_KEPT or question.get("kind") in {"credential", "declaration"} or not label.strip():
         return None
@@ -108,6 +108,8 @@ def remember(conn: psycopg.Connection, questions: list[dict[str, Any]], answers:
         memory = memory_for(q)
         if not memory or not value or ref not in wanted:
             continue
+        if one_thing(q["label"]) and re.fullmatch(r"(?:[0o] ?[-.]? ?)?other", value.lower()):
+            continue  # "0 - Other" stood in for a university that one company's list doesn't have
         if memory.kind == "answer":
             free_text = classify(_field(q)).kind is FieldKind.FREE_TEXT_QUESTION
             pstore.approve_answer(conn, q["label"] if free_text else general_question(q["label"], company)[0], value, [],

@@ -11,7 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-_LINE = re.compile(r"\[AJA-(FIELDS|REC|BARRIER|BLOCKED)\] ")
+_LINE = re.compile(r"\[AJA-(FIELDS|REC|BARRIER|BLOCKED|FORM)\] ")
 _DECODER = json.JSONDecoder()
 SENSITIVE_WORDS = re.compile(r"pass|otp|code|captcha|pin|cvv|card|token|secret", re.I)
 
@@ -43,6 +43,7 @@ class HarnessEvents:
     inventory_path: str | None = None  # location.pathname the latest inventory was taken on
     barrier: list[dict] = field(default_factory=list)  # {"armed", "path", "t"} each time ScrollLock/Pause was seen
     blocked: list[dict] = field(default_factory=list)  # {"how", "detail", "path", "t"} sends the barrier stopped
+    form: dict | None = None  # {"path", "boxes", "t"}: the finished form, for the user's own Chrome
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +84,11 @@ def parse_console(text: str) -> HarnessEvents:
             continue
         if not isinstance(data, dict):
             continue
-        if m.group(1) == "FIELDS" and isinstance(data.get("fields"), list):
+        if m.group(1) == "FORM" and isinstance(data.get("boxes"), list):
+            out.form = {"path": str(data.get("path", ""))[:300], "t": data.get("t"), "boxes": [
+                {k: (int(b[k]) if k == "k" else str(b[k])[:20000 if k == "v" else 400]) for k in ("n", "i", "k", "l", "v", "t", "x") if b.get(k) not in (None, "")}
+                for b in data["boxes"][:200] if isinstance(b, dict) and b.get("t") in {"text", "area", "select", "check", "radio", "city"}]}
+        elif m.group(1) == "FIELDS" and isinstance(data.get("fields"), list):
             fields = []
             for f in data["fields"][:200]:
                 if not isinstance(f, dict):
