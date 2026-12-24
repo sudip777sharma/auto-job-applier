@@ -74,13 +74,15 @@ For Lever, and for Greenhouse once the helper is in your Chrome, the last part i
 
 ## How jobs are found
 
-`app/discovery`. No model and no browser, so 17,800 open jobs take about 30 seconds.
+`app/discovery`. No model and no browser.
 
-1. **Read** the public job lists of the companies in `boards.json` (Greenhouse, Lever, Ashby), eight at a time.
-2. **Leave out** what can't fit: another city, another kind of work, too senior, too junior, already applied, or skipped by you.
-3. **Read each posting by rules**: the skills it requires, those it would like, the years, the place, hybrid or remote.
+1. **Read** the public job lists of the companies it knows (Greenhouse, Lever, Ashby), ten at a time. 125 companies came with the app, and it finds more by itself (below).
+2. **Leave out** what can't fit by its title and place: another city, another kind of work, too senior, too junior.
+3. **Read each posting that is left by rules**: the skills it requires, those it would like, the years, hybrid or remote. Greenhouse gives a text only on the job's own page, so only these are downloaded, and only once: the text and what was read in it are kept until the company changes the job.
 4. **Score** from 0 to 100: required skills 45%, years 20%, place 15%, wished skills 10%, title 10%. Asking for your main language adds 8 points. Asking only for other languages takes 18 away, and a specialist product such as Salesforce takes 15.
-5. **Show** the best 12 with at least 55 points, at most three per company, each with what matches and what is missing.
+5. **Show** the best 12 with at least 55 points, at most three per company, each with what matches and what is missing. Jobs you applied to or skipped are left out.
+
+**More companies** (`scout.py`). A public list names about 14,000 companies with a public job list. Most have nothing in your cities. While the app is open and no form is being filled, it looks through them once a month, a few requests at a time, and keeps the ones with a job whose title and place fit. It asks for titles and places only, keeps to each site's robots.txt, slows down when a server asks for it, and leaves a service alone that refuses. When the app is closed in between, it goes on at the same place the next time.
 
 ## How an answer is found
 

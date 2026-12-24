@@ -75,6 +75,7 @@ body.isle-body { margin: 0; background: #28358f; overflow: hidden; font: 15px/1.
 .isle-body .setup { margin: 8px 0; padding-left: 20px; } .isle-body .setup li { margin: 8px 0; } .isle-body code { background: #eef0f8; padding: 1px 5px; font-size: 13px; overflow-wrap: anywhere; }
 .isle-body .keep { display: flex; gap: 8px; margin-top: 10px; font-size: 14px; }
 .isle-body .soft { color: #5a6082; font-size: 14px; }
+.more { font-size: 14px; }
 .isle-body .warn { color: #7a4a00; font-size: 14px; display: block; }
 .isle-body .bad { color: #b3372b; }
 .isle-body .slip { margin: 0; }

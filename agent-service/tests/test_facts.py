@@ -1,5 +1,7 @@
 """Job pages read by rules (app/discovery/facts.py), and companies' public job feeds (app/discovery/boards.py)."""
 
+import json
+
 import httpx
 import pytest
 
@@ -84,27 +86,82 @@ def test_which_jobs_are_shown(change, why):
     assert why_not(job(**change), cities=["Bangalore", "Pune", "Hyderabad"], years=2.3) == why
 
 
+class Companies:
+    """The public feeds of a few made-up companies. Greenhouse shows a job's text only on the job's own page."""
+
+    def __init__(self):
+        self.asked: list[str] = []
+        self.busy = 0  # so many times "too many requests" first
+        content = "&lt;p&gt;Requirements&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Java&lt;/li&gt;&lt;li&gt;2+ years of experience&lt;/li&gt;&lt;/ul&gt;"
+        one = lambda n, title, place: {"id": n, "title": title, "absolute_url": f"https://job-boards.greenhouse.io/acme/jobs/{n}", "location": {"name": place},  # noqa: E731
+                                       "company_name": "Acme", "updated_at": "2026-12-20", "content": content}
+        self.acme = {j["id"]: j for j in (one(7, "Backend Engineer", "Bangalore"), one(8, "Backend Engineer", "Paris"), one(9, "Account Manager", "Pune"))}
+        self.lever = [{"id": "aaaaaaaa-1111-2222-3333-444444444444", "text": "Software Engineer", "categories": {"location": "Pune"},
+                       "hostedUrl": "https://jobs.lever.co/beta/aaaaaaaa-1111-2222-3333-444444444444", "descriptionPlain": "We build things.",
+                       "lists": [{"text": "Requirements", "content": "<li>Java</li><li>Spring Boot</li>"}]}]
+        self.ashby = {"jobs": [{"id": "x1", "title": "Software Engineer", "location": "London", "jobUrl": "https://jobs.ashbyhq.com/gamma/x1", "descriptionPlain": "Java"}]}
+        self.http = httpx.Client(transport=httpx.MockTransport(self.reply))
+
+    def reply(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.asked.append(path)
+        if self.busy:
+            self.busy -= 1
+            return httpx.Response(429, headers={"retry-after": "0"})
+        if "greenhouse" not in request.url.host:
+            return httpx.Response(200, json=self.lever if "lever" in request.url.host else self.ashby)
+        if path == "/v1/boards/acme/jobs":
+            return httpx.Response(200, json={"jobs": [{k: v for k, v in j.items() if k != "content"} for j in self.acme.values()]})
+        job = self.acme.get(int(path.rsplit("/", 1)[-1])) if path.startswith("/v1/boards/acme/jobs/") else None
+        return httpx.Response(200, json=job) if job else httpx.Response(500 if "down" in path else 404)
+
+
+BOARDS = [Board("greenhouse", "acme"), Board("greenhouse", "down", "Down Ltd"), Board("lever", "beta", "Beta"), Board("ashby", "gamma")]
+
+
 def test_the_three_feeds_and_one_that_is_down():
-    greenhouse = {"jobs": [{"id": 7, "title": "Backend Engineer", "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/7",
-                            "location": {"name": "Bangalore"}, "content": "&lt;p&gt;Requirements&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Java&lt;/li&gt;"
-                            "&lt;li&gt;2+ years of experience&lt;/li&gt;&lt;/ul&gt;", "company_name": "Acme"}]}
-    lever = [{"id": "aaaaaaaa-1111-2222-3333-444444444444", "text": "Software Engineer", "categories": {"location": "Pune"},
-              "hostedUrl": "https://jobs.lever.co/beta/aaaaaaaa-1111-2222-3333-444444444444", "descriptionPlain": "We build things.",
-              "lists": [{"text": "Requirements", "content": "<li>Java</li><li>Spring Boot</li>"}]}]
-    ashby = {"jobs": [{"id": "x1", "title": "Software Engineer", "location": "London", "jobUrl": "https://jobs.ashbyhq.com/gamma/x1",
-                       "descriptionPlain": "Java"}]}
-
-    def reply(request: httpx.Request) -> httpx.Response:
-        if "greenhouse" in request.url.host:
-            return httpx.Response(200, json=greenhouse) if "/acme/" in request.url.path else httpx.Response(500)
-        return httpx.Response(200, json=lever if "lever" in request.url.host else ashby)
-
-    http = httpx.Client(transport=httpx.MockTransport(reply))
-    boards = [Board("greenhouse", "acme"), Board("greenhouse", "down", "Down Ltd"), Board("lever", "beta", "Beta"), Board("ashby", "gamma")]
-    found = search(boards, cities=["Bangalore", "Pune"], years=2.3, http=http)
+    web, said = Companies(), []
+    found = search(BOARDS, cities=["Bangalore", "Pune"], years=2.3, http=web.http, say=said.append)
     assert [(j.company, j.title) for j in found.jobs] == [("Acme", "Backend Engineer"), ("Beta", "Software Engineer")]
-    assert found.looked_at == 3 and found.failed == ["Down Ltd"]
+    assert found.looked_at == 5 and found.failed == ["Down Ltd"]
     assert found.jobs[0].facts.required_skills == ["Java"] and found.jobs[0].facts.experience_min_years == 2
+    assert [p for p in web.asked if p.startswith("/v1/boards/acme/")] == ["/v1/boards/acme/jobs", "/v1/boards/acme/jobs/7"], "only the text of the job that can fit"
+    assert "Checking Down Ltd (2 of 4)" in said and said[-1] == "Reading the jobs that fit (1 of 1)"
+
+
+def test_a_text_that_is_known_is_read_again_only_after_a_change():
+    web = Companies()
+    kept = {("greenhouse:acme", "7"): ("2026-12-20", "Requirements\nJava\n6+ years of experience", None)}
+    found = search(BOARDS[:1], cities=["Bangalore"], years=2.3, http=web.http, kept=kept)
+    assert not found.jobs and web.asked == ["/v1/boards/acme/jobs"] and [j.id for j in found.texts] == ["7"]
+    web.acme[7]["updated_at"] = "2026-12-24"
+    assert [j.id for j in search(BOARDS[:1], cities=["Bangalore"], years=2.3, http=web.http, kept=kept).jobs] == ["7"]
+
+
+def test_a_busy_server_is_asked_again_and_a_closed_job_is_left_out(monkeypatch):
+    from app.discovery import boards
+
+    monkeypatch.setattr(boards.time, "sleep", lambda s: None)
+    web = Companies()
+    web.busy = 2
+    assert len(search(BOARDS[:1], cities=["Bangalore"], years=2.3, http=web.http).jobs) == 1
+    web.acme[7]["id"] = 77  # its own page is gone
+    gone = search(BOARDS[:1], cities=["Bangalore"], years=2.3, http=web.http)
+    assert not gone.jobs and not gone.failed and not gone.texts
+
+
+def test_companies_found_on_this_computer_come_after_the_ones_that_came_with_the_app(monkeypatch, tmp_path):
+    from app.discovery import boards
+
+    monkeypatch.setattr(boards, "get_settings", lambda: type("S", (), {"state_dir": tmp_path}))
+    own = boards.known_boards()
+    assert len(own) == len({(b.ats, b.token) for b in own}) >= 125
+    more = [{"ats": own[0].ats, "token": own[0].token.upper(), "name": "again"}, {"ats": "greenhouse", "token": "newco", "name": "New Co", "fits": 3}, {"ats": "lever", "token": "other"},
+            {"ats": "elsewhere", "token": "x"}, {"ats": "lever", "token": "../../x?y=1"}]
+    (tmp_path / "boards.json").write_text(json.dumps(more), encoding="utf-8")
+    assert boards.known_boards() == [*own, Board("greenhouse", "newco", "New Co"), Board("lever", "other")]
+    (tmp_path / "boards.json").write_text("half a fi", encoding="utf-8")
+    assert boards.known_boards() == own
 
 
 def test_plain_text_and_links():

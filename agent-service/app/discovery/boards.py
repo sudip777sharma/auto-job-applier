@@ -7,8 +7,8 @@ can be shown elsewhere:
 - https://developers.ashbyhq.com/reference/jobpostingapi
 
 Only those feeds are read. Naukri, LinkedIn and Indeed are not: their terms don't allow a program to.
-One request per company, a few at a time. Applying still happens on the company's own form, in the
-agent's browser, and nothing is sent without the user.
+A few requests at a time: one per company, and one per job whose title and place fit and whose text isn't known yet.
+Applying still happens on the company's own form, and nothing is sent without the user.
 """
 
 from __future__ import annotations
@@ -17,27 +17,32 @@ import html
 import json
 import logging
 import re
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
+from app.config import get_settings
+from app.core.activity import short
 from app.discovery.facts import job_facts
 from app.llm.tasks import JobAnalysis
 from app.matching.places import mentions
 
 log = logging.getLogger(__name__)
 BOARDS_FILE = Path(__file__).with_name("boards.json")
+MOST_BOARDS = 800
 FEEDS = {
-    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
+    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{token}/jobs",  # without the texts: a tenth of the size
     "lever": "https://api.lever.co/v0/postings/{token}?mode=json",
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{token}",
 }
-AT_ONCE = 8
+GREENHOUSE_JOB = "https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}"
+AT_ONCE = 10
 TIMEOUT = 25.0
 
 
@@ -60,6 +65,7 @@ class OpenJob:
     text: str
     updated: str = ""
     facts: JobAnalysis | None = None
+    whole: bool = True  # False: only its line in the list is known, its text isn't
 
     @property
     def source(self) -> str:
@@ -84,10 +90,22 @@ class Search:
     looked_at: int = 0  # every open job on every board
     boards: int = 0
     failed: list[str] = field(default_factory=list)
+    texts: list[OpenJob] = field(default_factory=list)  # the jobs whose text was needed, for the next time
 
 
 def known_boards() -> list[Board]:
-    return [Board(**b) for b in json.loads(BOARDS_FILE.read_text(encoding="utf-8"))]
+    """The companies to look at: the ones that came with the app, then the ones that a look through a long public list
+    found to have jobs in the user's cities (boards.json among the app's own data on this computer)."""
+    boards = [Board(**b) for b in json.loads(BOARDS_FILE.read_text(encoding="utf-8"))]
+    try:
+        more = json.loads((get_settings().state_dir / "boards.json").read_text(encoding="utf-8"))
+        boards += [Board(b["ats"], b["token"], b.get("name") or "") for b in more if b["ats"] in FEEDS and re.fullmatch(r"[\w.%&+ -]{1,80}", b["token"])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    once: dict[tuple[str, str], Board] = {}
+    for b in boards:
+        once.setdefault((b.ats, b.token.lower()), b)
+    return list(once.values())[:MOST_BOARDS]
 
 
 # ---------------------------------------------------------------------------- reading the three feeds
@@ -107,7 +125,7 @@ def _greenhouse(board: Board, data: dict[str, Any]) -> Iterable[OpenJob]:
         place = (j.get("location") or {}).get("name") or ""
         yield OpenJob("greenhouse", board.token, str(j["id"]), j.get("absolute_url") or "", (j.get("title") or "").strip(),
                       board.name or j.get("company_name") or board.token, place or ", ".join(x for x in offices if x),
-                      plain(j.get("content") or ""), j.get("updated_at") or "")
+                      plain(j.get("content") or ""), j.get("updated_at") or "", whole="content" in j)
 
 
 def _lever(board: Board, data: list[dict[str, Any]]) -> Iterable[OpenJob]:
@@ -134,10 +152,26 @@ def _ashby(board: Board, data: dict[str, Any]) -> Iterable[OpenJob]:
 _READ = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby}
 
 
-def read_board(http: httpx.Client, board: Board) -> list[OpenJob]:
-    r = http.get(FEEDS[board.ats].format(token=board.token))
+def _get(http: httpx.Client, url: str) -> Any:
+    """The answer, asked again a little later when the server is busy."""
+    for pause in (2.0, 5.0, None):
+        r = http.get(url)
+        if pause is None or r.status_code not in {429, 502, 503, 504}:
+            break
+        asked = r.headers.get("retry-after") or ""
+        time.sleep(min(15.0, float(asked)) if asked.isdigit() else pause)
     r.raise_for_status()
-    return [j for j in _READ[board.ats](board, r.json()) if j.url and j.title]
+    return r.json()
+
+
+def read_board(http: httpx.Client, board: Board) -> list[OpenJob]:
+    return [j for j in _READ[board.ats](board, _get(http, FEEDS[board.ats].format(token=quote(board.token, safe="%")))) if j.url and j.title]
+
+
+def read_text(http: httpx.Client, job: OpenJob) -> None:
+    """The text of a job that is known only from its line in the list."""
+    found = next(iter(_greenhouse(Board(job.ats, job.token, job.company), {"jobs": [_get(http, GREENHOUSE_JOB.format(token=quote(job.token, safe="%"), id=job.id))]})))
+    job.text, job.location, job.whole = found.text, job.location or found.location, True
 
 
 # ---------------------------------------------------------------------------- which jobs are worth a look
@@ -155,8 +189,8 @@ _SENIOR = re.compile(r"\b(?:senior|sr\.?|iii|iv|v|[3-9])\b(?!\s*(?:years|yrs))",
 _BELOW = re.compile(r"\b(?:intern(?:ship)?|apprentice|trainee|campus|graduate program|university grad)\b", re.I)
 
 
-def why_not(job: OpenJob, *, cities: list[str], years: float | None, remote_ok: bool = True) -> str | None:
-    """Why this job isn't for the user, or None. Rules only: a few thousand jobs pass through here."""
+def why_not_by_title(job: OpenJob, *, cities: list[str], years: float | None, remote_ok: bool = True) -> str | None:
+    """Why this job isn't for the user, as far as its line in the list says. Rules only: thousands of jobs pass through here."""
     place = job.location.lower()
     if not any(mentions(job.location, c) for c in cities):
         anywhere = remote_ok and re.search(r"\bindia\b", place) and re.search(r"\bremote\b", place)
@@ -166,6 +200,13 @@ def why_not(job: OpenJob, *, cities: list[str], years: float | None, remote_ok: 
         return "another kind of work"
     if _ABOVE.search(job.title) or (years is not None and years >= 1 and _BELOW.search(job.title)):
         return "another level"
+    return None
+
+
+def why_not(job: OpenJob, *, cities: list[str], years: float | None, remote_ok: bool = True) -> str | None:
+    """Why this job isn't for the user, or None."""
+    if why := why_not_by_title(job, cities=cities, years=years, remote_ok=remote_ok):
+        return why
     if job.facts is None:
         job.facts = job_facts(job.text, title=job.title, company=job.company, location=job.location)
     low, high = job.facts.experience_min_years, job.facts.experience_max_years
@@ -180,31 +221,54 @@ def why_not(job: OpenJob, *, cities: list[str], years: float | None, remote_ok: 
 
 
 def search(boards: list[Board], *, cities: list[str], years: float | None, http: httpx.Client | None = None,
-           progress=None) -> Search:
-    """Every open job on these boards that could suit the user. Blocking: run it in a thread."""
+           kept: Mapping[tuple[str, str], tuple[str, str, JobAnalysis | None]] | None = None, say: Callable[[str], None] | None = None) -> Search:
+    """Every open job on these boards that could suit the user. Blocking: run it in a thread.
+
+    ``kept``: jobs read before, by (source, job id): (when the company last changed the job, its text, what the rules read in it)."""
     found, client = Search(boards=len(boards)), http or httpx.Client(
         timeout=TIMEOUT, follow_redirects=True, headers={"User-Agent": "auto-job-applier (personal job search; one user)"})
 
-    def one(board: Board) -> tuple[Board, list[OpenJob] | None]:
+    def lines(board: Board) -> tuple[Board, list[OpenJob] | None]:
         try:
             return board, read_board(client, board)
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:  # one board down must not stop the rest
             log.info("board %s:%s not read: %s", board.ats, board.token, exc)
             return board, None
 
+    fits = lambda job: why_not(job, cities=cities, years=years) is None  # noqa: E731
+
+    def text(job: OpenJob) -> None:
+        try:
+            read_text(client, job)
+            fits(job)  # here, while the other requests are on their way
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:  # closed a moment ago, for example
+            log.info("job %s %s not read: %s", job.source, job.id, exc)
+
+    near: list[OpenJob] = []
     try:
         with ThreadPoolExecutor(AT_ONCE) as pool:
-            for n, (board, jobs) in enumerate(pool.map(one, boards), 1):
-                if progress:
-                    progress(n, len(boards), board.name or board.token)
+            for n, (board, jobs) in enumerate(pool.map(lines, boards), 1):
+                if say:
+                    say(f"Checking {short(board.name or board.token, 3)} ({n} of {len(boards)})")
                 if jobs is None:
                     found.failed.append(board.name or board.token)
                     continue
                 found.looked_at += len(jobs)
-                found.jobs += [j for j in jobs if why_not(j, cities=cities, years=years) is None]
+                near += [j for j in jobs if why_not_by_title(j, cities=cities, years=years) is None]
+            found.texts = [j for j in near if not j.whole]
+            for job in found.texts:
+                was = (kept or {}).get((job.source, job.id))
+                if was and was[0] == job.updated:
+                    job.text, job.facts, job.whole = was[1], was[2], True
+            new = [j for j in found.texts if not j.whole]
+            for n, _ in enumerate(pool.map(text, new), 1):
+                if say:
+                    say(f"Reading the jobs that fit ({n} of {len(new)})")
     finally:
         if http is None:
             client.close()
+    found.texts = [j for j in found.texts if j.whole]
+    found.jobs = [j for j in near if j.whole and fits(j)]
     return found
 
 

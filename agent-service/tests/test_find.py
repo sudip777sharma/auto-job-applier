@@ -555,3 +555,58 @@ def test_a_job_that_may_have_been_sent_is_never_filled_again(env, feed):
         assert s["phase"] in {"failed", "done"}, s["message"]
         assert env[3].execute("SELECT status FROM applications WHERE task_id = 'old'").fetchone()["status"] == "submitted_unconfirmed"
         assert _sends(c) == 0 and not [n for n, _ in c.mcp.calls if n == "browser_fill_form"]
+
+
+def test_the_second_look_reads_only_what_is_new(pg):
+    from app.profile.models import CandidateFact, FactKey, FactStatus
+    from app.profile.store import set_preference
+    from app.storage.repository import save_fact
+    from tests.test_facts import BOARDS, Companies
+
+    set_preference(pg, "preferred_locations", ["Bangalore", "Pune"])
+    for key, value in ((FactKey.SKILLS, ["Java", "Spring Boot"]), (FactKey.TOTAL_EXPERIENCE_YEARS, 2.3)):
+        save_fact(pg, CandidateFact(key=key, value=value, status=FactStatus.VERIFIED, source="user:synthetic"))
+    pg.commit()
+    web = Companies()
+    first = finder.find_jobs(pg, boards=BOARDS, http=web.http)
+    assert {j["company"] for j in first["jobs"]} == {"Acme", "Beta"} and "/v1/boards/acme/jobs/7" in web.asked
+    web.asked.clear()
+    again = finder.find_jobs(pg, boards=BOARDS, http=web.http)
+    assert [j["id"] for j in again["jobs"]] == [j["id"] for j in first["jobs"]] and "/v1/boards/acme/jobs/7" not in web.asked
+    kept = finder._kept(pg)[("greenhouse:acme", "7")]
+    assert kept[2].required_skills == ["Java"] and kept[2].experience_min_years == 2, "what the rules read is kept too"
+    pg.execute("UPDATE postings SET rules = 'older'")
+    assert finder._kept(pg)[("greenhouse:acme", "7")][2] is None and len(finder.find_jobs(pg, boards=BOARDS, http=web.http)["jobs"]) == 2, "until the rules change"
+    pg.execute("UPDATE postings SET seen_at = now() - interval '40 days'")
+    finder.find_jobs(pg, boards=BOARDS[2:], http=web.http)
+    assert pg.execute("SELECT count(*) AS n FROM postings").fetchone()["n"] == 0, "what is no longer listed is forgotten"
+
+
+def test_more_companies_are_offered_and_the_next_look_reads_them(env, feed, monkeypatch):
+    import asyncio
+
+    from app.api import main
+
+    looked = []
+
+    class FakeScout:
+        def __init__(self, folder, *, cities, years, wait):
+            looked.append((cities, years, wait()))
+
+        async def run(self):
+            monkeypatch.setattr(feeds, "known_boards", lambda: [Board("greenhouse", str(n)) for n in range(40)])
+            return 37
+
+    monkeypatch.setattr(main, "Scout", FakeScout)
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        assert s["more"] == 0
+        pilot = c.app.state.autopilot
+        asyncio.run(main.look_for_companies(pilot.rt, pilot, after=0))
+        assert looked == [(["Pune"], 2.3, False)] and c.get("/api/auto/state").json()["more"] == 37
+        monkeypatch.setattr(feeds, "search", lambda boards, **k: Search(jobs=list(JOBS), looked_at=5000, boards=len(boards)))
+        c.post("/api/auto/find")
+        s = wait_phase(c, "found")
+        assert s["more"] == 0 and "5,000 open jobs at 40 companies" in s["message"]

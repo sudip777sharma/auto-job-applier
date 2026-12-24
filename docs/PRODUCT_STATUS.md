@@ -5,6 +5,8 @@
 | From the vision | Where it stands | How it was checked |
 |---|---|---|
 | Finds jobs by itself | Works. 125 companies, about 17,800 open jobs in half a minute, the best 12 shown | On the laptop |
+| Finds more companies by itself | Built: looks through a public list of about 14,000 in the background | In tests with stand-ins for the three services. Not yet on the laptop |
+| Gets new versions by itself | Built: every start brings the last version that passed all checks, and goes back if it doesn't start | With the real start file against a pretend GitHub, on Linux. Not yet on the laptop |
 | Fills real forms | Works on Greenhouse. Ten applications were sent and confirmed by the companies' mail | On the laptop, 24 December |
 | Lever | The site refused every application from the app's browser. The finished form now opens in your own Chrome | In tests, on a copy of the real page. Not yet on the laptop |
 | Greenhouse without the mailed code | Also opens in your own Chrome once the helper is there. Whether the code stays away has to be seen on real forms | In tests with the real dropdown library. Not yet on the laptop |

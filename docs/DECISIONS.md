@@ -2,6 +2,10 @@
 
 Newest first. The reasons behind the whole design are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**24 Dec 2026: versions arrive by themselves.** The user doesn't want to be in the loop, and an update by hand needed his laptop to be connected at the right moment. Only a version that is marked after all checks is taken, and one that doesn't start is put back.
+
+**24 Dec 2026: the app widens its list of companies itself.** After one good round, the best jobs of 125 companies are used up. A scan by hand would be out of date in a month.
+
 **24 Dec 2026: a second browser window fills the next form.** The user wanted speed "with the same accuracy". A faster model would have cost accuracy, and the model is rarely asked anyway. Hiding the wait behind the user's reading time costs neither.
 
 **24 Dec 2026: Lever and Greenhouse forms end in the user's own Chrome.** Lever refused four applications from the agent's browser. Hiding the automation was not an option. The extension only fills; the user presses Submit.

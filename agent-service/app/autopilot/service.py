@@ -161,6 +161,7 @@ class Autopilot:
                 self.state.update(phase="found", found=found, message=self._found_line(found))
         self.state = {**idle(), **self.state}
         self.state.setdefault("control", False)
+        self._companies = 0  # known since the list was made, when a look for more companies found some
 
     # ------------------------------------------------------------ state
 
@@ -168,13 +169,24 @@ class Autopilot:
     def busy(self) -> bool:
         return self._work is not None and not self._work.done()
 
+    @property
+    def at_work(self) -> bool:
+        """Is a form being read or filled, in either window, or are jobs being looked for?"""
+        return self.busy or (self._ahead is not None and self._ahead.work is not None and not self._ahead.work.done())
+
+    def more_companies(self) -> None:
+        """A look for more companies is over. The next look for jobs reads them too, and the panel says so."""
+        self._companies = len(feeds.known_boards())
+
     def view(self, *, from_island: bool = False) -> dict[str, Any]:
         """What the panel shows. The island asks with ``from_island``, which is how the browser
         page knows the floating window is up (and says so) and that it is gone if it stops asking."""
         now = time.time()
         if from_island:
             self._island_seen = now
+        listed = (self.state.get("found") or {}).get("boards") or 0
         return {**self.state, "now": now, "busy": self.busy, "island": now - self._island_seen < ISLAND_SEEN_SECONDS,
+                "more": max(0, self._companies - listed) if listed else 0,
                 **activity.view()}
 
     def _save(self) -> None:
@@ -306,7 +318,7 @@ class Autopilot:
 
         def look() -> dict[str, Any]:
             with self.rt.pool.connection() as c:
-                return find_jobs(c, progress=lambda n, of, name: activity.say(f"Checking {activity.short(name, 3)} ({n} of {of})"))
+                return find_jobs(c, say=activity.say)
 
         found = await asyncio.to_thread(look)
         self.state["found"] = found

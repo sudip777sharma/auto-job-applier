@@ -299,5 +299,15 @@ const type = async (w, el, value) => {
   check("own Chrome: the user can say that it arrived", t.sent.at(-1)?.body.action === "sent" && text(t.w).includes("Sent to Acme"), text(t.w));
 }
 
+// The list of jobs, after the app found more companies in the background.
+{
+  const found = { at: 1, looked_at: 17800, boards: 125, failed: 0, jobs: [{ id: 5, title: "Java Developer", company: "Beta", location: "Pune", url: "https://jobs.example/5", score: 80, have: ["Java"], missing: [], years: "" }] };
+  const t = world([{ ...base, phase: "found", message: "1 job fits you", found, more: 37 }]);
+  await t.w.__mount(t.w.document.getElementById("root")); await tick(t.w, 50);
+  check("found: says that more companies are known now", text(t.w).includes("37 more companies with jobs in your cities"), text(t.w));
+  await click(t.w, "Look again");
+  check("found: looks again with them", t.sent.at(-1)?.url === "/api/auto/find", JSON.stringify(t.sent));
+}
+
 for (const r of results) console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}${r.ok ? "" : `: ${r.detail}`}`);
 process.exit(results.every((r) => r.ok) ? 0 : 1);

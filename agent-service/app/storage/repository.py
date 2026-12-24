@@ -24,7 +24,7 @@ from app.profile.models import CandidateFact, CandidateProfile, FactKey, FactSta
 
 log = logging.getLogger(__name__)
 MIGRATIONS = ("001_core.sql", "002_product.sql", "003_autopilot.sql", "004_next_approvals.sql",
-              "005_skill_obstacles.sql", "006_found_jobs.sql", "007_memory.sql")
+              "005_skill_obstacles.sql", "006_found_jobs.sql", "007_memory.sql", "008_postings.sql")
 _LOCK_ID = 0x41_4A_41  # 'AJA': serializes concurrent migrators
 
 

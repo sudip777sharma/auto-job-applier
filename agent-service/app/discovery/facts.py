@@ -7,9 +7,13 @@ write in the same few ways; the model is asked only when they don't find enough 
 from __future__ import annotations
 
 import re
+import zlib
+from pathlib import Path
 
 from app.llm.tasks import JobAnalysis
 from app.matching.places import is_place
+
+RULES = f"{zlib.crc32(Path(__file__).read_bytes().replace(bytes([13]), b'')):08x}"  # what was read with other rules is read again
 
 # Name as shown -> how pages write it (regular expressions, matched as whole words, case ignored
 # unless the pattern says otherwise). "Go" and "R" are only skills when written like a language name.

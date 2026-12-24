@@ -35,6 +35,7 @@ Set these in `agent-service/.env` or as environment variables.
 | `AJA_SECOND_BROWSER=0` | one browser window: fill the forms one after another |
 | `AJA_ISLAND=0` | no island, the panel stays in the browser page |
 | `AJA_FIND_JOBS_AT_START=0` | don't look for jobs at the start |
+| `AJA_FIND_COMPANIES=0` | don't look for more companies in the background |
 | `AJA_READ_PUBLIC_PAGES=0` | don't read your GitHub and portfolio site |
 
 ## Tests

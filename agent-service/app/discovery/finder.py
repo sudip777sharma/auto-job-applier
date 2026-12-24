@@ -16,7 +16,9 @@ from psycopg.types.json import Jsonb
 
 from app.discovery import boards as feeds
 from app.discovery import fit
+from app.discovery.facts import RULES
 from app.discovery.service import candidate_context
+from app.llm.tasks import JobAnalysis
 from app.matching.engine import match_job
 from app.profile.store import preferences
 from app.storage.repository import canonical_job_key, upsert_job
@@ -40,13 +42,30 @@ def wanted_cities(conn: psycopg.Connection) -> list[str]:
     return [str(c) for c in cities]
 
 
+def _kept(conn: psycopg.Connection) -> dict[tuple[str, str], tuple[str, str, JobAnalysis | None]]:
+    return {(r["source"], r["source_job_id"]): (r["updated"], r["body"], JobAnalysis(**r["facts"]) if r["facts"] and r["rules"] == RULES else None)
+            for r in conn.execute("SELECT source, source_job_id, updated, body, facts, rules FROM postings").fetchall()}
+
+
+def _keep(conn: psycopg.Connection, jobs: list[feeds.OpenJob]) -> None:
+    """Only a job that is new or changed has to be read the next time."""
+    with conn.cursor() as cur:
+        cur.executemany("""INSERT INTO postings (source, source_job_id, updated, body, facts, rules) VALUES (%s, %s, %s, %s, %s, %s)
+                           ON CONFLICT (source, source_job_id) DO UPDATE SET updated = EXCLUDED.updated, body = EXCLUDED.body, facts = EXCLUDED.facts,
+                               rules = EXCLUDED.rules, seen_at = now()""",
+                        [(j.source, j.id, j.updated, j.text.replace("\0", ""), Jsonb(j.facts.model_dump()) if j.facts else None, RULES) for j in jobs])
+    conn.execute("DELETE FROM postings WHERE seen_at < now() - interval '30 days'")
+    conn.commit()
+
+
 def find_jobs(conn: psycopg.Connection, *, boards: list[feeds.Board] | None = None, http=None,
-              progress: Callable[[int, int, str], None] | None = None) -> dict[str, Any]:
+              say: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Blocking: run it in a thread. Returns what the panel shows."""
     started = time.time()
     ctx, cities = candidate_context(conn), wanted_cities(conn)
     boards = feeds.known_boards() if boards is None else boards
-    found = feeds.search(boards, cities=cities, years=ctx["experience_years"], http=http, progress=progress)
+    found = feeds.search(boards, cities=cities, years=ctx["experience_years"], http=http, kept=_kept(conn), say=say)
+    _keep(conn, found.texts)
 
     applied = {r["canonical_key"] for r in conn.execute(
         "SELECT j.canonical_key FROM applications a JOIN jobs j ON j.id = a.job_id WHERE NOT (a.status = ANY(%s))",

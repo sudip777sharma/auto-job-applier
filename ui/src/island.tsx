@@ -6,7 +6,7 @@
 // Nothing is sent to an employer from here except by the submit button on the review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, Filled, Interrupt, Question } from "./api";
-import { AutoState, Jobs, NEXT_CHOICES, Now, own, Own, OwnAnswer, Results, secs, sendLabel, Sources, split, Statements } from "./home";
+import { AutoState, Jobs, More, NEXT_CHOICES, Now, own, Own, OwnAnswer, Results, secs, sendLabel, Sources, split, Statements } from "./home";
 import { clock, GONE_AFTER, openOnChange, Phase, short, title, tone, USE_CHOICES, yesOrNo } from "./island-logic";
 
 declare global {
@@ -116,6 +116,7 @@ export function Island() {
         {s.phase === "review" && s.interrupt && <Review key={s.interrupt.nonce} it={s.interrupt} send={send} busy={busy} />}
         {s.phase === "working" && <Now s={s} />}
         {(s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <p>{s.message}</p>}
+        {(s.phase === "found" || s.phase === "done") && <More s={s} send={send} />}
         {s.phase === "found" && s.found && <><p className="soft">{s.message}.</p><Jobs key={s.found.at} found={s.found} send={send} busy={busy} /></>}
         {(s.results ?? []).length > 0 && s.phase !== "ask" && s.phase !== "review" && <Results s={s} />}
         {(s.phase === "idle" || s.phase === "done" || s.phase === "failed" || s.phase === "scored") && <Start send={send} busy={busy} />}

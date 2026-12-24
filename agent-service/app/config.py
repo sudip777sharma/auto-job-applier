@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     # Look for jobs that fit when the app starts, if the last look was more than half a day ago. It only reads
     # companies' public job feeds. The launcher turns it on; AJA_FIND_JOBS_AT_START=0 keeps it off.
     find_jobs_at_start: bool = False
+    # Look through a long public list of companies for ones with jobs in the user's cities, a few requests at a time
+    # (app/discovery/scout.py). The launcher turns it on; AJA_FIND_COMPANIES=0 keeps it off.
+    find_companies: bool = False
     # Read the user's own GitHub and portfolio site once a week, without signing in (app/profile/public_pages.py). The
     # launcher turns it on; AJA_READ_PUBLIC_PAGES=0 keeps it off.
     read_public_pages: bool = False

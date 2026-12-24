@@ -16,6 +16,7 @@ export interface AutoState {
   found?: Found | null; filling?: { title: string; company: string; n: number; of: number } | null;
   results?: { id: number; title: string; company: string; message: string; sent: boolean }[];
   own?: Own | null;
+  more?: number; // companies with jobs in the user's cities that were found after this list was made
   next?: { title: string; company: string; ready: boolean } | null; // the next chosen job, filled in the agent's other browser meanwhile
 }
 // A form that ends in the user's own Chrome (agent-service/chrome-extension): whether the extension is there, and how far it is.
@@ -62,7 +63,7 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.island && <section className="soft">The panel is floating at the top of your screen. You can answer there or here.</section>}
       {s.restored && <section className="warn">The app restarted while this was waiting for you. The form is opened again before anything is typed or sent.</section>}
       {s.phase === "idle" && <Start label="Start" send={send} />}
-      {s.phase === "found" && s.found && <section><h2>Jobs for you</h2><p className="soft">{s.message}</p>
+      {s.phase === "found" && s.found && <section><h2>Jobs for you</h2><p className="soft">{s.message}</p><More s={s} send={send} />
         <Jobs key={s.found.at} found={s.found} send={send} busy={false} /></section>}
       {ENDED.has(s.phase) && <section><h2 className={s.phase === "failed" ? "bad" : ""}>{s.message}</h2></section>}
       {s.phase === "ask" && s.interrupt && !s.interrupt.paused && <Ask key={s.interrupt.task_id + s.steps.length} it={s.interrupt} send={send} />}
@@ -113,6 +114,12 @@ export function Jobs({ found, send, busy }: { found: Found; send: (p: string, b:
       <p className="soft">Your details and resume go into each company's form. Nothing is sent until you check it and press send.</p>
     </div>
   );
+}
+
+export function More({ s, send }: { s: AutoState; send: (p: string, b: unknown) => Promise<unknown> }) {
+  if (!s.more) return null;
+  return <p className="more">Since this look I found {s.more} more {s.more === 1 ? "company" : "companies"} with jobs in your cities. <button className="link" disabled={s.busy}
+    onClick={() => void send("/api/auto/find", {})}>Look again</button></p>;
 }
 
 export function Results({ s }: { s: AutoState }) {

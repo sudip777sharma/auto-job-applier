@@ -366,6 +366,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     os.environ.setdefault("AJA_FIND_JOBS_AT_START", "1")
     os.environ.setdefault("AJA_READ_PUBLIC_PAGES", "1")
+    os.environ.setdefault("AJA_FIND_COMPANIES", "1")
     s = get_settings()
 
     if not args.check:

@@ -32,6 +32,9 @@ from app.autopilot.memory import NUMBER_KEYS, typed_value
 from app.autopilot.service import Autopilot, FlowError
 from app.browser.domains import SUGGESTED, list_domains, normalize_host, set_domain
 from app.core.errors import AgentError
+from app.discovery.finder import wanted_cities
+from app.discovery.scout import Scout
+from app.discovery.service import candidate_context
 from app.profile import public_pages, store as pstore
 from app.profile.known import everything
 from app.profile.models import CandidateFact, FactKey, FactStatus, shape_problem
@@ -194,6 +197,21 @@ def catch_up(runtime: Runtime) -> None:
         log.exception("reading the user's public pages failed")
 
 
+async def look_for_companies(runtime: Runtime, pilot: Autopilot, *, after: float = 90.0) -> None:
+    """More companies with jobs in the user's cities, whenever no form is being filled. The first look for jobs goes first."""
+    def about_the_user() -> tuple[list[str], float | None]:
+        with runtime.pool.connection() as c:
+            return wanted_cities(c), candidate_context(c)["experience_years"]
+
+    try:
+        await asyncio.sleep(after)
+        cities, years = await asyncio.to_thread(about_the_user)
+        if await Scout(runtime.settings.state_dir, cities=cities, years=years, wait=lambda: pilot.at_work).run():
+            pilot.more_companies()
+    except Exception:  # the app works with the companies it has; the next start goes on
+        log.exception("looking for more companies failed")
+
+
 def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str | None = None,
                allowed_hosts: frozenset[str] = LOOPBACK_HOSTS) -> FastAPI:
     """Build the API.
@@ -220,7 +238,10 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         pilot.look_at_start()
         # In a thread, so a big backlog doesn't hold up the home page.
         indexing = asyncio.get_running_loop().run_in_executor(None, catch_up, state["rt"])
+        scouting = asyncio.get_running_loop().create_task(look_for_companies(state["rt"], pilot)) if state["rt"].settings.find_companies else None
         yield
+        if scouting is not None:
+            scouting.cancel()
         await asyncio.wait([indexing], timeout=10)
         await state["rt"].close()
 

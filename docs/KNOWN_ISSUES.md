@@ -3,7 +3,7 @@
 What is known to be missing or weak, most important first.
 
 ## Jobs
-1. **The list of companies is fixed** (125). A larger scan of public job lists is prepared.
+1. **Only companies on Greenhouse, Lever and Ashby are read.** Others, such as those on Workday, are not on the long list.
 2. **Fit is judged by words.** A posting that describes a skill without naming it scores too low.
 
 ## Sending
