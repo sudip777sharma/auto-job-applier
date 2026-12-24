@@ -198,9 +198,18 @@ class BrowserGateway:
             config.ledger_dir = get_settings().state_dir / "submits"
         self.ledger = SubmitLedger(config.ledger_dir)
         self.metrics: list[CallMetric] = []
+        self._told = 0
         self._pause_requested = False
         self._handed_back: asyncio.Event | None = None
         self._holding = 0
+
+    def spent(self) -> str:
+        """What the browser calls took since the last time this was asked, longest first. For the log."""
+        by: dict[str, list[float]] = {}
+        for m in self.metrics[self._told:]:
+            by.setdefault(m.tool.removeprefix("browser_"), []).append(m.seconds)
+        self._told = len(self.metrics)
+        return ", ".join(f"{name} {len(took)} x {sum(took):.1f} s" for name, took in sorted(by.items(), key=lambda x: -sum(x[1]))) or "no browser calls"
 
     # ------------------------------------------------------------------ the user takes control
 

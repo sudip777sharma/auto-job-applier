@@ -162,6 +162,7 @@ class Autopilot:
                 self.state.update(phase="found", found=found, message=self._found_line(found))
         self.state = {**idle(), **self.state}
         self.state.setdefault("control", False)
+        self._since = time.time()  # when the work that goes on now was started
         self._companies = 0  # known since the list was made, when a look for more companies found some
 
     # ------------------------------------------------------------ state
@@ -214,7 +215,13 @@ class Autopilot:
             gw.hand_back()  # a Take control that never took effect must not stop the next run
         self._save()
 
+    def _ready_line(self, company: str, since: float, gateway: Any) -> None:
+        """For the log: how long it took until the user could look at the form, and where the time went."""
+        log.info("form of %s ready after %.1f s; browser: %s", company or "?", time.time() - since, gateway.spent() if gateway is not None else "-")
+
     def _launch(self, work: Awaitable[None]) -> None:
+        self._since = time.time()
+
         async def one(part: Awaitable[None]) -> None:
             try:
                 await part
@@ -454,6 +461,7 @@ class Autopilot:
 
     async def _fill_ahead(self, ahead: Ahead) -> None:
         """Up to where the user is needed. What stops it is said when its turn comes, not now."""
+        since = time.time()
         with activity.quietly(ahead.voice):
             try:
                 if ahead.task_id is None:
@@ -485,6 +493,8 @@ class Autopilot:
                 log.exception("filling ahead failed")
                 ahead.failed = True
                 self._ahead_faults += 1
+        if not ahead.failed:
+            self._ready_line(next((q["company"] for q in self.state.get("queue") or [] if q["id"] == ahead.job_id), ""), since, ahead.desk.gateway)
         if self._ahead is ahead:
             self._say_next(ready=True)
 
@@ -727,6 +737,7 @@ class Autopilot:
         # A Take control that arrived as the run reached this point still stands.
         self.state.update(phase="ask" if asks else "review", interrupt=waiting, control=bool(self.state.get("control")))
         self._save()
+        self._ready_line((self.state.get("job") or self.state.get("filling") or {}).get("company") or "", self._since, self._gateway())
         if keys == ["own_chrome"]:
             self.rt.own.turn(self.state["task_id"])
             self._to_your_chrome(open_it=not again)

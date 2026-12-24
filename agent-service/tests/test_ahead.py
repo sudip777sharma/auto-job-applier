@@ -66,7 +66,8 @@ def sends(browser):
     return len([1 for n, a in browser.calls if n == "browser_click" and a.get("target") == "e9"])
 
 
-def test_the_next_form_is_ready_when_its_turn_comes(env, feed):
+def test_the_next_form_is_ready_when_its_turn_comes(env, feed, caplog):
+    caplog.set_level("INFO", logger="app.autopilot.service")
     with env[0](BLANK, second=True) as c:
         begin(c, env, [simple] * 3, JOBS[:3])
         until(c, at("Acme"))
@@ -87,6 +88,8 @@ def test_the_next_form_is_ready_when_its_turn_comes(env, feed):
         c.post("/api/auto/reply", json={"approve": True})
         s = until(c, lambda s: s["phase"] == "done" and not s["busy"])
         assert "All 3 are done: 3 sent, 0 not sent" in s["message"] and (sends(c.mcp), sends(c.second)) == (2, 1), "each was sent once, by its own press"
+        ready = [r.getMessage() for r in caplog.records if "ready after" in r.getMessage()]
+        assert [next(name for name in ("Acme", "Beta", "Gamma") if name in line) for line in ready][:2] == ["Acme", "Beta"] and all("snapshot" in line for line in ready[:2]), ready
 
 
 def test_what_the_user_says_for_one_form_is_in_the_next_before_they_see_it(env, feed):

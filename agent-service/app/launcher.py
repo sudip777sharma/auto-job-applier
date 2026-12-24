@@ -344,6 +344,20 @@ async def make_runtime():
                    second_connect=(lambda: connect(s.for_second_browser().mcp_url, s.tool_timeout_seconds)) if s.second_browser else None)
 
 
+class NoPolls(logging.Filter):
+    """The panel asks how things are every second. Those lines were nine of ten in the log and hid the rest."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        said = record.getMessage()
+        return not ('"GET /api/' in said and said.rstrip().endswith(("200", "200 OK")))
+
+
+def quieter_log() -> None:
+    logging.getLogger("uvicorn.access").addFilter(NoPolls())
+    for name in ("httpx", "httpx2", "mcp.client.streamable_http"):  # a line or two for every browser call and every company read
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
 def _print(health: dict[str, Any]) -> None:
     for name in ("postgres", "ollama", "mcp", "mirage", "harness", "ui"):
         h = health[name]
@@ -364,6 +378,7 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="don't open the page in a browser; the floating island still opens")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    quieter_log()
     os.environ.setdefault("AJA_FIND_JOBS_AT_START", "1")
     os.environ.setdefault("AJA_READ_PUBLIC_PAGES", "1")
     os.environ.setdefault("AJA_FIND_COMPANIES", "1")

@@ -118,6 +118,28 @@ def test_ui_is_rebuilt_when_its_sources_changed(tmp_path):
     assert launcher.ui_is_stale(s)
 
 
+def test_the_log_leaves_out_the_panel_s_questions():
+    import logging
+    from logging.config import dictConfig
+
+    from uvicorn.config import LOGGING_CONFIG
+
+    launcher.quieter_log()
+    dictConfig(LOGGING_CONFIG)  # uvicorn sets up its log after us
+    access, seen = logging.getLogger("uvicorn.access"), []
+    handler = logging.Handler()
+    handler.emit = lambda r: seen.append((r.args[1], r.args[2], r.args[4]))
+    access.addHandler(handler)
+    line = '%s - "%s %s HTTP/%s" %d'
+    for method, path, status in (("GET", "/api/auto/state?island=1", 200), ("GET", "/api/applications/ab/events", 200), ("GET", "/api/auto/state", 401), ("POST", "/api/auto/reply", 200), ("GET", "/", 200)):
+        access.info(line, "127.0.0.1:1", method, path, "1.1", status)
+    access.removeHandler(handler)
+    access.filters.clear()
+    assert seen == [("GET", "/api/auto/state", 401), ("POST", "/api/auto/reply", 200), ("GET", "/", 200)]
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+
+
 def test_the_screens_that_came_with_the_version_need_no_build(tmp_path, monkeypatch):
     s = settings(tmp_path)
     ui = s.ui_dist.parent
