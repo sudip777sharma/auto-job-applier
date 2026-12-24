@@ -100,8 +100,11 @@ class Scout:
         boards = [{"ats": ats, "token": token, "name": self.companies.get(ats, {}).get(token) or "", "fits": n} for (ats, token), n in found]
         for name, data in (("scout.json", self.state), ("boards.json", boards)):
             part = self.folder / f"{name}.new"
-            part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            part.replace(self.folder / name)  # never half a file, also when the app is closed at this moment
+            try:
+                part.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                part.replace(self.folder / name)  # never half a file, also when the app is closed at this moment
+            except OSError as exc:  # Windows, while something else reads it: the next part writes it again
+                log.info("%s not written: %s", name, exc)
 
     @property
     def looked_at(self) -> int:

@@ -146,6 +146,20 @@ async def test_an_answer_nobody_understands_stops_nothing(tmp_path):
     assert await s.run() == 1
 
 
+async def test_a_file_that_is_in_use_is_written_the_next_time(tmp_path, monkeypatch):
+    names = {f"c{n:03d}": "" for n in range(PART + 1)}
+    web, real, locked = Web(**{n: [JAVA] for n in names}), module.Path.replace, [True, True]
+
+    def replace(self, target):
+        if locked:
+            locked.pop()
+            raise PermissionError(32, "used by another process")
+        return real(self, target)
+
+    monkeypatch.setattr(module.Path, "replace", replace)
+    assert await scout(tmp_path, web, {"greenhouse": names}).run() == len(names) == len(boards(tmp_path))
+
+
 def test_how_companies_write_a_city():
     names = place_names(["Bangalore"])
     assert {"Bangalore", "Bengaluru", "Bengaluru, India", "Bengaluru, Karnataka, India", "Remote - India"} <= set(names) and len(names) == len(set(names))
