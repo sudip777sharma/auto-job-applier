@@ -1,7 +1,7 @@
 {
-  "at": "24 December 2026",
-  "commit": "aeaf860",
-  "checked": "798 unit tests, 91 browser tests",
+  "at": "25 December 2026",
+  "commit": "6c9e2b7",
+  "checked": "800 unit tests, 93 browser tests",
   "new": [
     "Lever and Greenhouse forms open filled in your own Chrome. You check them and press Submit there.",
     "The next form is filled in a second window while you look at this one.",
