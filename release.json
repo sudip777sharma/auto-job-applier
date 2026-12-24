@@ -1,0 +1,12 @@
+{
+  "at": "24 December 2026",
+  "checked": "797 unit tests, 91 browser tests",
+  "new": [
+    "Lever and Greenhouse forms open filled in your own Chrome. You check them and press Submit there.",
+    "The next form is filled in a second window while you look at this one.",
+    "The app looks for more companies by itself, in a public list of about 14,000.",
+    "Looking for jobs downloads only what is new.",
+    "What you change in a form is remembered for the next one.",
+    "New versions arrive by themselves when the app starts."
+  ]
+}
