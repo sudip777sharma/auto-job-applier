@@ -141,11 +141,13 @@ def run_with_retries(cmd: list[str], cwd: Path, *, attempts: int = 3, wait_secon
 
 
 def build_ui(s: Settings) -> bool:
-    """Build the React UI when it was never built or its sources changed (needs Node.js/npm)."""
+    """Take the screens that came with this version, or build them when their sources were changed here (needs Node.js/npm)."""
+    ui_dir = s.ui_dist.parent
+    if not s.ui_dist.exists() and (ui_dir / "built" / "index.html").exists():
+        shutil.copytree(ui_dir / "built", s.ui_dist, copy_function=shutil.copyfile)  # new dates: they aren't out of date
     if not ui_is_stale(s):
         return True
     npm = shutil.which("npm")
-    ui_dir = s.ui_dist.parent
     if npm is None or not (ui_dir / "package.json").exists():
         log.warning("UI not built and npm not found; the API still works at /docs")
         return (s.ui_dist / "index.html").exists()

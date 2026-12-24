@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -89,6 +90,7 @@ class OwnChrome:
         self.key = self._kept_key()
         kept = self._read("seen.json") or {}
         self.seen: float = float(kept.get("at") or 0)  # when the extension last spoke, ever: 0 means it isn't installed
+        self.speaks = str(kept.get("version") or "")  # the version that spoke: an older one doesn't know every site yet
         self.form: dict[str, Any] | None = self._read("form.json")
         self._ready: dict[str, dict[str, Any]] = {}  # by application: finished forms whose turn hasn't come
         self.asked: float = 0.0  # when the extension last asked for the form that waits
@@ -120,6 +122,8 @@ class OwnChrome:
             self.folder.mkdir(parents=True, exist_ok=True)
             for name in FILES:
                 new = (SOURCE / name).read_bytes()
+                if name == "manifest.json":
+                    new = json.dumps({**json.loads(new), "version": self.version()}, indent=2).encode()
                 if not (self.folder / name).is_file() or (self.folder / name).read_bytes() != new:
                     (self.folder / name).write_bytes(new)
             (self.folder / "key.js").write_text(f'self.AJA = {{ key: "{self.key}", port: {self.port} }};\n', encoding="utf-8")
@@ -127,8 +131,10 @@ class OwnChrome:
             log.warning("couldn't write the Chrome extension to %s: %s", self.folder, exc)
 
     def version(self) -> str:
+        """The number in the installed copy. It follows from the files, so no change to them can miss the user's Chrome."""
         try:
-            return str(json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))["version"])
+            files = [(SOURCE / name).read_bytes() for name in FILES]
+            return f"{json.loads(files[0])['version']}.{zlib.crc32(b''.join(files)) % 65536}"
         except (OSError, ValueError, KeyError):
             return ""
 
@@ -138,15 +144,15 @@ class OwnChrome:
     def ready(self) -> bool:
         return self.seen > 0
 
-    def heard(self) -> None:
-        first = not self.seen
-        self.seen = time.time()
-        if first:
-            (self._dir / "seen.json").write_text(json.dumps({"at": self.seen}), encoding="utf-8")
+    def heard(self, version: str = "") -> None:
+        news = not self.seen or (version and version != self.speaks)
+        self.seen, self.speaks = time.time(), version or self.speaks
+        if news:
+            (self._dir / "seen.json").write_text(json.dumps({"at": self.seen, "version": self.speaks}), encoding="utf-8")
 
     def silent(self) -> None:
         """A page was opened and the extension didn't ask for its form: it isn't there (any more)."""
-        self.seen = 0.0
+        self.seen, self.speaks = 0.0, ""
         (self._dir / "seen.json").unlink(missing_ok=True)
 
     # ------------------------------------------------------------ the form
@@ -154,7 +160,7 @@ class OwnChrome:
     def takes(self, url: str | None) -> bool:
         """Does an application on this page end in the user's Chrome?"""
         host = (urlsplit(url or "").hostname or "").lower()
-        return host in self.hosts or (self.ready and host in self.shorter)
+        return host in self.hosts or (host in self.shorter and self.ready and self.speaks == self.version())
 
     def only_there(self, url: str | None) -> bool:
         """Can it be sent nowhere else?"""

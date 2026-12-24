@@ -74,9 +74,18 @@ export function Home({ onDetails }: { onDetails: () => void }) {
       {s.steps.length > 0 && <Steps steps={s.steps} now={s.now} />}
       {(s.results ?? []).length > 0 && <section><h2>How they went</h2><Results s={s} /></section>}
       {(ENDED.has(s.phase) || s.phase === "found") && <Start label="Something else" send={send} />}
+      <News />
       <p><button className="link" onClick={onDetails}>Details</button></p>
     </div>
   );
+}
+
+// What came with the version that runs. A newer one arrives by itself when the app starts.
+function News() {
+  const [about, setAbout] = useState<{ at: string; new: string[] } | null>(null);
+  useEffect(() => { api.get<{ at: string; new: string[] }>("/api/about").then(setAbout, () => undefined); }, []);
+  if (!about?.new.length) return null;
+  return <details><summary>What's new ({about.at})</summary><ul>{about.new.map((x) => <li key={x}>{x}</li>)}</ul></details>;
 }
 
 // The jobs the app found by itself. Ticked ones are filled one after another; each stops for a check before it is sent.

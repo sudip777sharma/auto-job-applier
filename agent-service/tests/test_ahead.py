@@ -176,7 +176,7 @@ def test_two_forms_for_the_user_s_own_chrome_do_not_mix(env, feed):
         rt.own.hosts = frozenset({"job-boards.greenhouse.io"})
         rt.own._opener = lambda url: opened_there.append(url)
         opened_there = []
-        rt.own.heard()
+        rt.own.heard(rt.own.version())
         begin(c, env, [simple] * 2, JOBS[:2])
         until(c, at("Acme", "ask"))
         until(c, next_ready("Beta"))

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -40,6 +41,7 @@ from app.skills.registry import list_skills, retire
 from app.storage import repository as repo
 
 log = logging.getLogger(__name__)
+RELEASE = Path(__file__).resolve().parents[3] / "release.json"  # written by scripts/release.sh
 
 
 class FactIn(BaseModel):
@@ -265,6 +267,15 @@ def create_app(make_runtime: Callable[[], Awaitable[Runtime]], *, api_token: str
         return rt().pool.connection()
 
     # ------------------------------------------------------------------ health
+
+    @app.get("/api/about")
+    def about() -> dict[str, Any]:
+        """This version's own note: when it was checked, and what is new in it."""
+        try:
+            note = json.loads(RELEASE.read_text(encoding="utf-8"))
+            return {"at": str(note["at"]), "new": [str(x) for x in note["new"]]}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"at": "", "new": []}
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

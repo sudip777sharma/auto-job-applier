@@ -176,3 +176,12 @@ def test_launch_link_sets_the_token_cookie(client):
 def test_api_refuses_a_cross_site_fetch(client):
     assert client.get("/api/profile", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert client.get("/api/profile", headers={"Origin": "http://127.0.0.1:5173"}).status_code == 200
+
+
+def test_what_is_new_in_this_version(client, monkeypatch, tmp_path):
+    from app.api import main
+
+    monkeypatch.setattr(main, "RELEASE", tmp_path / "release.json")
+    assert client.get("/api/about").json() == {"at": "", "new": []}, "a working copy that was never marked says nothing"
+    (tmp_path / "release.json").write_text('{"at": "24 December 2026", "checked": "all tests", "new": ["Two windows"]}', encoding="utf-8")
+    assert client.get("/api/about").json() == {"at": "24 December 2026", "new": ["Two windows"]}

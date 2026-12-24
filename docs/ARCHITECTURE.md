@@ -182,6 +182,16 @@ Speed comes from not using a model: most forms are filled without a single call.
 | No automatic sending | You are answerable for what is sent in your name, and one wrong answer sent 50 times can't be taken back |
 | Plain SQL, one database | Less to install and to break on one laptop |
 
+## How a new version arrives
+
+1. Work is pushed to the branch. Nothing happens on the laptop yet.
+2. When every test has passed, `scripts/release.sh` builds the screens and marks the commit in `release.json`.
+3. The laptop's start file looks for the last marked version at every start, and when nobody has used the app for half an hour. It never takes one that isn't marked.
+4. If a new version doesn't start there, the one before comes back, and the new one isn't tried again.
+5. The helper in your Chrome gets its files from the app. Its number follows from the files, so it notices any change and loads itself again.
+
+Your data, answers and settings are not part of a version and stay as they are.
+
 ## How it is checked
 
 - About 780 tests without a browser, with stand-ins that behave like the real tools.

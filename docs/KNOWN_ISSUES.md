@@ -9,7 +9,7 @@ What is known to be missing or weak, most important first.
 ## Sending
 3. **Greenhouse mostly mails a code** when the application comes from the app's browser. You type it in the app's window. The helper in your own Chrome may avoid that; it hasn't been tried on a real form.
 4. **The helper covers Lever and Greenhouse** on their own addresses. A company that shows its Greenhouse form inside its own site is filled in the app's browser.
-5. **The helper is an unpacked extension.** Chrome shows a reminder about developer mode now and then. After an update it reloads itself.
+5. **The helper is an unpacked extension.** It works only while Chrome's developer mode is on, and Chrome shows a reminder about that now and then. After an update it reloads itself.
 6. **Workday, SmartRecruiters, SuccessFactors, Taleo** and other sites that want an account first are not covered.
 7. **When the app stops during the press that sends**, it never presses again. The tracker says "not confirmed", and you check your mail.
 

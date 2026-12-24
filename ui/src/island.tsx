@@ -292,10 +292,10 @@ function InChrome({ own, reason, send, busy }: { own: Own; reason: string; send:
       <p>Do this once, it takes a minute:</p>
       <ol className="setup">
         <li>Open this address in your own Chrome: <code>chrome://extensions</code> <Copy text="chrome://extensions" /></li>
-        <li>Turn on <b>Developer mode</b>, at the top right.</li>
+        <li>Turn on <b>Developer mode</b>, at the top right, and leave it on. Without it Chrome switches the helper off.</li>
         <li>Press <b>Load unpacked</b> and choose this folder: <code>{own.folder}</code> <Copy text={own.folder} /></li>
       </ol>
-      <p className="soft">I notice it by myself and open the form. It only fills what I give it, and it never presses Submit.</p>
+      <p className="soft">Is it in the list already? Then switch it on there. I notice it by myself and open the form. It only fills what I give it, and it never presses Submit.</p>
       {here && <div className="row">{here}</div>}
     </div>;
   return <div className="ask">

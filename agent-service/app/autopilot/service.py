@@ -785,7 +785,7 @@ class Autopilot:
     def chrome_hello(self, version: str) -> bool:
         """The extension is there (just put in, or Chrome just started). True when it should load itself again."""
         own = self.rt.own
-        own.heard()
+        own.heard(version)
         if own.old(version):
             return True
         back, own.reloading = own.reloading, False
@@ -796,7 +796,7 @@ class Autopilot:
     def chrome_form(self, url: str, text: str, version: str = "") -> dict[str, Any]:
         """A page in the user's Chrome asks: is there a form for me, or did the waiting one just arrive?"""
         own = self.rt.own
-        own.heard()
+        own.heard(version)
         if not self._in_your_chrome() or not own.is_for(url):
             return {"form": None}
         if done := self._arrived_there(url, ""):  # at first only the address counts: a form's page can thank for the interest too

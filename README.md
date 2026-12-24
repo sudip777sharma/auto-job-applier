@@ -22,7 +22,7 @@ A small window, the island, opens at the top of the screen. Press **Find jobs fo
 Some sites take no application from an automated browser. For those, the app hands you the finished form in your own Chrome. The island shows how, the first time it is needed:
 
 1. Open `chrome://extensions` in Chrome.
-2. Turn on **Developer mode**.
+2. Turn on **Developer mode** and leave it on. Without it Chrome switches the helper off.
 3. Press **Load unpacked** and choose the folder that the island names.
 
 ## Settings

@@ -118,6 +118,19 @@ def test_ui_is_rebuilt_when_its_sources_changed(tmp_path):
     assert launcher.ui_is_stale(s)
 
 
+def test_the_screens_that_came_with_the_version_need_no_build(tmp_path, monkeypatch):
+    s = settings(tmp_path)
+    ui = s.ui_dist.parent
+    (ui / "src").mkdir(parents=True)
+    (ui / "src" / "home.tsx").write_text("x")
+    (ui / "built" / "assets").mkdir(parents=True)
+    (ui / "built" / "index.html").write_text("built and tested")
+    old = time.time() - 100
+    os.utime(ui / "built" / "index.html", (old, old))  # a download gives every file any time it likes
+    monkeypatch.setattr(launcher, "run_with_retries", lambda *a, **k: pytest.fail("nothing is built here"))
+    assert launcher.build_ui(s) and (s.ui_dist / "index.html").read_text() == "built and tested" and (s.ui_dist / "assets").is_dir()
+
+
 def test_missing_embedding_model_is_reported_with_the_command_when_no_one_can_answer(tmp_path, monkeypatch, capsys):
     s = settings(tmp_path)
     monkeypatch.setattr(sys, "stdin", None)

@@ -165,6 +165,39 @@ def test_a_newer_extension_is_loaded_once_and_the_page_opened_again(env, feed):
         assert not chrome.says("hello").json()["reload"] and chrome.says("form", url=HERE).json()["form"]
 
 
+def test_an_older_helper_gets_only_what_it_knows(env, greenhouse):
+    with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
+        ready(c, env)
+        chrome = Chrome(c, version="1.0.7")
+        assert chrome.says("hello").json() == {"reload": True}
+        assert start(c, page(greenhouse[0]))["phase"] == "review" and not chrome.opened, "it is there, but it may not know this site yet"
+        c.post("/api/auto/skip", json={})
+        wait_phase(c, "done")
+        chrome.version = chrome.rt.own.version()
+        assert chrome.says("hello").json() == {"reload": False} and chrome.rt.own.takes(greenhouse[0].url)
+
+
+def test_a_change_to_the_helper_always_has_a_new_number(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in own_chrome.FILES:
+        (source / name).write_bytes((own_chrome.SOURCE / name).read_bytes())
+    monkeypatch.setattr(own_chrome, "SOURCE", source)
+    own = OwnChrome(tmp_path / "state", tmp_path / "ext", port=8000)
+    own.install()
+    in_chrome = lambda: json.loads((tmp_path / "ext" / "manifest.json").read_text())["version"]  # noqa: E731
+    first = in_chrome()
+    assert first == own.version() and first.startswith("1.0.") and all(int(n) < 65536 for n in first.split("."))
+    own.heard(first)
+    assert not own.old(first) and own.takes("https://job-boards.greenhouse.io/acme/jobs/8165441")
+    (source / "fill.js").write_text("// changed", encoding="utf-8")
+    own.install()
+    assert in_chrome() == own.version() != first and (tmp_path / "ext" / "fill.js").read_text() == "// changed"
+    again = OwnChrome(tmp_path / "state", tmp_path / "ext", port=8000)
+    assert again.ready and not again.takes("https://job-boards.greenhouse.io/acme/jobs/8165441") and again.takes(HERE), "after a restart it still knows which one is in Chrome"
+    assert again.old(first) and not again.old(first)
+
+
 def test_a_restart_keeps_the_form_that_waits_there(env, feed):
     with env[0](FakePage(url="http://127.0.0.1/", title="", elements=[])) as c:
         ready(c, env)
@@ -305,6 +338,23 @@ def test_what_a_list_shows_is_copied_and_nothing_else_gets_in():
 # ------------------------------------------------------------------ the whole way, with two real browsers
 
 
+def _tools():
+    import os
+
+    core, args = os.environ.get("AJA_TEST_PLAYWRIGHT"), os.environ.get("AJA_TEST_MCP_ARGS", "").split()
+    if not core or "--executable-path" not in args:
+        pytest.skip("needs playwright-core and a Chromium: AJA_TEST_PLAYWRIGHT, AJA_TEST_MCP_ARGS")
+    return core, args[args.index("--executable-path") + 1]
+
+
+@pytest.mark.integration
+def test_a_newer_helper_reaches_a_chrome_that_is_open(tmp_path):
+    import subprocess
+
+    done = subprocess.run(["node", str(own_chrome.SOURCE / "test" / "update.cjs"), *_tools(), str(own_chrome.SOURCE), str(tmp_path)], capture_output=True, text=True, timeout=60)
+    assert json.loads(done.stdout) == [["hello", "", "1.0.1"], ["form", "first", "1.0.1"], ["hello", "", "1.0.2"], ["form", "second", "1.0.2"]], "the second site was new"
+
+
 class Site:
     """A company's page on Lever, served here: the form, its thank-you page, and a first answer that refuses."""
 
@@ -382,10 +432,7 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
     from tests.docs_fixtures import write_pdf
     from tests.test_autopilot import RESUME_LINES
 
-    core, args = os.environ.get("AJA_TEST_PLAYWRIGHT"), os.environ.get("AJA_TEST_MCP_ARGS", "").split()
-    if not core or "--executable-path" not in args:
-        pytest.skip("needs playwright-core and a Chromium: AJA_TEST_PLAYWRIGHT, AJA_TEST_MCP_ARGS")
-    chromium = args[args.index("--executable-path") + 1]
+    core, chromium = _tools()
     built = None
     if kind == "greenhouse":
         modules = os.environ.get("AJA_TEST_REACT")
@@ -439,7 +486,7 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
         typed = {"greenhouse": {"#start-date-year-0": "2023", "#question_4": "https://www.linkedin.com/in/asha-new"}, "lever": {'[name="cards[a][field0]"]': "9 LPA"}}[kind]  # the user corrects something there
         own._opener = lambda url: users.append(subprocess.Popen(["node", str(own_chrome.SOURCE / "test" / "user.cjs"), core, chromium, str(folder), str(tmp_path / f"chrome-{len(users)}"), url,
                                                                  os.environ.get("AJA_TEST_PICTURE", "")], stdout=subprocess.PIPE, text=True, env={**os.environ, "USER_TYPES": json.dumps(typed)}))
-        own.heard()
+        own.heard(own.version())
         pdf = write_pdf(tmp_path / "Asha Rao Resume.pdf", RESUME_LINES)
         assert c.post("/api/documents", files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")}, data={"kind": "resume", "title": "Resume"}).status_code == 200
         app.state.autopilot.state["found"] = {"jobs": [{"id": job, "title": "SDE I", "company": "Acme"}]}  # as the search leaves it
