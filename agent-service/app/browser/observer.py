@@ -30,6 +30,7 @@ class InventoryField:
     accept: str = ""
     multiple: bool = False
     files: tuple[str, ...] | None = None
+    hidden: bool = False  # a file box behind a styled button, which the form itself doesn't send: only the page can say that it has the file
     group: str = ""  # enclosing fieldset legend or named group
     form: int = -1  # index in document.forms; -1 when outside any form
     marker: str = ""  # nearest heading or bold line above the field ("Emergency contact")
@@ -81,6 +82,8 @@ def _box(raw: object) -> dict | None:
         box["k"] = raw["k"]
     if raw["t"] == "pick":  # what a list shows as chosen, one or several
         box["v"] = [str(x)[:400] for x in raw.get("v") or [] if x][:40] if isinstance(raw.get("v"), list) else []
+        if re.fullmatch(r"[a-z]{2}", str(raw.get("f") or "")):  # the flag shown with it
+            box["f"] = raw["f"]
         return box if box["v"] else None
     if raw.get("v") in (None, ""):
         return box if raw["t"] in {"check", "radio"} else None  # ticked is all there is to say about those
@@ -113,7 +116,7 @@ def parse_console(text: str) -> HarnessEvents:
                     label=str(f.get("label", ""))[:200], role=str(f.get("role", ""))[:30],
                     required=bool(f.get("required")), disabled=bool(f.get("disabled")),
                     accept=str(f.get("accept", ""))[:80], multiple=bool(f.get("multiple")),
-                    files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None,
+                    files=tuple(str(x)[:120] for x in files) if isinstance(files, list) else None, hidden=bool(f.get("hidden")),
                     group=str(f.get("group", ""))[:120],
                     form=int(f["form"]) if isinstance(f.get("form"), int) else -1,
                     marker=str(f.get("marker", ""))[:120]))

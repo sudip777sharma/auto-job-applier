@@ -205,6 +205,7 @@ class ApplicationState(TypedDict, total=False):
     review_nonce: str | None
     sent_from: str  # the page's text just before send was pressed, to see what is new after it
     site_said: str  # what the site's page said after send, when it wasn't clear or was a refusal
+    reloads: int  # how often the page was loaded again because its upload got stuck
     own_boxes: list[dict[str, Any]]  # the finished form by the names of its boxes, for the user's own Chrome
     from_here: bool  # the user wants this one sent from the agent's browser
     handoff: dict[str, Any] | None
@@ -397,6 +398,7 @@ def _users_changes(state: ApplicationState, fields: dict[str, Any], keys: dict[s
 
 
 ATTACH_TRIES, ATTACH_PAUSE = 6, 0.6
+RELOADS = 2  # so often a page whose upload got stuck is loaded again
 _UPLOAD_FAILED = re.compile(r"\b(?:error|failed|cannot|can't|couldn't|could not|undefined|try again)\b", re.I)
 ATTACH_LOOK_EVERY, ATTACH_LOOKS, ATTACH_LOOKS_ON_THE_WAY = 0.3, 4, 40  # a page that showed nothing new after these took nothing; else it is on its way
 
@@ -683,23 +685,28 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 {"answer": result.answer, "evidence": result.evidence, "claims": result.claims, "source": "generated"},
                 "")
 
-    async def _attach(ctrl: UploadControl, outgoing: Path, events: list[dict]) -> bool:
-        """Attach the resume and see that the page shows it. A page can offer its Attach button before its own
-        script or uploader has loaded (Greenhouse: "Cannot read properties of undefined"), so what fails is tried again."""
+    async def _attach(ctrl: UploadControl, outgoing: Path, events: list[dict]) -> str:
+        """Attach the resume and see that the page shows it: "yes", "unseen", "no", or "stuck". A page can offer its Attach button
+        before its own script or uploader has loaded (Greenhouse: "Cannot read properties of undefined"), so what fails is tried
+        again. "unseen": its hidden box holds the file, but the page never says so. When the line breaks during its upload,
+        Greenhouse's page waits forever and has no button any more: stuck."""
         async def there() -> tuple[bool, list[UploadControl], str]:
             shown = await gateway.snapshot()
             now, words = resume_controls(upload_controls(shown, parse_console(await gateway.console()).inventory)), shown.text_content()
-            # Many forms replace the box with the file's name once a file is attached.
-            return any(outgoing.name in c.chosen for c in now) or outgoing.name in words, now, words
+            # Many forms replace the box with the file's name once a file is attached. A visible box shows the name by itself.
+            return outgoing.name.casefold() in words.casefold() or any(outgoing.name in c.chosen and not c.hidden for c in now), now, words
 
+        clicked = False
         for attempt in range(ATTACH_TRIES):
             done, controls, words = await there()
             if done:
-                return True
+                return "yes"
             if attempt:
                 if len(controls) != 1:
-                    return False  # the box is gone or no longer clear: the user is asked
+                    return "no" if controls or not clicked else "stuck"  # no longer clear which one: the user is asked
                 ctrl = controls[0]
+                if attempt > 2 and outgoing.name in ctrl.chosen:
+                    return "unseen"  # three times is enough: the box has it, and this page doesn't tell
                 events.append({"kind": "upload_again", "label": ctrl.label})
             # The page's button first. The box behind it is mostly invisible, and pressing that takes five seconds to fail.
             refs = ctrl.openers if ctrl.openers and attempt < ATTACH_TRIES - 1 else (*ctrl.openers, ctrl.ref)
@@ -719,7 +726,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     await gateway.settle(ATTACH_LOOK_EVERY)
                 done, controls, now = await there()
                 if done:
-                    return True
+                    return "yes"
                 new = "\n".join(x for x in now.splitlines() if x not in words)
                 if _UPLOAD_FAILED.search(new):
                     break
@@ -727,7 +734,7 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                     looks = ATTACH_LOOKS_ON_THE_WAY  # it says something new, and no error: the file is on its way
             if attempt < ATTACH_TRIES - 1:
                 await gateway.settle(ATTACH_PAUSE)
-        return False
+        return "no"
 
     def _was_sent(state: ApplicationState) -> bool:
         """Send was pressed for the form the user last approved."""
@@ -1013,9 +1020,20 @@ def build_application_graph(gateway: BrowserGateway, profile: CandidateProfile, 
                 ctrl = controls[0]
                 outgoing = outgoing_copy(Path(state["resume_path"]), gateway.upload_root, state["task_id"],
                                          state.get("resume_filename") or state.get("resume_label"))
-                if await _attach(ctrl, outgoing, events):
+                went = await _attach(ctrl, outgoing, events)
+                if went in {"yes", "unseen"}:
                     uploaded = outgoing.name
-                    events.append({"kind": "uploaded", "file": uploaded, "label": ctrl.label})
+                    events.append({"kind": "uploaded", "file": uploaded, "label": ctrl.label, "seen": went == "yes"})
+                    if went == "unseen":
+                        notes.append("I attached your resume, but the page doesn't show its name. Look whether it is there before you send")
+                elif went == "stuck" and state.get("reloads", 0) < RELOADS:
+                    # Only loading the page again helps. The answers are kept by question, so nothing is asked again.
+                    log.info("the resume's upload got stuck; the page is loaded again")
+                    again = state.get("page_url") or snap.url or state["url"]
+                    check_url(again, gateway.allowed_hosts)
+                    await gateway.navigate(again)
+                    fresh = {**state, "reloads": state.get("reloads", 0) + 1, "events": [*events, {"kind": "upload_stuck", "label": ctrl.label}]}
+                    return {**await fill_known(fresh), "reloads": fresh["reloads"]}
                 else:
                     upload_problem = "couldn't attach the resume here" if events[-1]["kind"] == "upload_click_failed" else \
                         "the page doesn't show the resume as attached"

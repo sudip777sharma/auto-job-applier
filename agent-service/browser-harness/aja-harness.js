@@ -258,6 +258,12 @@
     return out;
   };
 
+  // A file box behind a styled button: one pixel large, see-through, cut off or not drawn at all.
+  const outOfSight = (el) => {
+    const r = el.getBoundingClientRect(), css = getComputedStyle(el);
+    return r.width < 20 || r.height < 8 || Number(css.opacity) < 0.1 || css.visibility === "hidden" || css.display === "none" || /rect\(0/.test(css.clip);
+  };
+
   const inventory = () => {
     const elements = [...document.querySelectorAll("input, select, textarea")]
       .filter((el) => (el.type || "").toLowerCase() !== "hidden")
@@ -271,6 +277,7 @@
         group: groupOf(el), form: formOf(el), marker: markers.get(el) || "",
         multiple: !!el.multiple,
         files: el.type === "file" && el.files ? [...el.files].map((f) => text(f.name, 120)) : undefined,
+        hidden: el.type === "file" && outOfSight(el) && !(el.name && el.form?.method === "post") ? 1 : undefined, // the form itself doesn't send it: only the page can say that it has the file
       }));
     // Buttons, so the agent can tell a control that only moves to the next
     // step (type=button) from one that submits the form (the default type of
@@ -316,7 +323,8 @@
       const frame = el.getAttribute("role") === "combobox" && el.closest('[class*="__control"], [class*="-control"]'); // react-select shows its choice beside the box
       if (frame) {
         const said = [...frame.querySelectorAll('[class*="single-value"], [class*="singleValue"], [class*="multi-value__label"]')].map((x) => text(x.innerText, 200)).filter(Boolean);
-        if (said.length) boxes.push({ ...box, t: "pick", v: said });
+        const flag = [...(frame.querySelector('[class*="iti__flag"]')?.classList || [])].map((c) => /^iti__([a-z]{2})$/.exec(c)?.[1]).find(Boolean); // "+91" alone could be several countries
+        if (said.length) boxes.push({ ...box, t: "pick", v: said, f: flag });
       }
       else if (t === "checkbox" || t === "radio") { if (el.checked) boxes.push({ ...box, t: t === "radio" ? "radio" : "check", x: labelOf(el) }); }
       else if (!el.value) continue;

@@ -93,6 +93,7 @@ def usable_fields(snap: PageSnapshot, allowed_hosts: frozenset[str]) -> tuple[li
 
 OPTION_WAIT_SECONDS = 3.0
 OPTION_POLL_SECONDS = 0.3
+SHOWN_WAIT_SECONDS = 2.0  # what was chosen is mostly there at once
 OPTION_READ_SECONDS = 1.0  # a list that needs no typing shows at once
 STALE_SECONDS = 1.2  # how long the "No options" of the search before may still stand there
 
@@ -278,23 +279,27 @@ async def _pick_custom_option(gateway: BrowserGateway, action: FillAction,
         await gateway.click(hits[0].ref, picked or action.value)
     except (ToolCallFailed, PolicyViolation) as exc:
         return False, None, f"couldn't pick the option: {str(exc)[:120]}", ()
-    after = await gateway.snapshot()
-    if any(n.role == "option" and n.ref for n in after.nodes()):  # "Select all that apply" stays open for the next choice
-        await gateway.close_menu()
+    deadline = time.monotonic() + SHOWN_WAIT_SECONDS
+    while True:
         after = await gateway.snapshot()
-    field = next((f for f in after.form_fields() if f.ref == action.ref), None)
-    observed = (field.value or field.display) if field else None
-    parent = after.parent_of(action.ref)
-    shown = " ".join(parent_texts(parent)) if parent else ""
-    if (observed and normalize_label(observed) == normalize_label(picked)) or \
-            normalize_label(picked or action.value) in normalize_label(shown):
-        return True, observed or picked, "picked from the dropdown", offered
-    # A phone's country box shows only "+91" after "India +91" was picked: fine when what it shows is
-    # part of the picked option and of no other option in the list.
-    seen = _tokens(observed or shown)
-    if seen and seen <= _tokens(picked) and not any(seen <= _tokens(_name(n)) for n in options if n.ref != hits[0].ref):
-        return True, picked, "picked from the dropdown", offered
-    return False, observed, "picked an option but the page doesn't show it as selected", ()
+        if any(n.role == "option" and n.ref for n in after.nodes()):  # "Select all that apply" stays open for the next choice
+            await gateway.close_menu()
+            after = await gateway.snapshot()
+        field = next((f for f in after.form_fields() if f.ref == action.ref), None)
+        observed = (field.value or field.display) if field else None
+        parent = after.parent_of(action.ref)
+        shown = " ".join(parent_texts(parent)) if parent else ""
+        if (observed and normalize_label(observed) == normalize_label(picked)) or \
+                normalize_label(picked or action.value) in normalize_label(shown):
+            return True, observed or picked, "picked from the dropdown", offered
+        # A phone's country box shows only "+91" after "India +91" was picked: fine when what it shows is
+        # part of the picked option and of no other option in the list.
+        seen = _tokens(observed or shown)
+        if seen and seen <= _tokens(picked) and not any(seen <= _tokens(_name(n)) for n in options if n.ref != hits[0].ref):
+            return True, picked, "picked from the dropdown", offered
+        if time.monotonic() > deadline:
+            return False, observed, "picked an option but the page doesn't show it as selected", ()
+        await asyncio.sleep(OPTION_POLL_SECONDS)  # a place is looked up once more before it is shown
 
 
 async def _pick_shown_place(gateway: BrowserGateway, action: FillAction) -> tuple[bool, str | None, str]:

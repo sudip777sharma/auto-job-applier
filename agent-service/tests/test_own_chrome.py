@@ -331,10 +331,11 @@ def test_what_the_user_changes_there_is_remembered(env, feed):
 def test_what_a_list_shows_is_copied_and_nothing_else_gets_in():
     from app.browser.observer import parse_console
 
-    boxes = [{"t": "pick", "i": "country", "n": "", "l": "Country", "v": ["India +91"]}, {"t": "pick", "i": "q", "l": "Languages", "v": ["Java", "Kotlin", ""]}, {"t": "pick", "i": "empty", "v": []},
+    boxes = [{"t": "pick", "i": "country", "n": "", "l": "Country", "v": ["+91"], "f": "in"}, {"t": "pick", "i": "other", "v": ["+1"], "f": "u<s"}, {"t": "pick", "i": "q", "l": "Languages", "v": ["Java", "Kotlin", ""]}, {"t": "pick", "i": "empty", "v": []},
              {"t": "pick", "i": "odd", "v": "text"}, {"t": "text", "i": "phone", "l": "Phone", "v": "9", "k": 2}, {"t": "script", "v": "x"}, "junk", {"t": "text", "i": "blank", "v": ""}, {"t": "check", "n": "agree", "v": ""}]
     got = parse_console("[INFO] [AJA-FORM] " + json.dumps({"path": "/acme/jobs/1", "boxes": boxes, "t": 1}) + " @ x").form["boxes"]
-    assert [(b.get("i") or b["n"], b.get("v")) for b in got] == [("country", ["India +91"]), ("q", ["Java", "Kotlin"]), ("phone", "9"), ("agree", None)] and got[2]["k"] == 2
+    assert [(b.get("i") or b["n"], b.get("v")) for b in got] == [("country", ["+91"]), ("other", ["+1"]), ("q", ["Java", "Kotlin"]), ("phone", "9"), ("agree", None)] and got[3]["k"] == 2
+    assert got[0]["f"] == "in" and "f" not in got[1]
 
 
 # ------------------------------------------------------------------ the whole way, with two real browsers
@@ -360,15 +361,16 @@ def test_a_newer_helper_reaches_a_chrome_that_is_open(tmp_path):
 class Site:
     """A company's page on Lever, served here: the form, its thank-you page, and a first answer that refuses."""
 
-    def __init__(self, refuse=0, built=None):
-        """``built``: the folder with the Greenhouse-like page; without it, the Lever-like one."""
+    def __init__(self, refuse=0, built=None, breaks=()):
+        """``built``: the folder with the Greenhouse-like page; without it, the Lever-like one. ``breaks``: the uploads, by
+        their number, during which the line breaks."""
         import http.server
         import threading
 
         boards = Path(__file__).parent.parent / "test-pages" / "boards"
         form = re.sub(r"<script>.*</script>", "<script src='/lever_own.js'></script>", (boards / "lever.html").read_text(encoding="utf-8"), flags=re.S).replace('action="/sent"', "")
         form = form.replace("</style>", ".visible-resume-upload{text-transform:uppercase}</style>")  # as on the real one: the file's name shows in capitals
-        self.posts, self.refuse = [], refuse
+        self.posts, self.refuse, self.uploads = [], refuse, 0
         site = self
 
         class Page(http.server.BaseHTTPRequestHandler):
@@ -394,6 +396,13 @@ class Site:
                 return self._send(form if self.path == f"/acme/{ID}/apply" else "", code=200 if self.path.startswith(f"/acme/{ID}") else 404)
 
             def do_POST(self):
+                if self.path == "/upload":
+                    self.rfile.read(int(self.headers["content-length"]))
+                    site.uploads += 1
+                    if site.uploads in breaks:
+                        self.close_connection = True
+                        return self.connection.shutdown(2)  # no answer at all
+                    return self._send("", "text/xml", 201)
                 site.posts.append(self.rfile.read(int(self.headers["content-length"])).decode("latin1"))
                 if built:
                     return self._send("{}", "application/json")
@@ -408,11 +417,12 @@ class Site:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("kind, refuse", [("lever", 0), ("lever", 1), ("greenhouse", 0)])
-def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
+@pytest.mark.parametrize("kind, refuse, breaks", [("lever", 0, ()), ("lever", 1, ()), ("greenhouse", 0, ()), ("greenhouse", 0, (1, 3))])
+def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse, breaks):
     """The app fills the form in its own browser and never presses Submit; the extension fills the same form in the user's Chrome;
     the user presses Submit there; the app sees that it arrived. Lever's: once taken, and once refused first, as real ones were.
-    Greenhouse's: drawn by the server and brought to life later, with the real react-select."""
+    Greenhouse's: drawn by the server and brought to life later, with the real react-select. Once more with a line that breaks
+    during the first upload in each browser, which leaves the real page waiting forever."""
     import os
     import shutil
     import socket
@@ -446,7 +456,7 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    site = Site(refuse, built)
+    site = Site(refuse, built, breaks)
     schema = pg.execute("SELECT current_schema() AS s").fetchone()["s"]
     dsn = f"{PG_DSN}?options=-csearch_path%3D{schema},public"
     settings = get_settings().model_copy(update={"state_dir": tmp_path / "state", "database_url": dsn, "api_port": port, "chrome_extension_dir": tmp_path / "ext", "fill_real_sites": True,
@@ -513,11 +523,12 @@ def test_the_whole_way_with_two_browsers(pg, tmp_path, kind, refuse):
         assert "error" not in there and there["end"].endswith(("/thanks", "/confirmation")) and len(there["rounds"]) == 1 + refuse, there
         if kind == "greenhouse":
             seen, post = there["rounds"][0], json.loads(site.posts[0])
-            want = {"first_name": "Asha", "last_name": "Rao", "email": "asha@example.com", "phone": "9000000001", "country": "India +91", "candidate-location": "Bangalore, Karnataka, India", "company-name-0": "Initech",
+            want = {"first_name": "Asha", "last_name": "Rao", "email": "asha@example.com", "phone": "90000 00001", "country": "+91", "candidate-location": "Bangalore, Karnataka, India", "company-name-0": "Initech",
                     "title-0": "Software Engineer", "start-date-month-0": "August", "start-date-year-0": "2024", "question_1": "60 days", "question_2": "Java", "question_3": "Yes",
                     "question_4": "https://www.linkedin.com/in/asha", "gender": "Female"}
             assert {k: seen.get(k) for k in want} == want
             assert "consent" not in seen and post["consent"] is True and post["trusted"] is True, "the statement and the press are the user's"
+            assert post["country"] == "India +91" and post["cover_letter"] is None and site.uploads == 2 + len(breaks), "the right country behind the +91, and the resume in its own box only"
             assert post["question_2"] == ["Java"] and post["candidate-location"] == want["candidate-location"] and post["resume"].endswith(".pdf"), post
         for seen in there["rounds"] if kind == "lever" else ():
             assert (seen["name"], seen["email"], seen["phone"], seen["org"], seen["urls[LinkedIn]"]) == ("Asha Rao", "asha@example.com", "9000000001", "Initech", "https://www.linkedin.com/in/asha"), "not what the site read from the resume"

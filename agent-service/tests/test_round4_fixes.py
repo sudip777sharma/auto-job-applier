@@ -98,6 +98,20 @@ async def test_s3_the_review_says_what_the_page_shows_not_what_was_remembered(pr
     assert ask["kind"] == "needs_input" and any(q["outcome"] == "upload" for q in ask["questions"])
 
 
+@pytest.mark.parametrize(("hidden", "times"), [(False, 1), (True, 3)])
+async def test_a_box_that_holds_the_resume_is_only_proof_where_the_form_itself_sends_it(profile, upload_root, monkeypatch, hidden, times):
+    """Behind Greenhouse's button is an invisible box. It can hold a file that the page never took, and the page sends what it took."""
+    monkeypatch.setattr("app.workflow.application_graph.ATTACH_PAUSE", 0.01)
+    monkeypatch.setattr("app.workflow.application_graph.ATTACH_LOOK_EVERY", 0.01)
+    page = resume_page()
+    page.inventory[1]["hidden"] = hidden
+    mcp = FakeMcp(page, harness=True)
+    graph = await graph_on(mcp, upload_root, profile, InMemorySaver())
+    review = (await graph.ainvoke(start(upload_root), cfg("t")))["__interrupt__"][0].value
+    assert review["kind"] == "approve_submit" and review["resume"]["file"] == RESUME and uploads(mcp) == times
+    assert any("doesn't show its name" in n for n in review["notes"]) is hidden, review["notes"]
+
+
 # --------------------------------------------------------------------------- s4
 
 

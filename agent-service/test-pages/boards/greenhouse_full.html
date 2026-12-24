@@ -40,6 +40,7 @@ const CITIES = { bangalore: ["Bangalore, Karnataka, India", "Bangalore, Tamil Na
   bengaluru: ["Bengaluru, Karnataka, India"], pune: ["Pune, Maharashtra, India", "Pune Cantonment, Maharashtra, India"] };
 LISTS.prefer = ["Hyderabad", "Bengaluru", "Pune", "Others"]; LISTS.boot = ["0-3yrs", "3yrs+"];
 const how = new URLSearchParams(location.search);
+// ?stuck=1: the line breaks during the first upload. The real page then waits forever, without a button, until it is loaded again.
 // ?ask=1: two questions as a real form asked them. ?code=1: the site mails a code after send, as Greenhouse does when its bot check isn't sure.
 if (how.get("ask")) document.querySelector("#submit").insertAdjacentHTML("beforebegin", `<div class="f select" data-id="prefer" data-label="What is your preferred location?" data-required="1"></div>
   <div class="f select" data-id="boot" data-label="How many years of experience you have in Micro-services/ Spring Boot?" data-required="1"></div>`);
@@ -81,6 +82,7 @@ document.querySelector("#attach").onclick = () => document.querySelector("#resum
 let uploader; setTimeout(() => { uploader = true; }, 2500);
 document.querySelector("#resume").onchange = (e) => { const name = e.target.files[0].name; e.target.value = "";
   if (!uploader) { document.querySelector("#file").textContent = "Cannot read properties of undefined (reading 'uploadFile')"; return; }
+  if (how.get("stuck") && !sessionStorage.getItem("broke")) { sessionStorage.setItem("broke", "1"); document.querySelector("#attach").parentElement.innerHTML = '<div role="progressbar" aria-valuenow="0"></div>'; return; }
   setTimeout(() => { got.resume = name; document.querySelector("#file").textContent = name; }, 900); };
 window.presses = 0;
 document.querySelector("#submit").onclick = () => { window.presses++; window.sent = { ...got, consent: document.querySelector("#consent").checked, knows: document.querySelector("#knows").value };

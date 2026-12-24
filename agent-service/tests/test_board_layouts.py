@@ -218,6 +218,20 @@ async def test_a_greenhouse_form_gets_its_city(boards, city):
 
 
 @pytest.mark.integration
+async def test_an_upload_that_got_stuck_is_helped_by_loading_the_page_again(boards):
+    """Seen on a real Greenhouse form: the line broke for a moment, and the page waited forever, without its Attach button."""
+    me = someone(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="8.4 LPA", expected_ctc="14 LPA", gender="Male", transgender="No", veteran="No",
+                 ethnicity="South Asian (Bangladeshi / Indian / Nepali / Pakistani)", knows_someone_there="No")
+
+    async def look(go, client, ask):
+        held = await client.call("browser_evaluate", {"function": "() => 'GOT' + JSON.stringify([got.resume, document.querySelector('#first_name')?.value || '']) + 'END'"})
+        return ask, held
+
+    ask, held = await _run(boards, "greenhouse_full.html?stuck=1", me, then=look)
+    assert "Layout Demo.pdf" in held.replace('\\', "") and "error" not in str(ask.get("upload_problem") or "") and not ask.get("upload_problem"), (held, ask.get("upload_problem"))
+
+
+@pytest.mark.integration
 async def test_the_form_that_asked_twelve_questions_asks_one_and_agrees_with_the_press_that_sends(boards):
     """24 Dec 2026, the user in front of twelve questions: "I gave him for the one job. It should have remembered it." """
     me = someone(current_city="Bangalore", linkedin_url="https://linkedin.com/in/demo", current_ctc="8.4 LPA", expected_ctc="14 LPA", gender="Male", transgender="No", veteran="No",

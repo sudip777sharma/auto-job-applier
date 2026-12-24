@@ -44,29 +44,33 @@
   };
 
   // A list made by the page itself (Greenhouse's are the library react-select): a box to search in, inside a frame that shows
-  // what was chosen. Its choices exist only while it is open. The arrow key opens it, also when this window isn't in front.
+  // what was chosen. Its choices exist only while it is open. A key opens it, also when this window isn't in front. Greenhouse
+  // opens and closes its lists when the key comes up again, so a press is always both.
   const frameOf = (el) => el.closest('[class*="__control"],[class*="-control"]');
   const chosen = (el) => [...(frameOf(el)?.querySelectorAll('[class*="single-value"],[class*="singleValue"],[class*="multi-value__label"]') || [])].map((x) => plain(x.textContent));
-  const key = (el, name) => el.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  const key = (el, name, code = name) => { for (const type of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(type, { key: name, code, bubbles: true, cancelable: true })); };
   const listOf = (el) => document.getElementById(el.getAttribute("aria-controls") || "") || frameOf(el)?.parentElement?.querySelector("[role=listbox]") || null;
-  const pick = async (el, wanted) => {
+  // The country of a phone number: chosen it says "+91", in the list "India +91". The flag is the same in both.
+  const flagOf = (node) => [...(node?.querySelector('[class*="iti__flag"]')?.classList || [])].map((c) => /^iti__([a-z]{2})$/.exec(c)?.[1]).find(Boolean) || "";
+  const has = (el, one, flag) => (flag ? flagOf(frameOf(el)) === flag : chosen(el).includes(plain(one)));
+  const pick = async (el, wanted, flag) => {
     if (!frameOf(el)) return false;
     for (const one of wanted) {
-      if (chosen(el).includes(plain(one))) continue;
-      const find = () => [...(listOf(el)?.querySelectorAll("[role=option]") || [])].find((o) => plain(o.textContent) === plain(one));
+      if (has(el, one, flag)) continue;
+      const find = () => [...(listOf(el)?.querySelectorAll("[role=option]") || [])].find((o) => (flag && flagOf(o) ? flagOf(o) === flag : plain(o.textContent) === plain(one)));
       let hit = null;
       for (const typed of ["", one, one.split(",")[0]]) { // the whole list first; one that asks a server needs the words
-        if (typed) put(el, typed, ["input"]);
+        if (typed) { put(el, typed, ["input"]); if (!listOf(el)) key(el, "a", "KeyA"); } // the key only opens the list; what is searched for is in the box
         else if (!listOf(el)) key(el, "ArrowDown");
         hit = await until(find, typed ? 5000 : 700, 80);
         if (hit) break;
       }
       if (!hit) { put(el, "", ["input"]); key(el, "Escape"); return false; }
       hit.click();
-      await until(() => chosen(el).includes(plain(one)), 1500, 50);
+      await until(() => has(el, one, flag), 5000, 50); // a place is looked up once more before it is shown
     }
     if (listOf(el)) key(el, "Escape"); // "Select all that apply" stays open
-    return wanted.every((one) => chosen(el).includes(plain(one)));
+    return wanted.every((one) => has(el, one, flag));
   };
 
   // A page that its server has drawn already takes nothing until its own script runs. Its lists tell when: they open then.
@@ -95,7 +99,14 @@
     return !!(await until(() => plain(el.value).startsWith(first) && !list().length, 1500));
   };
 
-  const holds = (box, el) => (box.t === "pick" ? box.v.every((x) => chosen(el).includes(plain(x))) : box.t === "check" || box.t === "radio" ? el.checked : box.t === "city" ? plain(el.value).startsWith(plain(box.v.split(",")[0])) : el.value === box.v);
+  // A phone box writes the same number its own way: "9000000001" becomes "90000 00001".
+  const sameNumber = (a, b) => { const [x, y] = [a, b].map((v) => v.replace(/\D/g, "")); return x.length > 5 && y.length > 5 && (x.endsWith(y) || y.endsWith(x)); };
+  const holds = (box, el) => {
+    if (box.t === "pick") return box.v.every((x) => has(el, x, box.f));
+    if (box.t === "check" || box.t === "radio") return el.checked;
+    if (box.t === "city") return plain(el.value).startsWith(plain(box.v.split(",")[0]));
+    return el.value === box.v || (el.type === "tel" && sameNumber(el.value, box.v));
+  };
 
   const fillOne = async (box) => {
     const el = find(box);
@@ -103,7 +114,7 @@
     if (holds(box, el)) return true;
     if (box.t === "check" || box.t === "radio") el.click();
     else if (box.t === "city") return city(el, box.v);
-    else if (box.t === "pick") return pick(el, box.v);
+    else if (box.t === "pick") return pick(el, box.v, box.f);
     else if (box.t === "select") {
       const option = [...el.options].find((o) => o.value === box.v) || [...el.options].find((o) => plain(o.text) === plain(box.x));
       if (!option) return false;
@@ -115,33 +126,46 @@
 
   // ------------------------------------------------------------------ the resume
 
+  // "yes", "no", or "stuck": Greenhouse's upload never comes back when the line breaks for a moment, and only loading the page
+  // again helps then.
   const attach = async (resume) => {
-    const about = (el) => [el.name, el.id, labelOf(el), el.closest("[role=group],fieldset,li")?.innerText || ""].join(" ");
-    const box = () => {
+    const words = (el) => [el.name, el.id, labelOf(el), el.closest("[role=group],fieldset,li")?.innerText || ""].join(" ").replace(/[_-]/g, " ");
+    const box = () => { // never the box of another document, also when it is the only one left
       const files = [...document.querySelectorAll("input[type=file]")];
-      return files.find((x) => /\b(resume|cv)\b/i.test(about(x).replace(/[_-]/g, " "))) || (files.length === 1 ? files[0] : null);
+      return files.find((x) => /\b(resume|cv)\b/i.test(words(x))) || (files.length === 1 && !/\b(cover(ing)? letter|transcripts?|certificates?|photo|picture|portfolio|references?|other|additional|supporting)\b/i.test(words(files[0])) ? files[0] : null);
     };
-    const there = () => plain(text()).includes(plain(resume.name)); // the page says that it has the file, maybe in capitals
-    if (there()) return true;
+    let el = box(), area = el?.closest("[role=group],fieldset,li") || el?.parentElement;
+    const says = () => { // the resume's own part of the page says that it has the file, maybe in capitals
+      const part = area?.isConnected ? area.innerText : [...document.querySelectorAll("[role=group]")].filter((g) => /\b(resume|cv)\b/i.test(document.getElementById(g.getAttribute("aria-labelledby"))?.innerText || "")).map((g) => g.innerText).join(" ");
+      return plain(part).includes(plain(resume.name));
+    };
+    if (says()) return "yes";
+    const holds = () => !!el?.isConnected && el.files?.[0]?.name === resume.name;
+    // Holding it is enough where the form itself sends what its boxes hold (Lever), and in a box that shows it. Greenhouse's page sends what it took.
+    const enough = () => holds() && (el.offsetWidth > 20 || (!!el.name && el.form?.method === "post"));
+    const moving = () => area?.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow") ?? "";
+    const over = () => performance.getEntriesByType("resource").filter((e) => /amazonaws\.com|\bs3\b|\/upload\b/.test(e.name.split("?")[0])).length; // uploads that came to an end, well or not
     const bytes = Uint8Array.from(atob(resume.data), (c) => c.charCodeAt(0));
-    let el = null, kept = false;
-    for (let go = 0; go < 6 && !there() && !kept; go++) { // a page's uploader can be ready later than its form, and then takes nothing
+    for (let go = 0; go < 6 && !says(); go++) { // a page's uploader can be ready later than its form, and then takes nothing
       if (!(el = box())) break;
-      const area = el.closest("[role=group],fieldset,li") || el.parentElement, before = area.innerHTML;
-      const carrier = new DataTransfer();
+      area = el.closest("[role=group],fieldset,li") || el.parentElement;
+      const before = area.innerHTML, ended = over(), carrier = new DataTransfer();
       carrier.items.add(new File([bytes], resume.name, { type: resume.type }));
       el.files = carrier.files;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      await until(there, 1300);
-      if (there() || (el.isConnected && area.innerHTML === before)) continue;
-      const holds = () => el.isConnected && el.files?.[0]?.name === resume.name;
-      await until(there, holds() ? 2500 : 20000); // it is on its way up, or it stays in its box as on any plain form
-      kept = holds();
+      await until(says, 1300);
+      if (says() || (el.isConnected && area.innerHTML === before)) continue; // it is there, or nothing happened: once more
+      if (holds()) { await until(says, 2500); break; } // it stays in its box, as on any plain form
+      for (let last = "", since = Date.now(); !says() && !box() && Date.now() - since < 12000; await wait(200)) { // on its way up
+        if (moving() !== last) { last = moving(); since = Date.now(); }
+        if (over() > ended) { await until(says, 1500); break; } // the line is done with it: what the page doesn't say now, it never will
+      }
+      if (!says() && !box()) return "stuck";
     }
     const reading = () => shown(document.querySelector(".resume-upload-working"));
     if (document.querySelector(".resume-upload-working") && await until(reading, 1200)) await until(() => !reading(), 20000);
-    return there() || el?.isConnected && el.files?.[0]?.name === resume.name;
+    return says() || enough() ? "yes" : "no";
   };
 
   // What the user corrected or filled in here, so that the next form has it. Never a password, a code, a file or a tick.
@@ -204,7 +228,7 @@
     show({ tone: "work", title: "Filling this form", lines: ["Don't type yet. It takes a few seconds."] });
     await awake();
     // Lever reads the resume and writes what it finds into the boxes, so there the boxes come after it. Elsewhere it goes up meanwhile.
-    const sending = form.resume ? attach(form.resume) : Promise.resolve(true);
+    const sending = form.resume ? attach(form.resume) : Promise.resolve("yes");
     if (document.querySelector(".resume-upload-working")) await sending;
     const open = new Set(form.boxes);
     for (let round = 0; round < 3 && open.size; round++) {
@@ -213,9 +237,13 @@
       // A page can write over a box a moment later. What isn't there any more is put in again.
       for (const box of form.boxes) { const el = find(box); if (el && !open.has(box) && !holds(box, el)) open.add(box); }
     }
-    const resume = await sending;
+    const went = await sending, resume = went === "yes";
+    if (went === "stuck") { // nothing here is the user's own yet: load the page again and start over, twice at most
+      const again = `aja-again:${location.pathname}`, times = Number(sessionStorage.getItem(again) || 0);
+      if (times < 2) { sessionStorage.setItem(again, String(times + 1)); return location.reload(); }
+    }
     const left = [...open].map((b) => ({ label: b.l || b.n, el: find(b), why: b.t === "check" || b.t === "radio" ? "" : `Should say: ${b.x || [].concat(b.v).join(", ")}` }));
-    if (!resume) left.unshift({ label: "Your resume", why: "Attach it yourself", el: null });
+    if (!resume) left.unshift({ label: "Your resume", why: went === "stuck" ? "Its upload got stuck. Load this page again, and I start over" : "Attach it yourself", el: null });
     const look = (form.look || []).map((x) => ({ label: x.l, why: x.why, el: form.boxes.map((b) => (plain(b.l) === plain(x.l) || (x.n && b.n === x.n) ? find(b) : null)).find(Boolean) || null }));
     const yours = (form.yours || []).map((label) => ({ label, el: [...document.querySelectorAll("input[type=checkbox]")].find((el) => plain(labelOf(el)) === plain(label)) || null }));
     show({

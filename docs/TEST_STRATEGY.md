@@ -35,7 +35,7 @@ About 90 tests in six minutes. They need:
 
 What they cover:
 
-- **Layouts of real forms** (`test_board_layouts.py`, `test-pages/boards/`): Greenhouse, Lever and Ashby pages rebuilt from what the real ones looked like, with their slow uploaders, searched city lists and mailed codes.
+- **Layouts of real forms** (`test_board_layouts.py`, `test-pages/boards/`): Greenhouse, Lever and Ashby pages rebuilt from what the real ones looked like, with their slow uploaders, searched city lists and mailed codes. The Greenhouse page with React follows the real page's own code: lists open on key-up or mouse-up and never on key-down, a chosen country shows only its flag and code, the phone number is spaced anew, and an upload whose connection breaks hangs without a word.
 - **The whole way** (`test_own_chrome.py`): the app fills a form in one Chromium, the extension fills it in another, a stand-in for the user presses Submit, and the app notices. Once with a refusal in between.
 - **Two windows** (`test_ahead.py`): three forms, sent one after another, with the wait between them measured.
 - **Nothing is sent by accident** (`test_review_gates*.py`, `test_browser_continue.py`): pages that try to send when "Next" is pressed, change after the review, or lose the connection.

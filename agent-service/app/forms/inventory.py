@@ -89,6 +89,7 @@ class UploadControl:
     accept: str
     chosen: tuple[str, ...]
     openers: tuple[str, ...] = ()  # buttons that open the same chooser, tried first: the input itself is often invisible
+    hidden: bool = False  # it is invisible and the form itself doesn't send it: that it holds a file doesn't mean that the page took it
 
 
 def _section_of(snap: PageSnapshot) -> dict[str, str]:
@@ -152,7 +153,7 @@ def upload_controls(snap: PageSnapshot, inventory: list[InventoryField]) -> list
             label = inv.group if inv.group and not _RESUME_WORDS.search(inv.label) else inv.label
             openers = tuple(b.ref for b in buttons if b.ref != matches[0].ref and in_group(b, inv) and
                             _OPENS_CHOOSER.search(b.name))[:2]
-            out.append(UploadControl(matches[0].ref, label, inv.accept, tuple(inv.files or ()), openers))
+            out.append(UploadControl(matches[0].ref, label, inv.accept, tuple(inv.files or ()), openers, inv.hidden))
     if not files:
         for b in buttons:
             section = sections.get(b.ref, "")
